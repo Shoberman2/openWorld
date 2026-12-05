@@ -3,9 +3,8 @@ import { REPO_URL } from '../demo.ts';
 import type { CityId, GeoPlace, Me, Repo } from '../../../shared/types.ts';
 import { api, track } from '../api.ts';
 import { esc } from '../interact.ts';
-import { searchPlaces } from '../earth/index.ts';
-import { DESTINATIONS, REGIONS, toGeoPlace, type Destination, type Region } from './places.ts';
-import { Globe } from './globe.ts';
+import { CITY_CHOICES, choiceFor, type CityChoice } from './cities.ts';
+import type { TileReq, TileRes } from '../ui/tilemap.worker.ts';
 import { armResume, loadPostcard, loadSession, sessionAgo } from '../session.ts';
 import { openSettings } from '../ui/settings.ts';
 import './landing.css';
@@ -13,16 +12,19 @@ import './landing.css';
 const WORLD_KEY = 'openworld.place';
 const store = (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } };
 
-/** Where the player last started (New York the first time). */
+/** Where the player last started, if that was in one of the three cities (the Default City the first time). */
 function lastStart(): GeoPlace {
   try {
     const saved = localStorage.getItem(WORLD_KEY);
-    if (saved && saved !== 'classic') return JSON.parse(saved) as GeoPlace;
+    if (saved && saved !== 'classic') {
+      const place = JSON.parse(saved) as GeoPlace;
+      if (choiceFor(place)) return place;
+    }
   } catch { /* fall through */ }
-  return toGeoPlace(DESTINATIONS[0]);
+  return CITY_CHOICES[0].place;
 }
-/** "New York" for Times Square, otherwise the place itself. */
-const cityOf = (p: GeoPlace) => (p.name === DESTINATIONS[0].name ? 'New York' : p.name);
+/** The city a start belongs to, by name: "New York City" for Times Square. */
+const cityOf = (p: GeoPlace) => choiceFor(p)?.name ?? p.name;
 
 const ICON = {
   search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>',
@@ -37,19 +39,18 @@ const STEPS = [
   ['Step in and steer', 'Hand off a task, answer a question, review the diff and ship, from the lobby or your phone.'],
 ];
 
-export function installLanding(opts: { onStart: (where: CityId | GeoPlace) => void }) {
+export function installLanding(opts: { onStart: (where: CityId | GeoPlace) => void; onInbox?: () => void }) {
   const root = document.getElementById('title')!;
   root.classList.add('landing');
   let me: Me | null = null;
-  let region: Region | 'All' = 'All';
-  let showAll = false;
-  let globe: Globe | null = null;
+  let cards: { stop(): void } | null = null;
 
   root.innerHTML = `
   <nav class="lp-nav">
     <a class="lp-brand" href="#lp-top"><span class="lp-mark">OW</span><span>OpenWorld HQ</span></a>
-    <a class="lp-navlink" href="#lp-places">Destinations</a>
+    <a class="lp-navlink" href="#lp-places">Cities</a>
     <a class="lp-navlink lp-navset" href="#" id="lp-nav-settings">${icon('gear')}<span>Settings</span></a>
+    ${opts.onInbox ? '<a class="lp-navlink lp-navset" href="#" id="lp-inbox"><span>Agent control</span></a>' : ''}
     <div id="gh-status" class="lp-gh">Connecting to GitHub…</div>
   </nav>
 
@@ -65,7 +66,7 @@ export function installLanding(opts: { onStart: (where: CityId | GeoPlace) => vo
       <div class="lp-cta">
         <button id="lp-resume" class="lp-play hidden" disabled><span class="lp-two"><span>Continue where you left off</span><small id="lp-resume-sub"></small></span>${icon('arrow')}</button>
         <button id="play" class="lp-play" disabled><span id="play-label">Enter New York</span>${icon('arrow')}</button>
-        <a class="lp-ghost" href="#lp-places">Start somewhere else</a>
+        <a class="lp-ghost" href="#lp-places">Choose a city</a>
       </div>
       <div id="gh-login" class="lp-ghlogin hidden">
         <button id="gh-login-btn" class="lp-ghost" type="button">Sign in with GitHub</button>
@@ -93,20 +94,14 @@ export function installLanding(opts: { onStart: (where: CityId | GeoPlace) => vo
 
   <section class="lp-section" id="lp-places">
     <div class="lp-head">
-      <div><h2>Choose where your city starts</h2><p>${DESTINATIONS.length} places on every continent, or search for your own street. Your buildings move in around you.</p></div>
-      <form class="lp-search" id="lp-search">${icon('search')}<input type="text" placeholder="Search any place" aria-label="Search any place" autocomplete="off" /><button type="submit">Search</button></form>
+      <div><h2>Choose Your City</h2><p>Three places to work from. Your projects become its buildings, and your agents live and work there.</p></div>
     </div>
-    <div class="lp-results hidden" id="lp-results"></div>
-    <div class="lp-places">
-      <div class="lp-globe-wrap">
-        <canvas id="lp-globe" aria-label="The Earth, with a pin on every destination"></canvas>
-        <div id="lp-globe-tip" class="lp-globe-tip hidden"></div>
-      </div>
-      <div class="lp-places-main">
-        <div class="lp-tabs" id="lp-tabs"></div>
-        <div class="lp-grid" id="lp-grid"></div>
-        <button type="button" class="lp-more hidden" id="lp-more"></button>
-      </div>
+    <div class="lp-cities" id="lp-cities">${CITY_CHOICES.map((c) => `
+      <button type="button" class="lp-city" data-city="${c.id}">
+        <canvas width="8" height="6" aria-hidden="true"></canvas>
+        <span class="lp-city-meta"><b>${esc(c.name)}</b><span>${esc(c.line)}</span></span>
+        <span class="lp-city-go">Start here</span>
+      </button>`).join('')}
     </div>
   </section>
 
@@ -133,12 +128,13 @@ export function installLanding(opts: { onStart: (where: CityId | GeoPlace) => vo
   // No GitHub yet is fine: the world works without it, and your repos move in once you connect.
   const go = (where: CityId | GeoPlace) => {
     if (typeof where !== 'string') store(WORLD_KEY, JSON.stringify(where));
-    globe?.dispose();
-    globe = null;
+    cards?.stop();
+    cards = null;
     opts.onStart(where);
   };
 
   // ---- hero
+  document.getElementById('lp-inbox')?.addEventListener('click', (event) => { event.preventDefault(); opts.onInbox?.(); });
   const first = lastStart();
   $('play-label').textContent = `Enter ${cityOf(first)}`;
   $('play').addEventListener('click', () => go(first));
@@ -165,83 +161,16 @@ export function installLanding(opts: { onStart: (where: CityId | GeoPlace) => vo
     pic.classList.add('own');
   }
 
-  // ---- globe
-  try {
-    globe = new Globe($('lp-globe') as HTMLCanvasElement, DESTINATIONS);
-    const tip = $('lp-globe-tip');
-    globe.onHover = (i, x, y) => {
-      tip.classList.toggle('hidden', i < 0);
-      if (i < 0) return;
-      const p = DESTINATIONS[i];
-      tip.innerHTML = `<b>${esc(p.name)}</b><small>${esc(p.sub)}</small>`;
-      tip.style.transform = `translate(${x + 14}px, ${y - 10}px)`;
-    };
-    globe.onPin = (i) => go(toGeoPlace(DESTINATIONS[i]));
-  } catch { $('lp-globe').closest('.lp-globe-wrap')!.classList.add('hidden'); /* no WebGL: the page still works */ }
-
-  // ---- destinations
-  const tabs = $('lp-tabs');
-  const renderTabs = () => {
-    tabs.innerHTML = (['All', ...REGIONS] as const).map((r) =>
-      `<button type="button" class="${r === region ? 'on' : ''}" data-r="${esc(r)}">${esc(r)}</button>`).join('');
-    tabs.querySelectorAll<HTMLButtonElement>('button').forEach((b) => b.addEventListener('click', () => { region = b.dataset.r as Region | 'All'; showAll = false; renderTabs(); renderGrid(); }));
-  };
-  const lazy = new IntersectionObserver((entries) => {
-    for (const e of entries) if (e.isIntersecting) { lazy.unobserve(e.target); paintSatellite(e.target as HTMLCanvasElement); }
-  }, { root, rootMargin: '300px' });
-  const grid = $('lp-grid');
-  const renderGrid = () => {
-    const list = DESTINATIONS.map((p, i) => ({ p, i })).filter(({ p }) => region === 'All' || p.region === region);
-    if (region === 'All') list.sort((a, b) => Number(!!b.p.featured) - Number(!!a.p.featured));
-    // "All" opens on a dozen places; the rest are one click away.
-    const cap = region === 'All' && !showAll ? 12 : list.length;
-    const more = $('lp-more');
-    more.classList.toggle('hidden', cap >= list.length);
-    more.textContent = `Show all ${list.length} places`;
-    more.onclick = () => { showAll = true; renderGrid(); };
-    grid.innerHTML = '';
-    for (const { p, i } of list.slice(0, cap)) {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'lp-card';
-      b.innerHTML = `<canvas width="480" height="360" data-i="${i}"></canvas>
-        <div class="lp-card-meta"><b>${esc(p.name)}</b><small>${esc(p.sub)}</small></div>
-        <span class="lp-card-go">Start here ${icon('arrow')}</span>`;
-      const c = b.querySelector('canvas')!;
-      paintFallback(c, p);
-      lazy.observe(c);
-      b.addEventListener('mouseenter', () => globe?.focus(i));
-      b.addEventListener('focus', () => globe?.focus(i));
-      b.addEventListener('mouseleave', () => globe?.focus(-1));
-      b.addEventListener('click', () => go(toGeoPlace(p)));
-      grid.appendChild(b);
-    }
-  };
-  renderTabs();
-  renderGrid();
-
-  // ---- search the planet (Nominatim, through the local server)
-  const sform = $('lp-search') as HTMLFormElement, sinput = sform.querySelector('input')!, results = $('lp-results');
-  sform.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const q = sinput.value.trim();
-    if (!q) return;
-    results.classList.remove('hidden');
-    results.innerHTML = '<p class="lp-muted">Searching…</p>';
-    try {
-      const hits = await searchPlaces(q);
-      results.innerHTML = hits.length ? '' : '<p class="lp-muted">No places found. Try a city, a neighborhood or a landmark.</p>';
-      for (const h of hits) {
-        const b = document.createElement('button');
-        b.type = 'button';
-        b.innerHTML = `<span><b>${esc(h.name)}</b><small>${esc(h.label)}</small></span><span class="lp-card-go">Start here ${icon('arrow')}</span>`;
-        b.addEventListener('click', () => go(h));
-        results.appendChild(b);
-      }
-    } catch (err) {
-      results.innerHTML = `<p class="lp-bad">${esc((err as Error).message)}</p>`;
-    }
+  // ---- the three cities
+  // A city you have started in before keeps the exact spot you chose there: your buildings stand around it.
+  const placeOf = (c: CityChoice) => (choiceFor(first)?.id === c.id ? first : c.place);
+  const current = choiceFor(saved?.start && typeof saved.start !== 'string' ? saved.start : first)?.id;
+  root.querySelectorAll<HTMLButtonElement>('.lp-city').forEach((b) => {
+    const c = CITY_CHOICES.find((x) => x.id === b.dataset.city)!;
+    if (c.id === current) { b.classList.add('on'); b.querySelector('.lp-city-go')!.textContent = saved ? 'Start fresh here' : 'Start here'; }
+    b.addEventListener('click', () => go(placeOf(c)));
   });
+  cards = paintCityMaps(root);
 
   // ---- GitHub
   const connect = async () => {
@@ -324,45 +253,46 @@ export function installLanding(opts: { onStart: (where: CityId | GeoPlace) => vo
   connect();
 }
 
-/** A soft placeholder in the region's colors while the satellite picture loads (or if you're offline). */
-function paintFallback(c: HTMLCanvasElement, p: Destination) {
-  const g = c.getContext('2d')!;
-  const hue = ({ 'North America': 205, 'South America': 160, Europe: 225, Africa: 32, 'Middle East': 38, Asia: 345, Oceania: 190, Antarctica: 200 })[p.region];
-  const gr = g.createLinearGradient(0, 0, c.width, c.height);
-  gr.addColorStop(0, `hsl(${hue} 35% 22%)`); gr.addColorStop(1, `hsl(${hue + 20} 30% 10%)`);
-  g.fillStyle = gr; g.fillRect(0, 0, c.width, c.height);
-  g.strokeStyle = 'rgba(255,255,255,.06)';
-  for (let x = 0; x < c.width; x += 40) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, c.height); g.stroke(); }
-  for (let y = 0; y < c.height; y += 40) { g.beginPath(); g.moveTo(0, y); g.lineTo(c.width, y); g.stroke(); }
-}
-
-/** The real place from orbit: a 2×2 block of Sentinel-2 tiles around it, cropped to the card. */
-function paintSatellite(c: HTMLCanvasElement) {
-  const p = DESTINATIONS[Number(c.dataset.i)];
-  // Sentinel-2 is 10 m imagery: z13 is about as sharp as it gets at card size.
-  const z = Math.min(13, p.z), n = 2 ** z;
-  const fx = ((p.lon + 180) / 360) * n;
-  const lat = (p.lat * Math.PI) / 180;
-  const fy = ((1 - Math.log(Math.tan(lat) + 1 / Math.cos(lat)) / Math.PI) / 2) * n;
-  const x0 = Math.round(fx) - 1, y0 = Math.round(fy) - 1;
-  const block = document.createElement('canvas');
-  block.width = block.height = 512;
-  const bg = block.getContext('2d')!;
-  let ok = 0;
-  const jobs = [0, 1].flatMap((dx) => [0, 1].map((dy) => new Promise<void>((res) => {
-    const img = new Image();
-    img.onload = () => { bg.drawImage(img, dx * 256, dy * 256); ok++; res(); };
-    img.onerror = () => res();
-    img.src = `/api/tiles/sat/${z}/${(((x0 + dx) % n) + n) % n}/${Math.min(n - 1, Math.max(0, y0 + dy))}`;
-  })));
-  Promise.all(jobs).then(() => {
-    if (ok < 4) return; // keep the placeholder rather than show a picture with holes
-    const g = c.getContext('2d')!;
-    // Cover-crop the 512² block into the 4:3 card, centered on the place as far as the block allows.
-    const sw = 512, sh = 384;
-    const cy = (fy - y0) * 256;
-    const sy = Math.max(0, Math.min(512 - sh, cy - sh / 2));
-    g.drawImage(block, 0, sy, sw, sh, 0, 0, c.width, c.height);
-    c.classList.add('ready');
+/**
+ * Each card's picture is the city's own map, drawn by the game's map painter at a third of the card's size and
+ * shown with hard pixels, like the world itself. The Default City's map comes from the same place as the real ones.
+ */
+function paintCityMaps(root: HTMLElement) {
+  let worker: Worker | null = null;
+  let seq = 0;
+  const waiting = new Map<number, (bitmap: ImageBitmap | null) => void>();
+  const stop = () => { worker?.terminate(); worker = null; waiting.clear(); };
+  try {
+    worker = new Worker(new URL('../ui/tilemap.worker.ts', import.meta.url), { type: 'module' });
+  } catch { return { stop }; }
+  worker.onmessage = (e: MessageEvent<TileRes>) => { waiting.get(e.data.id)?.(e.data.bitmap); waiting.delete(e.data.id); };
+  const tile = (sz: number, x: number, y: number, px: number) => new Promise<ImageBitmap | null>((done) => {
+    const id = ++seq;
+    waiting.set(id, done);
+    worker?.postMessage({ id, sz, x, y, dz: Math.min(sz, 14), px } satisfies TileReq);
   });
+  root.querySelectorAll<HTMLButtonElement>('.lp-city').forEach((card) => {
+    const choice = CITY_CHOICES.find((c) => c.id === card.dataset.city)!;
+    const canvas = card.querySelector('canvas')!;
+    // One picture pixel for every three on the card.
+    const w = Math.max(96, Math.round((canvas.clientWidth || 360) / 3)), h = Math.round(w * 0.62);
+    canvas.width = w; canvas.height = h;
+    const g = canvas.getContext('2d')!;
+    g.fillStyle = '#a6d3f2';
+    g.fillRect(0, 0, w, h);
+    const z = choice.zoom, n = 2 ** z, px = Math.ceil(w / 2.2);
+    const lat = (choice.place.lat * Math.PI) / 180;
+    const fx = ((choice.place.lon + 180) / 360) * n, fy = ((1 - Math.log(Math.tan(lat) + 1 / Math.cos(lat)) / Math.PI) / 2) * n;
+    // The tiles under the card, with the place in its middle.
+    const x0 = fx - w / 2 / px, y0 = fy - h / 2 / px;
+    for (let ty = Math.floor(y0); ty <= Math.floor(y0 + h / px); ty++) for (let tx = Math.floor(x0); tx <= Math.floor(x0 + w / px); tx++) {
+      void tile(z, tx, ty, px).then((bitmap) => {
+        if (!bitmap) return;
+        g.drawImage(bitmap, Math.round((tx - x0) * px), Math.round((ty - y0) * px));
+        bitmap.close();
+        canvas.classList.add('ready');
+      });
+    }
+  });
+  return { stop };
 }

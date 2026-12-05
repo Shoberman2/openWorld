@@ -43,6 +43,10 @@ export interface Repo {
   brandColor: string;
   /** A famous public project from the showcase (GET /api/showcase), not one of yours: look around, change nothing. */
   showcase?: boolean;
+  /** A local SSHCode project with a building and activity, without a connected GitHub repo. */
+  sshcodeProject?: string;
+  /** A chat project (or the General room) with its own building, without a connected GitHub repo. */
+  chatProject?: string;
 }
 
 export interface Me {
@@ -178,7 +182,14 @@ export type ServerMsg =
   | { type: 'team:chat'; message: TeamChatMessage }
   | { type: 'team:emote'; id: string; name: string; kind: 'wave' }
   | { type: 'team:ping'; ping: TeamPing }
-  | { type: 'team:event'; kind: 'join' | 'leave'; id: string; name: string };
+  | { type: 'team:event'; kind: 'join' | 'leave'; id: string; name: string }
+  | { type: 'chat:thread'; thread: ChatThreadInfo }
+  | { type: 'chat:removed'; threadId: string }
+  | { type: 'chat:message'; threadId: string; message: ChatMessage }
+  | { type: 'chat:part'; threadId: string; messageId: string; index: number; part: ChatPart }
+  /** `at` is where this text starts in the part, so a repeated or missed piece is noticed instead of garbling the reply. */
+  | { type: 'chat:delta'; threadId: string; messageId: string; index: number; at: number; text: string }
+  | { type: 'chat:projects'; projects: ChatProject[] };
 
 // ---------- Work pulse: the live state of each repo, drawn onto its building ----------
 // GET /api/pulse            -> RepoPulse[]   (refreshed in the background ~every 2 min; WS pulse:update on change)
@@ -625,3 +636,156 @@ export interface TeamPing { from: string; name: string; lat: number; lon: number
 
 /** Page -> its own server, over /ws. */
 export type ClientMsg = { type: 'team:pose'; pose: TeamPoseReport };
+
+export interface SshcodeProject {
+  id: string;
+  name: string;
+}
+
+export interface SshcodeRun {
+  id: string;
+  threadId?: string;
+  controlRunId?: string;
+  href?: string | null;
+  parentResidentId?: string;
+  startedAt?: string;
+  /** Stable across prompts in the same SSHCode thread. */
+  residentId: string;
+  projectId: string;
+  title: string;
+  provider: string;
+  model: string | null;
+  status: string;
+  finishedAt: string | null;
+}
+
+export interface SshcodeActivity {
+  projects: SshcodeProject[];
+  active: SshcodeRun[];
+  recent: SshcodeRun[];
+  inbox: SshcodeInboxItem[];
+}
+
+export interface CityQuestion {
+  id: string;
+  text: string;
+  choices: string[];
+  freeText: boolean;
+}
+
+export interface SshcodeInboxItem {
+  id: string;
+  threadId: string;
+  projectId: string;
+  title: string;
+  kind: 'question' | 'approval';
+  createdAt: string;
+  questions: CityQuestion[];
+  prompt?: string;
+  decisions?: ('accept' | 'decline')[];
+  href: string | null;
+}
+
+export interface CityControlCatalog {
+  projects: { id: string; name: string }[];
+  models: { instanceId: string; model: string }[];
+}
+
+export interface CityTranscriptEntry {
+  role: 'user' | 'assistant';
+  text: string;
+}
+
+// ---------- City chat: OpenWorld's own conversations, with any model, saved on this computer ----------
+// GET    /api/chat                         -> ChatState
+// GET    /api/chat/threads/:id             -> ChatThread
+// POST   /api/chat/threads {projectId, model?, access?, text}  -> ChatThread   (starts the first turn)
+// POST   /api/chat/threads/:id/messages {text, model?, access?} -> ChatThreadInfo
+// POST   /api/chat/threads/:id/stop        -> ChatThreadInfo
+// PATCH  /api/chat/threads/:id {title?, model?, access?, read?} -> ChatThreadInfo
+// DELETE /api/chat/threads/:id             -> {ok}
+// GET    /api/chat/folders                 -> ChatFolder[]   (folders on this computer that look like projects)
+// POST   /api/chat/projects {dir, name?}   -> ChatProject
+// DELETE /api/chat/projects/:id            -> {ok}
+// Live: chat:thread, chat:message, chat:part, chat:delta, chat:removed, chat:projects over /ws.
+
+/** Who answers: a signed-in coding CLI (works in the project's folder) or a vendor API key (talks only). */
+export type ChatEngineId = 'claude' | 'codex' | 'grok' | 'gemini-cli' | 'opencode' | 'anthropic' | 'openai' | 'gemini' | 'xai' | 'compat';
+
+/** What the model may do in the project's folder: look, edit files and run safe commands, or anything. */
+export type ChatAccess = 'read' | 'edit' | 'full';
+
+export interface ChatModelOption {
+  /** `${engine}:${model}`; the model part is empty for "whatever that CLI is set to". */
+  id: string;
+  engine: ChatEngineId;
+  model: string;
+  label: string; // "Opus"
+  group: string; // "Claude"
+  /** Reads and edits files and runs commands in the project's folder (a coding CLI), not just talk. */
+  agent: boolean;
+}
+
+export interface ChatProject {
+  id: string;
+  name: string;
+  /** The folder its agents work in. null for General (no files). */
+  dir: string | null;
+  /** The folder has gone since it was added. */
+  missing?: boolean;
+}
+
+export interface ChatFolder { dir: string; name: string; added: boolean }
+
+export type ChatPart =
+  | { t: 'text'; text: string }
+  | { t: 'tool'; label: string; state: 'run' | 'ok' | 'err' };
+
+export interface ChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  ts: number;
+  parts: ChatPart[];
+  /** Assistant messages: the model that wrote it, as shown ("Claude Opus"). */
+  model?: string;
+  error?: string;
+  stopped?: boolean;
+}
+
+export type ChatStatus = 'idle' | 'running' | 'error';
+
+export interface ChatThreadInfo {
+  id: string;
+  title: string;
+  projectId: string;
+  /** The resident who works this thread in the city ("Nova"). */
+  agent: string;
+  /** ChatModelOption.id for the next turn. */
+  model: string;
+  access: ChatAccess;
+  status: ChatStatus;
+  /** What it is doing right now ("Editing src/app.ts"), while running. */
+  lastAction: string | null;
+  createdAt: string;
+  updatedAt: string;
+  /** When the current (or last) turn started and ended. */
+  startedAt: string | null;
+  finishedAt: string | null;
+  /** A reply arrived that hasn't been opened yet. */
+  unread: boolean;
+  preview: string;
+}
+
+export interface ChatThread extends ChatThreadInfo {
+  messages: ChatMessage[];
+}
+
+export interface ChatState {
+  projects: ChatProject[];
+  threads: ChatThreadInfo[];
+  models: ChatModelOption[];
+  /** Model for a brand-new chat. null when nothing is set up yet. */
+  defaultModel: string | null;
+  /** What to do when no model is ready, in plain words. */
+  setupHint: string | null;
+}

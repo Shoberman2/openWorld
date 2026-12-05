@@ -16,6 +16,8 @@
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--text); font-family: Inter, system-ui, sans-serif; }
 #game { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
+/* The pixel look draws one screen pixel per point: scaled up to a sharp display, its blocks keep hard edges. */
+body.look-pixel #game { image-rendering: pixelated; }
 .hidden { display: none !important; }
 button { font: inherit; cursor: pointer; }
 

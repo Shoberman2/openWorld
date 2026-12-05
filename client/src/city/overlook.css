@@ -1,0 +1,91 @@
+.city-view-switch {
+  position: absolute;
+  top: 17px;
+  right: 17px;
+  display: flex;
+  gap: 7px;
+  z-index: 2;
+  pointer-events: auto;
+}
+.city-view-button, .city-view-tools button, .city-view-feature button {
+  border: 0;
+  border-radius: 999px;
+  background: #faf9f4;
+  color: #252727;
+  font: inherit;
+  font-weight: 650;
+  font-size: 13px;
+  line-height: 1.2;
+  padding: 11px 14px;
+  min-height: 44px;
+  cursor: pointer;
+}
+.city-view-button:hover, .city-view-tools button:hover, .city-view-feature button:hover { background: #e9e7df; }
+.city-view-button:focus-visible, .city-view-roster button:focus-visible { outline: 2px solid #d2925f; outline-offset: 2px; }
+.city-view-roster {
+  position: absolute;
+  top: 76px;
+  right: 17px;
+  width: min(300px, calc(100vw - 34px));
+  max-height: min(520px, calc(100vh - 155px));
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 17px;
+  overflow: auto;
+  pointer-events: auto;
+  border-radius: 19px;
+  background: #151915f2;
+  color: #f5f3ec;
+  scrollbar-width: thin;
+  box-shadow: 0 10px 32px #11130f2e;
+}
+.city-view-roster h2 { margin: 0 0 4px; font-size: 22px; letter-spacing: -.025em; text-transform: none; color: inherit; }
+.city-view-roster p { margin: 0; font-size: 14px; color: #c5c9bc; }
+.city-view-tools { display: flex; flex-wrap: wrap; gap: 4px; }
+.city-view-tools button { min-width: 44px; padding-inline: 8px; }
+.city-view-feature, .city-view-list { display: grid; gap: 5px; }
+.city-view-feature { align-items: start; grid-template-columns: 1fr auto; }
+.city-view-feature p { grid-column: 1 / -1; overflow-wrap: anywhere; }
+.city-view-feature [data-action="walk"] { grid-column: 1 / -1; }
+.city-view-list > button {
+  border: 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  min-height: 44px;
+  text-align: left;
+  background: #252d25;
+  color: #f5f3ec;
+  cursor: pointer;
+}
+.city-view-list > button[aria-pressed="true"] { background: #46513e; }
+.city-view-list small { display: block; margin-top: 3px; color: #d0d2c7; }
+.city-view-roster [hidden], .city-view-roster[hidden], .city-view-switch [hidden] { display: none; }
+body.overlooking-city #click-to-look, body.overlooking-city #prompt { visibility: hidden; }
+body.overlooking-city #hud .ow-tp-btn, body.overlooking-city .ow-look { display: none; }
+.resident-label small, .resident-home small { color: #ddddd0; }
+@media (max-width: 660px) {
+  .city-view-roster { top: auto; bottom: 115px; max-height: 36dvh; padding: 12px; }
+  .city-view-switch { top: 69px; }
+}
+.city-director button[aria-pressed="true"], .city-view-events button:hover { background: #cddac6; color: #171c16; }
+.city-view-history { display: grid; gap: 7px; }
+.city-view-history label { display: grid; gap: 3px; font-size: 14px; }
+.city-view-history input { width: 100%; accent-color: #d1dbc8; }
+.city-view-events { display: grid; gap: 4px; max-height: 145px; overflow: auto; }
+.city-view-events button { border: 0; min-height: 42px; border-radius: 8px; background: #252d25; color: #f5f3ec; text-align: left; padding: 7px; cursor: pointer; }
+.city-view-feature select { min-height: 44px; min-width: 0; font: inherit; color: #f5f3ec; background: #252d25; border: 1px solid #637064; border-radius: 9px; }
+.city-inbox-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.city-inbox-actions [aria-pressed="true"] { background: var(--accent); color: #16161a; }
+.city-inbox-content, .city-inbox-form { display: grid; align-content: start; gap: 12px; margin-top: 11px; }
+.city-inbox-content h3, .city-inbox-content p { margin: 0 0 7px; }
+.city-inbox-form label { display: grid; gap: 5px; }
+.city-inbox-form input, .city-inbox-form textarea, .city-inbox-form select {
+  min-height: 44px; width: 100%; font: inherit; color: inherit; background: #202620;
+  border: 1px solid #586357; border-radius: 8px; padding: 8px;
+}
+.city-inbox-note { color: var(--muted); font-size: 14px; min-height: 1em; }
+.city-inbox .btn { text-decoration: none; text-align: center; }
+.city-inbox-transcript { display: grid; gap: 5px; max-height: 34vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.city-inbox pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.city-inbox [hidden] { display: none; }

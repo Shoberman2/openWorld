@@ -15,6 +15,7 @@ Free and open source under the [MIT License](LICENSE). Everything runs on your o
 - [Quick start](#quick-start)
 - [Connect your AI](#connect-your-ai): Claude, ChatGPT, Gemini, Grok, local models, OpenRouter and more
 - [Connect GitHub](#connect-github)
+- [Chat in the city](#chat-in-the-city): talk to any model from the chat bar and watch it go to work
 - [What's in the world](#whats-in-the-world)
 - [Teammates](#teammates): see your team in the world, chat, and jump to each other
 - [Controls](#controls)
@@ -117,9 +118,22 @@ Before you connect, and afterwards if you turn on **Settings → Agents & keys �
 
 A classic token needs the **`repo`** scope (to see private repos and open pull requests). A fine-grained token needs **Contents** and **Pull requests** (read and write) and **Metadata** (read) on the repos you want. Agents never open a pull request unless you ask.
 
+## Chat in the city
+
+OpenWorld is a place to work with your models, with the city as the screen. The chat bar sits in the upper-right corner: click it, or press **Enter** or **/**, and type. Pick the model and the project under the message box. Any model you connected in **Settings → Agents & keys** works: a signed-in Claude Code, Codex or Grok, a vendor key, or a local model.
+
+- **Projects**: **General** is for talk with no folder. Choose **Add a project folder** to work in a folder on this computer. Coding CLIs (Claude Code, Codex, Grok) work in that folder and keep their session, so a follow-up continues the same conversation. Models connected by key talk only.
+- **Access**: each chat is **Read only**, **Can edit** (edits files and runs safe commands) or **Full access** (runs anything in the project without asking).
+- **Every chat is an agent** with a name, an apartment and a workplace. Send a message and the agent leaves home, walks or drives to the project's building and takes a desk. The windows are lit while it works. It waits at the desk for a couple of minutes after it answers, then goes home to sleep, the lights go out and the doors lock.
+- **See it for yourself**: choose **Watch in the city** on a chat to follow its agent, press **V** for City view, or walk to the building in first person. The sign over the door says who is in, or that it is locked. Inside, the agent sits at a desk with its task over its head; press **E** beside it to open its chat.
+
+Chats are saved in `~/.openworld/chat` and stay on this computer. **Settings → Display & sound** has a light or dark chat.
+
 ## What's in the world
 
-**Anywhere on Earth.** Search any place on the title screen, or pick Times Square, Russian Hill, the Jordaan, Le Marais, Shibuya… and you start there. Nothing is pre-downloaded: the world streams around you as map tiles.
+**Three cities to start in.** The title screen offers **Default City**, **New York City** and **San Francisco**. Default City is an island downtown made for OpenWorld (avenues, a central park, a beach, about a thousand buildings) that needs no map download, so it loads in seconds. New York starts in Times Square and San Francisco in the Financial District, both from the real map. Once you are in the world, the map (**M**) still takes you anywhere on Earth: nothing is pre-downloaded, the world streams around you as map tiles.
+
+**A pixel look, in full 3D.** The city is drawn as chunky pixels with dark outlines and a short dithered color ramp, on top of the same lit, shadowed, moving 3D world. **Settings → Display & sound → Look** switches between **Pixel** and **Smooth**.
 
 - **Map and terrain**: real building footprints and heights, roads, bridges, water, parks and land use from OpenMapTiles; real elevation from Mapterhorn / Copernicus; Sentinel-2 satellite imagery on the far horizon, so you can fly up and see the coast 20 km away.
 - **Streets**: regional building styles (Manhattan brick, limestone and cast iron; Paris sandstone and zinc; Amsterdam gables; Tokyo tile and glass), shopfronts with awnings and canopies, street signs and traffic lights at named corners, subway entrances, newsstands, hydrants and bus shelters, lit windows at night.
@@ -144,6 +158,24 @@ Inside each building:
 - **Work floor**: one desk per past PR (or commit). The person at the desk is whoever made the change: you, a teammate, or an AI agent. Press **E** and they explain the change in their own words, with the real diff as context, then answer follow-up questions.
 - **Agent Lab**: hire an agent. Type a task and a real coding agent starts working in an isolated git worktree of the repo. It takes a desk in a suit, its monitor shows live progress, and you can watch the diff grow, stop it, or open a pull request when it's done. While a task runs, busy agents get up, walk over to each other and talk through what they're doing.
 - **Boardroom**: put a decision to the board (Chair, CTO, Head of Product, Design Lead, Growth). They debate, take positions and record a resolution with next steps.
+
+### See your SSHCode agents in OpenWorld
+
+Enter a real place in your local OpenWorld. Choose **City view** or press **V** to watch the neighborhood from above. Drag to orbit, use WASD to pan, and scroll to zoom. Select a resident to follow them, see their work details, or meet them at street level in first person. Press **E** near an agent, an apartment entrance, or a project door to interact.
+
+An agent gets an assignment when its run starts. It can walk or drive along the mapped streets, enter its office, and wait there if the run needs input. When work ends, it heads back to its apartment. Off-duty agents alternate between resting and short neighborhood walks. Select a sleeping resident in City view and choose **Start a walk** to follow one on demand. These movements visualize run events at the game's pace. Jobs keep running in their own apps while the city animates them.
+
+On a Mac running SSHCode, choose **SSHCode activity** in the city directory to see live and recent runs for a project. Choose **Watch arrival** on a run to replay the walk to that building. You can see SSHCode residents at available desks in a connected project's Agent Lab too.
+
+OpenWorld reads the local SSHCode activity database in read-only mode. It groups SSHCode workspace projects automatically and can infer a project from a single Git checkout in a scratch workspace. Other scratch work goes to **Open Work**. To assign specific scratch threads, add a JSON object mapping SSHCode thread IDs to project names in `~/.openworld/sshcode-projects.json`. For a custom database path, set `OPENWORLD_SSHCODE_DB`. The feed is local, and respects the existing setting to hide private projects.
+
+### Run your agents through the city
+
+Open **Agent control** on the title screen to work without loading the 3D world, or open **Inbox** in City view. The inbox shows requests from SSHCode and OpenWorld. Search by thread or project, read recent messages, send a follow-up, answer a question, respond to a visible approval, stop a run, or delegate a task. **New task** starts a real SSHCode thread using a recent local model and the approval-required runtime. Use the project checkout or start in a new worktree. You can also open the exact thread in SSHCode.
+
+**Auto camera** cuts between meaningful events, and the **Timeline** replays the positions of residents recorded during the last three minutes of this visit. Rewinding the city leaves live tasks running. Agents working on the same project, or connected by a recorded delegation, can meet in office meeting rooms and at cafés or park paths available on the map. These meetups visualize shared work and leave the actual discussion in the thread.
+
+The local control bridge uses the host's SSHCode CLI and requests a short-lived session scoped to reading and operating agent runs. OpenWorld retains that session in memory and releases it on shutdown. The city can read a custom database through `OPENWORLD_SSHCODE_DB`; actions also require the running local SSHCode server for that database.
 
 ### The web demo
 
@@ -213,11 +245,13 @@ The relay never sees your GitHub token, your AI keys, your code or your agents, 
 | Q | Wingsuit (in the air) |
 | O | Autopilot to the waypoint (shuttle or plane) |
 | **E** | Enter a building, talk to someone, use a kiosk |
+| **Enter** or **/** | Chat with any model, see your agents |
 | **P** | Phone (or free the cursor for it while looking around) |
 | Option / Alt (hold) | Free the cursor while looking around |
 | **M** | Map, and teleport to your buildings |
 | Tab | City directory: waypoint or fast travel to any project |
 | K | Settings (rebind any key there) |
+| V | Switch between City view and street level |
 | F | Photo mode |
 | L | Time-lapse |
 | T | Skip ahead 3 hours |
@@ -270,7 +304,7 @@ Everything is optional. Copy [.env.example](.env.example) to `.env`; the `npm` s
 | `OPENWORLD_TILE_CACHE_MB` | Map tile cache size (default 3000) |
 | `OPENWORLD_CODE_DIRS` | Folders to look in for local clones of your repos (separated like `PATH`), for the branch and file teammates see |
 | `OPENWORLD_PUBLIC_ONLY=1` | Leave private repos out of the world (also in Settings → Agents & keys → Hide private repos), for streaming and recording |
-| `OPENWORLD_FAKE_AGENTS=1`, `OPENWORLD_DRY_PR=1`, `OPENWORLD_DRY_GITHUB=1` | Testing: scripted agents, no real PRs, no GitHub writes |
+| `OPENWORLD_FAKE_AGENTS=1`, `OPENWORLD_FAKE_CHAT=1`, `OPENWORLD_DRY_PR=1`, `OPENWORLD_DRY_GITHUB=1` | Testing: scripted agents, scripted chat replies, no real PRs, no GitHub writes |
 
 OpenWorld keeps its state in `~/.openworld/`: settings and keys, the map tile cache, agent worktrees, boardroom minutes, photos and a local event log. Delete the folder to start over. Nothing is sent anywhere except the map, terrain and weather requests, GitHub, and the AI services you connect. If you join a team, what you chose to share and your chat also go to that team's relay.
 

@@ -19,6 +19,8 @@ export interface GameCtx {
   agents: Map<string, AgentInfo>;
   /** Capture the city from a world point (what an interior's windows look out at). */
   cityView?: CityViewFn;
+  /** SSHCode residents who have reached this project's office. */
+  residentOffice?(name: string): { id: string; name: string; title: string; waiting: boolean; seed: number; open(): void; /** Shown on the desk instead of the default wording. */ status?: string }[];
   /** Go inside a repo's building. */
   enterBuilding(repo: Repo): Promise<void>;
   /** Leave the current interior and return to the city at that building's door (or onto its roof). */

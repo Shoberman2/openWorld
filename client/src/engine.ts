@@ -6,6 +6,8 @@ import { Bloom } from './post/bloom.ts';
 import { lights } from './post/lights.ts';
 import { FinalPass } from './post/final.ts';
 import { TemporalUpscale } from './post/taa.ts';
+import { PixelPass } from './post/pixel.ts';
+import { prefs, onPrefs } from './prefs.ts';
 import { Clouds, SkyDome, SkylineRing, artSky, makeStars } from './sky.ts';
 import { WeatherState, Precipitation, Lightning, Aurora } from './weather.ts';
 import { AtmospherePass } from './atmosphere.ts';
@@ -53,10 +55,17 @@ document.documentElement.dataset.quality = TIER;
 // Sharp ground, roads and facades at grazing angles (three clamps this to what the GPU supports).
 THREE.Texture.DEFAULT_ANISOTROPY = TIER === 'ultra' ? 16 : TIER === 'high' ? 8 : 1;
 
+// How the world is drawn: chunky pixels (the default) or the smooth picture. `?look=` overrides Settings for one visit.
+const LOOK_Q = new URLSearchParams(location.search).get('look');
+const wantsPixels = () => (LOOK_Q === 'smooth' ? false : LOOK_Q === 'pixel' ? true : prefs.look === 'pixel');
+let pixelLook = wantsPixels();
+
 /** Pixel ratio a tier asks for at this window size (Ultra: up to a 3840x2160-sized frame). */
 function tierPixelRatio(w: number, h: number) {
   const dpr = window.devicePixelRatio || 1;
   if (quality.low) return 0.6;
+  // Each chunky pixel already averages every screen pixel under it: drawing more than one per point would be wasted.
+  if (pixelLook) return 1;
   if (!quality.ultra) return Math.min(dpr, 1.75);
   const k4 = Math.sqrt((3840 * 2160) / Math.max(1, w * h));
   return Math.max(1, Math.min(2, Math.max(dpr, 1.5), k4));
@@ -118,6 +127,8 @@ export class Engine {
   bloom: Bloom;
   /** Edge antialiasing on the final image (Ultra). */
   smaa: SMAAPass | null = null;
+  /** The pixel look: the finished frame as chunky pixels with a dithered ramp and ink edges (post/pixel.ts). */
+  pixel: PixelPass;
   /** Ambient occlusion, sun-lit haze, ground fog and light shafts (needs the scene's depth). */
   atmo: AtmospherePass;
   pmrem: THREE.PMREMGenerator;
@@ -183,11 +194,31 @@ export class Engine {
       this.smaa = new SMAAPass();
       this.composer.addPass(this.smaa);
     }
+    this.pixel = new PixelPass(this.camera, () => this.sceneRT.depthTexture);
+    this.pixel.enabled = pixelLook;
+    this.composer.addPass(this.pixel);
+    document.body.classList.toggle('look-pixel', pixelLook);
+    onPrefs(() => this.setPixelLook(wantsPixels()));
     this.gpuTimer = this.renderer.getContext().getExtension('EXT_disjoint_timer_query_webgl2');
     this.resize();
 
     window.addEventListener('resize', () => this.resize());
   }
+
+  /** Switch between the pixel look and the smooth picture, live. */
+  setPixelLook(on: boolean) {
+    if (on === pixelLook) return;
+    pixelLook = on;
+    this.pixel.enabled = on;
+    document.body.classList.toggle('look-pixel', on);
+    // The resolution each look wants is different: start its adaptive steps over.
+    this.maxPixelRatio = 0; this.ceilingUntil = 0; this.calm = 0;
+    const pr = tierPixelRatio(window.innerWidth, window.innerHeight);
+    this.renderer.setPixelRatio(pr);
+    this.composer.setPixelRatio(pr);
+    this.resize();
+  }
+  get pixelLook() { return pixelLook; }
 
   setScene(scene: THREE.Scene) {
     this.scene = scene;
@@ -226,7 +257,10 @@ export class Engine {
     (this.grade.uniforms.uTexel.value as THREE.Vector2).set(1 / (w * pr), 1 / (h * pr));
     // Supersampled 1.5x or more past the screen's own pixels, the edges are smooth already: SMAA
     // only earns its cost below that.
-    if (this.smaa) this.smaa.enabled = pr / (window.devicePixelRatio || 1) < 1.5;
+    if (this.smaa) this.smaa.enabled = !pixelLook && pr / (window.devicePixelRatio || 1) < 1.5;
+    // One chunky pixel is about three points across (a 1440-wide window reads as 480 columns), a little
+    // finer on a phone and coarser on a very wide screen.
+    this.pixel.uniforms.uBlock.value = Math.max(2, Math.round(THREE.MathUtils.clamp(w / 500, 2, 4) * pr));
   }
 
   /**

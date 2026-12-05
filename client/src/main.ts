@@ -2,7 +2,7 @@
 import './prefs.ts';
 import * as THREE from 'three';
 import { inject } from '@vercel/analytics';
-import type { AgentInfo, CityId, GeoPlace, Repo } from '../../shared/types.ts';
+import type { AgentInfo, CityId, GeoPlace, Repo, SshcodeActivity, SshcodeRun } from '../../shared/types.ts';
 import { api, connectLive, onLive, track } from './api.ts';
 import { DEMO } from './demo.ts';
 import { Engine, DayNight, quality } from './engine.ts';
@@ -16,7 +16,7 @@ import { Autopilot } from './autopilot.ts';
 import { installFlightHud } from './ui/flightHud.ts';
 import { Interactions, Labels, esc } from './interact.ts';
 import { buildPresetPlace, type Place, type Site } from './place.ts';
-import { buildEarthPlace, searchPlaces, type EarthApi } from './earth/index.ts';
+import { buildEarthPlace, searchPlaces, type AgentApartment, type EarthApi } from './earth/index.ts';
 import { haversine } from './earth/frame.ts';
 import { Aircraft } from './aircraft.ts';
 import { Ambience } from './audio.ts';
@@ -26,13 +26,13 @@ import { EarthMinimap, type MapMarker } from './ui/earthMinimap.ts';
 import { openWorldMap, worldMapOpen, FAMOUS_PLACES } from './ui/worldmap.ts';
 import { installHud, lookLabels, type Hud } from './ui/hud.ts';
 import { openDirectory } from './ui/directory.ts';
-import { bindPanelInput, closePanel, panelOpen, toast } from './ui/panel.ts';
+import { bindPanelInput, closePanel, openPanel, panelOpen, toast } from './ui/panel.ts';
 import { buildInterior, type Interior } from './interior.ts';
 import { installPhone } from './ui/phone.ts';
 import { PhotoMode } from './ui/photo.ts';
 import { installClipStudio } from './clip.ts';
 import type { VehicleId } from './vehicles/index.ts';
-import { buildGenericInterior, guessKind, type GenericInterior } from './rooms/index.ts';
+import { buildGenericInterior, guessKind, type BuildingInfo, type GenericInterior } from './rooms/index.ts';
 import { updateEntrances } from './city/entrance.ts';
 import type { BuildingHit } from './earth/chunks.ts';
 import type { GameCtx } from './ctx.ts';
@@ -41,11 +41,20 @@ import { installXR, apiPhoneSource, xrSettings } from './xr/index.ts';
 import { currentBriefing, maybePromptBriefing, openBriefingPanel, waiting, type BriefingHooks } from './ui/briefing.ts';
 import { savePostcard, saveSession, takeResume, type SavedSession } from './session.ts';
 import { installCityPulse } from './city/signals.ts';
+import { CityResidents, type CityWork, type ResidentInfo } from './city/residents.ts';
+import { CityOverlook } from './city/overlook.ts';
+import { CityRewind, CityTimeline } from './city/timeline.ts';
+import { attentionCount, openCityInbox, type InboxSource } from './city/inbox.ts';
+import { hashStr } from './city/layout.ts';
+import { activityRepo, fetchSshcodeActivity, openProjectActivity, projectKey, ProjectArrivals } from './city/activity.ts';
 import { openReview } from './ui/review.ts';
 import { installSettings, toggleSettings } from './ui/settings.ts';
 import { keymap } from './keymap.ts';
 import { installTeam } from './team/index.ts';
 import { loadShowcase, visitWord } from './showcase.ts';
+import { installChatDock } from './chat/dock.ts';
+import { chat } from './chat/store.ts';
+import { ChatCity, buildingName, chatRepo, threadOf } from './chat/city.ts';
 
 inject();
 
@@ -53,6 +62,20 @@ const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getEleme
 
 // ------------------------------------------------------------------ landing page
 installLanding({
+  onInbox: DEMO ? undefined : () => {
+    let feed: SshcodeActivity | null = null;
+    let pending = false;
+    const refresh = async () => {
+      if (pending) return;
+      pending = true;
+      try { feed = await fetchSshcodeActivity(); } catch { /* A running SSHCode feed becomes visible on the next read. */ }
+      finally { pending = false; }
+    };
+    const panel = openCityInbox(() => ({ ssh: feed, native: [], openNative() {}, refresh }));
+    const clock = setInterval(refresh, 2600);
+    panel.onClose(() => clearInterval(clock));
+    void refresh();
+  },
   onStart: (where) => start(where).catch((e) => {
     console.error(e);
     $('loading-text').textContent = `Something went wrong: ${(e as Error).message}`;
@@ -72,6 +95,7 @@ let started = false;
 async function start(where: CityId | GeoPlace) {
   if (started) return;
   started = true;
+  closePanel();
   $('title').classList.add('hidden');
   $('loading').classList.remove('hidden');
   const say = (m: string) => ($('loading-text').textContent = m);
@@ -80,12 +104,24 @@ async function start(where: CityId | GeoPlace) {
 
   say('Reading your GitHub…');
   // Without GitHub the city still loads, just with no repo buildings (they move in once you connect).
-  const [repos, agents, , showcase] = await Promise.all([api.repos().catch(() => [] as Repo[]), api.agents().catch(() => [] as AgentInfo[]), loadCharacters(say), loadShowcase()]);
+  const [repos, agents, , showcase, initialActivity] = await Promise.all([
+    api.repos().catch(() => [] as Repo[]), api.agents().catch(() => [] as AgentInfo[]), loadCharacters(say), loadShowcase(),
+    fetchSshcodeActivity().catch(() => null),
+    DEMO ? null : chat.start(),
+  ]);
+  let activity = initialActivity;
+  const localProjects = (feed: SshcodeActivity | null) => (feed?.projects ?? [])
+    .filter((project) => !repos.some((repo) => repo.name === projectKey(project, repos)))
+    .map(activityRepo);
   // Famous public projects to visit: on their own without GitHub, or next to yours when switched on in
   // Settings. `repos` stays your own (the phone, HQ and agents only know those); only the city gets both.
   // The classic cities place by score alone, so there the showcase only fills an otherwise empty city.
-  const guests = showcase.repos.filter((g) => !repos.some((r) => r.name.toLowerCase() === g.name.toLowerCase()));
-  const worldRepos = guests.length && (real || !repos.length) ? [...repos, ...guests] : repos;
+  const local = localProjects(activity);
+  // Chat projects work in the building that carries their name; the ones with no repo get a building of their own.
+  const chatOnly = (known: string[]) => (DEMO ? [] : chat.projects.filter((p) => !known.includes(buildingName(p, known))).map(chatRepo));
+  const owners = [...repos, ...local, ...chatOnly([...repos, ...local].map((r) => r.name))];
+  const guests = showcase.repos.filter((g) => !owners.some((r) => r.name.toLowerCase() === g.name.toLowerCase()));
+  const worldRepos = guests.length && (real || !repos.length) ? [...owners, ...guests] : owners;
   const engine = new Engine($('game') as HTMLCanvasElement);
   const input = new Input($('game') as HTMLCanvasElement);
   bindPanelInput((on) => input.setEnabled(on));
@@ -134,15 +170,71 @@ async function start(where: CityId | GeoPlace) {
   const ctx: GameCtx = {
     engine, input, player, interactions, labels, dayNight, repos, cityView,
     agents: new Map(agents.map((a) => [a.id, a])),
+    residentOffice: (name) => (residents?.snapshot ?? []).filter((r) => (r.id.startsWith('sshcode:') || r.id.startsWith('chat:'))
+      && r.site.repo.name === name && (r.phase === 'At work' || r.phase === 'Waiting for input')).map((r) => ({
+        id: r.id, name: r.name, title: r.title, waiting: r.phase === 'Waiting for input', seed: hashStr(r.id), open: () => inspectResident(r.id),
+        status: r.id.startsWith('chat:') ? (r.state === 'running' ? r.title : 'At the desk, in case you write back') : undefined,
+      })),
     enterBuilding: (r) => enterBuilding(r),
     exitBuilding: (how) => exitBuilding(how),
   };
 
   // ---- Building doors & labels ----
   const siteByRepo = new Map<string, Site>(place.sites.map((s) => [s.repo.name, s]));
+  const arrivals = new ProjectArrivals(place.world, labels);
+  const timeline = new CityTimeline();
+  const rewind = earth && !DEMO ? new CityRewind(labels) : null;
+  const residents = earth && !DEMO ? new CityResidents(earth, place.world, labels, interactions, inspectResident, (home) => {
+    void enterAgentApartment(home);
+  }) : null;
+  const overlook = residents ? new CityOverlook(engine.camera, $('game') as HTMLCanvasElement, input, place.world, timeline, {
+    toggle: () => { void toggleCityView(); },
+    perspective: () => { streetFirstPerson = !streetFirstPerson; },
+    meet: (resident) => { void meetResident(resident); },
+    walk: (resident) => {
+      if (!residents.startWalk(resident.id)) toast(`No clear walk is available for <b>${esc(resident.name)}</b> right now.`);
+    },
+    details: (resident) => inspectResident(resident.id),
+    inbox: () => { openCityInbox(readCityInbox); },
+    meetup: (resident, kind) => {
+      if (!residents.planMeetup(resident.id, kind)) toast('No coworker or reachable meetup spot is available for this project right now.');
+    },
+  }) : null;
+  let streetFirstPerson = false;
+  cityScene.add(arrivals.group);
+  if (residents) cityScene.add(residents.group);
+  if (rewind) cityScene.add(rewind.group);
+  function readCityInbox(): InboxSource {
+    return { ssh: activity, native: ctx.agents.values(), openNative: (id) => phone.openAgent(id), refresh: () => { void refreshSshcode(); } };
+  }
+  const activityKeys = new Map<string, string>();
+  let activityCounts = new Map<string, number>();
+  const indexActivity = () => {
+    activityKeys.clear();
+    activityCounts = new Map();
+    for (const project of activity?.projects ?? []) activityKeys.set(project.id, projectKey(project, repos));
+    for (const run of activity?.active ?? []) {
+      const name = activityBuilding(run);
+      if (name) activityCounts.set(name, (activityCounts.get(name) ?? 0) + 1);
+    }
+  };
+  function activityBuilding(run: SshcodeRun) {
+    const name = activityKeys.get(run.projectId);
+    const site = name && siteByRepo.get(name);
+    if (site && !site.repo.showcase) return site.repo.name;
+    return siteByRepo.get('Open Work')?.repo.name;
+  }
+  indexActivity();
+  const nativeWork = (repo: string) => { let n = 0; for (const a of ctx.agents.values()) if (a.repo === repo && (a.status === 'running' || a.status === 'preparing' || a.status === 'needs_input')) n++; return n; };
+  // Chats in the city: who is on duty where, which windows are lit and which doors are locked.
+  const chatCity = DEMO ? null : new ChatCity({
+    scene: cityScene, sites: () => siteByRepo, residents: () => residents?.snapshot ?? null, night: () => dayNight.night,
+    otherWork: (site) => (activityCounts.get(site.repo.name) ?? 0) + nativeWork(site.repo.name),
+  });
   const agentsByRepo = () => {
-    const m = new Map<string, number>();
+    const m = new Map(activityCounts);
     for (const a of ctx.agents.values()) if (a.status === 'running' || a.status === 'preparing') m.set(a.repo, (m.get(a.repo) ?? 0) + 1);
+    for (const [name, n] of chatCity?.counts() ?? []) m.set(name, (m.get(name) ?? 0) + n);
     return m;
   };
   const sitesHere = () => !earth || earth.atHome;
@@ -150,15 +242,24 @@ async function start(where: CityId | GeoPlace) {
   function addCityInteractions() {
     interactions.clear();
     if (!sitesHere()) { labels.clear(); return; }
-    for (const s of place.sites) {
-      interactions.add({
-        id: `door:${s.repo.name}`, position: s.approach, radius: s.repo.tier === 'landmark' ? 6 : 4.5,
-        label: `${s.repo.showcase ? 'Visit' : 'Enter'} ${s.repo.name}`, sub: s.repo.showcase ? visitWord(s.repo) : tierWord(s.repo),
-        action: () => enterBuilding(s.repo),
-      });
-    }
+    for (const s of place.sites) interactions.add(doorOf(s));
     refreshCityLabels();
   }
+  /** The prompt at a project's door. A workplace nobody is in is locked: you have the key. */
+  function doorOf(s: Site) {
+    const words = chatCity?.doorWords(s) ?? null;
+    return {
+      id: `door:${s.repo.name}`, position: s.approach, radius: s.repo.tier === 'landmark' ? 6 : 4.5,
+      label: `${chatCity?.locked(s) ? 'Unlock' : s.repo.sshcodeProject ? 'View activity at' : s.repo.showcase ? 'Visit' : 'Enter'} ${s.repo.name}`,
+      sub: words ?? (s.repo.showcase ? visitWord(s.repo) : tierWord(s.repo)),
+      action: () => enterBuilding(s.repo),
+    };
+  }
+  if (chatCity) chatCity.onChange = () => {
+    if (interior || generic || busy || !sitesHere()) return;
+    for (const s of place.sites) interactions.add(doorOf(s));
+    refreshCityLabels();
+  };
   function refreshCityLabels() {
     labels.clear();
     if (!sitesHere()) return;
@@ -168,16 +269,16 @@ async function start(where: CityId | GeoPlace) {
       labels.set(`b:${s.repo.name}`, new THREE.Vector3(s.top.x, s.top.y + 10, s.top.z),
         `${esc(s.repo.name)}${s.repo.showcase ? '<small>Public project</small>' : ''}${n ? `<small style="color:var(--good)">⚙ ${n} agent${n > 1 ? 's' : ''} working</small>` : ''}`,
         { maxDist: LABEL_DIST[s.repo.tier], minDist: 30, cls: n ? 'agent' : '' });
-      labels.set(`d:${s.repo.name}`, s.door.clone().add(new THREE.Vector3(0, 7.2, 0)).addScaledVector(s.doorOut, 1), `${esc(s.repo.name)}<small>${s.repo.showcase ? esc(visitWord(s.repo)) : tierWord(s.repo)}</small>`, { maxDist: 40 });
+      labels.set(`d:${s.repo.name}`, s.door.clone().add(new THREE.Vector3(0, 7.2, 0)).addScaledVector(s.doorOut, 1), `${esc(s.repo.name)}<small>${esc(chatCity?.doorWords(s) ?? (s.repo.showcase ? visitWord(s.repo) : tierWord(s.repo)))}</small>`, { maxDist: 40 });
     }
   }
   addCityInteractions();
-  if (earth) earth.onRebase = () => { if (!interior && !generic) addCityInteractions(); };
+  if (earth) earth.onRebase = () => { chatCity?.reset(); if (!interior && !generic) addCityInteractions(); };
   // Long flights re-center the world under you: carry the player (and their ride) across.
   if (earth) earth.onShift = (map) => { player.shift(map); xrShift?.(map); };
   let xrShift: ((map: (v: THREE.Vector3) => void) => void) | null = null;
   // The state of the work on the buildings: CI beacons, lit floors, releases, commits, walk-by news.
-  const cityPulse = installCityPulse({ sites: place.sites, scene: cityScene, camera: engine.camera, agents: () => ctx.agents, visible: sitesHere, night: () => dayNight.night,
+  const cityPulse = installCityPulse({ sites: place.sites, scene: cityScene, camera: engine.camera, agents: () => ctx.agents, otherAgents: () => activityCounts, visible: sitesHere, night: () => dayNight.night,
     partsNear: earth ? (x, z, r) => earth.footprintsNear(x, z, r).map((n) => ({ ring: n.ring, base: n.fp.base, top: n.fp.top, cx: n.cx, cz: n.cz })) : undefined });
 
   // ---- Live agents ---- (the web demo has none, and no socket to ask)
@@ -187,6 +288,12 @@ async function start(where: CityId | GeoPlace) {
     const prev = ctx.agents.get(msg.agent.id);
     ctx.agents.set(msg.agent.id, msg.agent);
     if (prev?.status !== msg.agent.status) {
+      const site = siteByRepo.get(msg.agent.repo);
+      if (residents) syncResidents();
+      else if (site && msg.agent.status === 'running' && (!prev || prev.status === 'preparing')) {
+        arrivals.start(`native:${msg.agent.id}`, msg.agent.name, site);
+      }
+      if (msg.agent.status === 'done' || msg.agent.status === 'error' || msg.agent.status === 'stopped') arrivals.stop(`native:${msg.agent.id}`);
       if (msg.agent.status === 'done') toast(`<b>${esc(msg.agent.name)}</b> finished in <b>${esc(msg.agent.repo)}</b> · ${msg.agent.filesChanged.length} files changed`, 8000);
       if (msg.agent.status === 'error') toast(`<b>${esc(msg.agent.name)}</b> hit an error in ${esc(msg.agent.repo)}`, 8000);
       // Not while a door is opening either: the city's labels would follow you inside.
@@ -205,6 +312,16 @@ async function start(where: CityId | GeoPlace) {
   async function enterBuilding(repo: Repo) {
     if (busy || interior) return;
     if (generic) await exitGeneric('door', 0);
+    if (repo.sshcodeProject) {
+      const site = siteByRepo.get(repo.name);
+      if (site) showActivity(site);
+      return;
+    }
+    if (repo.chatProject) {
+      const site = siteByRepo.get(repo.name);
+      if (site) enterResidentOffice(site);
+      return;
+    }
     busy = true;
     lastDoor = siteByRepo.get(repo.name) ?? null;
     if (repo.showcase) track('showcase_entered', { repo: repo.name });
@@ -288,14 +405,34 @@ async function start(where: CityId | GeoPlace) {
     interactions.clear();
     if (generic) for (const i of generic.it.interactions()) interactions.add(i);
   }
-  async function enterGeneric(hit: BuildingHit, kindOverride?: ReturnType<typeof kindOf>, make?: () => GenericInterior) {
+  /** Name and task over every agent in the room you're standing in. */
+  const tagged = new Set<string>();
+  function tagOccupants() {
+    const spots = generic?.it.occupantSpots?.() ?? [];
+    const seen = new Set<string>();
+    for (const spot of spots) {
+      const r = residents?.snapshot.find((x) => x.id === spot.id);
+      if (!r) continue;
+      const key = `room:${spot.id}`;
+      seen.add(key);
+      const t = threadOf(r.id) ? chat.thread(threadOf(r.id)!) : null;
+      const doing = r.phase === 'Sleeping' ? 'Asleep' : t ? (t.status === 'running' ? t.lastAction || 'Working' : 'At the desk') : r.phase;
+      labels.set(key, new THREE.Vector3(spot.position.x, spot.position.y + (r.phase === 'Sleeping' ? 1.3 : 2.15), spot.position.z),
+        `${esc(r.name)}<small>${esc(r.title.slice(0, 48))}</small><small>${esc(doing.slice(0, 48))}</small>`, { cls: 'agent', maxDist: 18 });
+    }
+    for (const key of tagged) if (!seen.has(key)) labels.remove(key);
+    tagged.clear();
+    for (const key of seen) tagged.add(key);
+  }
+  async function enterGeneric(hit: BuildingHit, kindOverride?: ReturnType<typeof kindOf>, make?: () => GenericInterior,
+    activityRoom?: { name: string; occupants: NonNullable<BuildingInfo['occupants']> }) {
     if (busy || interior || generic) return;
     busy = true;
     await fade(true);
     try {
       const f = hit.fp;
       const ring = f.ring.map((v, i) => v - (i % 2 ? f.cz : f.cx));
-      const it = make ? make() : buildGenericInterior({ key: f.key, ring, height: f.h, kind: kindOverride ?? kindOf(hit), name: f.poi?.name, poi: f.poi, doorWall: hit.wall, seed: f.key, country: earth?.country, view: { capture: cityView, origin: new THREE.Vector3(f.cx, hit.point.y, f.cz), yaw: 0, footprint: hit.ring }, pmrem: engine.pmrem, sun: dayNight.sun, lite: engine.renderer.xr.isPresenting });
+      const it = make ? make() : buildGenericInterior({ key: f.key, ring, height: f.h, kind: kindOverride ?? kindOf(hit), name: activityRoom?.name ?? f.poi?.name, poi: activityRoom ? undefined : f.poi, occupants: activityRoom?.occupants, doorWall: hit.wall, seed: f.key, country: earth?.country, view: { capture: cityView, origin: new THREE.Vector3(f.cx, hit.point.y, f.cz), yaw: 0, footprint: hit.ring }, pmrem: engine.pmrem, sun: dayNight.sun, lite: engine.renderer.xr.isPresenting });
       generic = { it, hit };
       interactions.remove('door:generic'); doorHit = null;
       labels.clear();
@@ -354,6 +491,7 @@ async function start(where: CityId | GeoPlace) {
   /** Drop into any spot on Earth (streams it in behind a fade). */
   async function dropAt(lat: number, lon: number, name: string) {
     if (!earth || busy) return;
+    overlook?.close();
     if (interior) await exitBuilding();
     if (generic) await exitGeneric('door', 0);
     busy = true;
@@ -403,6 +541,7 @@ async function start(where: CityId | GeoPlace) {
     return { at, facing: Math.atan2(s.door.x - at.x, s.door.z - at.z) };
   };
   const travelTo = async (s: Site) => {
+    overlook?.close();
     if (interior) await exitBuilding();
     if (generic) await exitGeneric('door', 0);
     if (earth && !earth.atHome) await dropAt(earth.home.lat, earth.home.lon, 'home');
@@ -413,6 +552,254 @@ async function start(where: CityId | GeoPlace) {
     if (minimap) minimap.waypoint = null;
     await fade(false);
   };
+
+  let replayId = 0;
+  function officeHit(site: Site) {
+    const out = site.door.clone().addScaledVector(site.doorOut, .45);
+    const hit = earth?.buildingNear(out.x, out.z, 1);
+    const fp = (site as Site & { fp?: { key: number } }).fp;
+    return hit && (!fp || hit.fp.key === fp.key) ? hit : null;
+  }
+  function enterResidentOffice(site: Site) {
+    if (!site.repo.sshcodeProject && !site.repo.chatProject) { void enterBuilding(site.repo); return; }
+    const hit = officeHit(site);
+    if (!hit) {
+      toast(`The office entrance for <b>${esc(site.repo.name)}</b> is unavailable in this neighborhood.`);
+      if (site.repo.sshcodeProject) showActivity(site);
+      return;
+    }
+    void enterGeneric(hit, 'office', undefined, {
+      name: site.repo.name,
+      occupants: { kind: 'working', list: () => (residents?.snapshot ?? []).filter((r) =>
+        r.site.repo.name === site.repo.name && (r.phase === 'At work' || r.phase === 'Waiting for input')).map(asRoomOccupant) },
+    });
+  }
+  const asRoomOccupant = (r: ResidentInfo) => ({
+    id: r.id, name: r.name, seed: hashStr(r.id), action: () => inspectResident(r.id), task: r.title,
+  });
+  function showActivity(site: Site) {
+    openProjectActivity(site.repo.name, () => {
+      const matches = (run: SshcodeRun) => activityBuilding(run) === site.repo.name;
+      return { active: activity?.active.filter(matches) ?? [], recent: activity?.recent.filter(matches) ?? [] };
+    }, (run) => {
+      void travelTo(site).then(() => arrivals.start(`replay:${++replayId}`, run.provider, site, .5));
+    }, earth ? () => {
+      void travelTo(site).then(() => enterResidentOffice(site));
+    } : undefined);
+  }
+
+  const startedAgents = new Set<string>();
+  function startArrivals() {
+    if (residents) { syncResidents(); return; }
+    let delay = .65;
+    for (const run of activity?.active ?? []) {
+      if (run.status !== 'running' || startedAgents.has(run.id)) continue;
+      const name = activityBuilding(run);
+      const site = name && siteByRepo.get(name);
+      if (!site) continue;
+      arrivals.start(`sshcode:${run.id}`, run.provider, site, delay);
+      startedAgents.add(run.id);
+      delay += .55;
+    }
+  }
+
+  function syncResidents() {
+    if (!residents || !sitesHere()) return;
+    const jobs = new Map<string, CityWork>();
+    for (const run of [...(activity?.active ?? []), ...(activity?.recent ?? [])]) {
+      const residentId = `sshcode:${run.residentId ?? run.id}`;
+      if (jobs.has(residentId)) continue;
+      const name = activityBuilding(run);
+      const site = name ? siteByRepo.get(name) : undefined;
+      if (!site) continue;
+      const state = run.finishedAt ? 'idle' : run.status === 'waiting' ? 'waiting'
+        : run.status === 'running' ? 'running' : 'prompted';
+      jobs.set(residentId, { id: residentId, name: run.provider, provider: run.provider,
+        title: run.title, model: run.model, state, site, assignmentId: run.id,
+        parentId: run.parentResidentId ? `sshcode:${run.parentResidentId}` : undefined });
+    }
+    for (const agent of ctx.agents.values()) {
+      const site = siteByRepo.get(agent.repo);
+      if (!site) continue;
+      const state = agent.status === 'needs_input' ? 'waiting' : agent.status === 'running' ? 'running'
+        : agent.status === 'preparing' ? 'prompted' : 'idle';
+      const id = `openworld:${agent.id}`;
+      jobs.set(id, { id, name: agent.name, provider: agent.provider === 'codex' ? 'Codex'
+        : agent.provider === 'gemini' ? 'Gemini' : agent.provider === 'grok' ? 'Grok'
+        : agent.provider === 'opencode' ? 'OpenCode' : 'Claude Code', title: agent.task, state, site, assignmentId: agent.id });
+    }
+    const ordered = [...jobs.values()].sort((a, b) => Number(a.state === 'idle') - Number(b.state === 'idle'));
+    // Agents from the chat always have a place in the city; other work fills the apartments that are left.
+    const mine = chatCity?.work() ?? [];
+    const busyOthers = ordered.filter((job) => job.state !== 'idle').length;
+    residents.sync([...mine, ...ordered.slice(0, Math.max(busyOthers, (mine.length ? 20 : 16) - mine.length))]);
+  }
+
+  async function enterAgentApartment(home: AgentApartment) {
+    if (!earth || busy) return;
+    overlook?.close();
+    if (interior) await exitBuilding();
+    if (generic) await exitGeneric('door', 0);
+    player.setVehicle('foot');
+    streetFirstPerson = true;
+    player.setWorld(place.world, home.approach.clone().addScaledVector(home.out, .9), Math.atan2(-home.out.x, -home.out.z));
+    let hit = earth.apartmentEntrance(home.id);
+    if (!hit) {
+      const location = earth.frame.toGeo(home.approach.x, home.approach.z);
+      await earth.teleport(location.lat, location.lon).catch(() => null);
+      hit = earth.apartmentEntrance(home.id);
+    }
+    if (!hit) { toast('The apartment entrance is unavailable here.'); return; }
+    await enterGeneric(hit, 'apartments', undefined, {
+      name: home.name,
+      occupants: { kind: 'sleeping', list: () => residents?.sleepingAt(home.id).map(asRoomOccupant) ?? [] },
+    });
+  }
+
+  async function meetResident(resident: ResidentInfo) {
+    if (busy || photo.active) return;
+    closePanel();
+    overlook?.close();
+    if (resident.phase === 'Sleeping') { await enterAgentApartment(resident.home); return; }
+    streetFirstPerson = true;
+    if (resident.indoors && resident.meetup?.project) {
+      const site = siteByRepo.get(resident.meetup.project);
+      if (site) {
+        await travelTo(site);
+        let hit = officeHit(site);
+        if (!hit && earth) {
+          const location = earth.frame.toGeo(site.approach.x, site.approach.z);
+          await earth.teleport(location.lat, location.lon).catch(() => null);
+          hit = officeHit(site);
+        }
+        if (hit) {
+          await enterGeneric(hit, 'office', undefined, {
+            name: resident.meetup.name,
+            occupants: { kind: 'meeting', list: () => (residents?.snapshot ?? []).filter((r) =>
+              r.indoors && r.meetup?.project === site.repo.name).map(asRoomOccupant) },
+          });
+          return;
+        }
+      }
+    }
+    if (resident.phase === 'At work' || resident.phase === 'Waiting for input') {
+      await travelTo(resident.site);
+      enterResidentOffice(resident.site);
+      return;
+    }
+    if (interior) await exitBuilding();
+    if (generic) await exitGeneric('door', 0);
+    const point = resident.position.clone();
+    const w = place.world;
+    let spot: THREE.Vector3 | undefined;
+    for (const [dx, dz] of [[3, 2], [-3, 2], [2, -3], [-2, -3], [0, 3], [0, -3]]) {
+      const x = point.x + dx, z = point.z + dz, y = w.groundY(x, z) + .07;
+      if (w.water && Number.isFinite(w.water(x, z))) continue;
+      const candidate = new THREE.Vector3(x, y, z);
+      w.colliders.resolve(candidate, .55);
+      if (Math.hypot(candidate.x - x, candidate.z - z) < .15) { spot = candidate; break; }
+    }
+    if (!spot) { await travelTo(resident.site); return; }
+    player.setVehicle('foot');
+    player.setWorld(w, spot, Math.atan2(point.x - spot.x, point.z - spot.z));
+  }
+
+  function inspectResident(id: string) {
+    // An agent from the chat: talking to it is the chat itself.
+    const thread = threadOf(id);
+    if (thread && dock) { closePanel(); overlook?.close(); dock.open(thread); return; }
+    const resident = residents?.snapshot.find((r) => r.id === id);
+    if (!resident) return;
+    const panel = openPanel({ title: resident.name, subtitle: esc(resident.provider) });
+    const heading = document.createElement('h4');
+    heading.textContent = resident.title;
+    const report = document.createElement('p');
+    report.className = 'list-item';
+    panel.body.append(heading, report);
+    const update = () => {
+      const current = residents?.snapshot.find((r) => r.id === id) ?? resident;
+      const status = { prompted: 'New assignment', running: 'Working', waiting: 'Waiting for input', idle: 'Off duty' }[current.state];
+      report.textContent = [current.phase, status, current.site.repo.name, current.model].filter(Boolean).join(' · ');
+    };
+    update();
+    const timer = setInterval(update, 500);
+    panel.onClose(() => clearInterval(timer));
+    const sshRun = [...(activity?.active ?? []), ...(activity?.recent ?? [])].find((r) => `sshcode:${r.residentId}` === id);
+    const actions = [
+      ['Visit project', () => { void travelTo(resident.site).then(() => enterResidentOffice(resident.site)); }],
+      ['Visit apartment', () => { void enterAgentApartment(resident.home); }],
+    ] as [string, () => void][];
+    if (sshRun?.threadId) actions.unshift(['Open thread', () => { openCityInbox(readCityInbox, sshRun); }]);
+    for (const [text, action] of actions) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'btn';
+      button.textContent = text;
+      button.addEventListener('click', () => { panel.close(); action(); });
+      panel.footer.append(button);
+    }
+  }
+
+  async function toggleCityView() {
+    if (!overlook || !earth || busy || photo.active || studio.busy || engine.renderer.xr.isPresenting || panelOpen()) return;
+    if (overlook.active) {
+      overlook.close();
+      streetFirstPerson = true;
+      return;
+    }
+    if (interior) await exitBuilding();
+    if (generic) await exitGeneric('door', 0);
+    if (!earth.atHome) await dropAt(earth.home.lat, earth.home.lon, place.title);
+    if (!earth.atHome) return;
+    player.setVehicle('foot');
+    const walking = residents?.snapshot.filter((resident) => !['Sleeping', 'At work', 'Waiting for input'].includes(resident.phase));
+    const origin = walking?.length
+      ? walking.reduce((sum, resident) => sum.add(resident.position), new THREE.Vector3()).multiplyScalar(1 / walking.length)
+      : player.position;
+    if (phone.isOpen()) phone.close();
+    overlook.open(origin);
+  }
+
+  let activitySignature = JSON.stringify(activity);
+  let nextPlacement = 0;
+  let placementProjects = '';
+  let activitySyncing = false;
+  let activityTimer: ReturnType<typeof setTimeout> | undefined;
+  async function refreshSshcode() {
+    if (activitySyncing) return;
+    clearTimeout(activityTimer);
+    activitySyncing = true;
+    try {
+      const next = await fetchSshcodeActivity();
+      const signature = JSON.stringify(next);
+      let additions: Site[] = [];
+      const projects = localProjects(next).filter((project) => !siteByRepo.has(project.name));
+      const requested = JSON.stringify(projects.map((project) => project.name).sort());
+      if (earth && projects.length && sitesHere() && (requested !== placementProjects || Date.now() >= nextPlacement)) {
+        additions = await earth.addProjectSites(projects);
+        placementProjects = requested;
+        nextPlacement = Date.now() + 30_000;
+      }
+      if (signature !== activitySignature || additions.length) {
+        const live = new Set(next?.active.map((run) => run.id));
+        for (const old of activity?.active ?? []) if (!live.has(old.id)) arrivals.stop(`sshcode:${old.id}`);
+        for (const site of additions) siteByRepo.set(site.repo.name, site);
+        activity = next;
+        activitySignature = signature;
+        indexActivity();
+        if (!interior && !generic && !busy) {
+          if (additions.length) addCityInteractions();
+          else refreshCityLabels();
+        }
+        startArrivals();
+        for (const id of startedAgents) if (!live.has(id)) startedAgents.delete(id);
+      }
+    } catch { /* Keep the last valid snapshot during a short read or connection failure. */ }
+    finally {
+      activitySyncing = false;
+      activityTimer = setTimeout(refreshSshcode, document.querySelector('.city-inbox') ? 1450 : 2500);
+    }
+  }
 
   // ---- Home: your apartment on Central Park South, reachable from anywhere on Earth ----
   const home = earth ? new HomeBase(earth, () => new Set(place.sites.map((s) => (s as Site & { fp?: { key: number } }).fp?.key).filter((k): k is number => k != null))) : null;
@@ -550,7 +937,7 @@ async function start(where: CityId | GeoPlace) {
 
   // ---- Vehicles (1–7): on foot, skateboard, bike, jeep, prop plane, kayak, motorboat ----
   function ride(id: VehicleId) {
-    if (interior || busy || panelOpen() || photo.active) return;
+    if (interior || busy || panelOpen() || photo.active || overlook?.active) return;
     if (player.vehicle === id) id = 'foot';
     if (!player.setVehicle(id)) {
       const why: Partial<Record<VehicleId, string>> = { kayak: 'No water nearby for the kayak.', boat: 'No water nearby for the boat.', plane: 'Not enough clear, flat ground to take off here. Try a park, a wide road or the air.', shuttle: 'Get out of the water first.' };
@@ -578,10 +965,10 @@ async function start(where: CityId | GeoPlace) {
     indoors: () => !!interior || !!generic || busy,
     atDoor: () => { const id = interactions.current?.id ?? ''; return id.startsWith('door:') && id !== 'door:generic' ? id.slice(5) : null; },
   });
-  input.onPress('KeyF', () => { if (!panelOpen() && !busy && !photo.active) photo.toggle(player.yaw, player.pitch); });
+  input.onPress('KeyF', () => { if (!panelOpen() && !busy && !photo.active && !overlook?.active) photo.toggle(player.yaw, player.pitch); });
 
   // ---- Keys ----
-  input.onPress('KeyE', () => { if (!panelOpen() && !busy && !photo.active) interactions.trigger(); });
+  input.onPress('KeyE', () => { if (!panelOpen() && !busy && !photo.active && !overlook?.active) interactions.trigger(); });
   input.onPress('KeyM', () => {
     if (busy) return;
     // The map opens indoors too, so you can teleport from one building straight into another.
@@ -618,16 +1005,64 @@ async function start(where: CityId | GeoPlace) {
   input.onPress('KeyX', () => { if (!panelOpen() && player.mode === 'walk' && player.speed < 0.5) robot.play(robot.state === 'sit' ? 'idle' : 'sit'); });
   input.onPress('Tab', () => {
     if (panelOpen() || interior) return;
-    openDirectory(place.sites, agentsByRepo(), place.title, { waypoint: setWaypoint, travel: travelTo, home: earth ? { address: HOME.address, waypoint: waypointHome, travel: () => { void goHome(); } } : undefined });
+    openDirectory(place.sites, agentsByRepo(), place.title, { waypoint: setWaypoint, travel: travelTo,
+      activity: (s) => s.repo.sshcodeProject || [...activityKeys.values()].includes(s.repo.name) ? () => showActivity(s) : undefined, home: earth ? { address: HOME.address, waypoint: waypointHome, travel: () => { void goHome(); } } : undefined });
   });
   installSettings({ location: () => hud?.location ?? null });
+  // ---- Chat (Enter): any model, in any project, from the corner of the city ----
+  const dock = DEMO ? null : installChatDock({
+    freeCursor: () => input.free(),
+    keyLabel: () => keymap.label('chat'),
+    openSettings: () => toggleSettings('agents'),
+    phase: (id) => residents?.snapshot.find((r) => r.id === `chat:${id}`)?.phase ?? null,
+    watch: (id) => {
+      const body = residents?.snapshot.find((r) => r.id === `chat:${id}`);
+      const t = chat.thread(id), site = t ? chatCity?.site(t.projectId) : null;
+      if (body) void meetResident(body);
+      else if (site) void travelTo(site);
+      else toast('This agent has no place in the city yet.');
+    },
+  });
+  // A reply landed while you were out in the city: say so, and one click opens it.
+  chat.on((e) => {
+    if (e.kind !== 'thread' || !e.was || e.was.status !== 'running') return;
+    const t = chat.thread(e.id);
+    if (!t || t.status === 'running' || !t.unread) return;
+    const note = toast(`<b>${esc(t.agent)}</b> ${t.status === 'error' ? 'hit a problem' : 'replied'} in <b>${esc(chat.project(t.projectId).name)}</b> · ${esc(t.title)}`, 9000);
+    note.style.cursor = 'pointer';
+    note.addEventListener('click', () => { note.remove(); dock?.open(t.id); });
+  });
+  // A project added from the chat gets its building without a restart (on the real map; classic cities place theirs at the start).
+  let placing = false;
+  const placeChatProjects = async () => {
+    if (placing || !earth || !sitesHere() || DEMO) return;
+    const missing = chatOnly([...siteByRepo.keys()]);
+    if (!missing.length) return;
+    placing = true;
+    try {
+      const additions = await earth.addProjectSites(missing);
+      for (const site of additions) siteByRepo.set(site.repo.name, site);
+      if (additions.length && !interior && !generic && !busy) addCityInteractions();
+    } catch { /* The map around home is still loading: the next change tries again. */ }
+    placing = false;
+  };
+  chat.on((e) => {
+    if (e.kind === 'state') void placeChatProjects();
+    // The moment you send, the agent gets up: don't wait for the next roll call.
+    if (e.kind === 'thread' && e.was?.status !== chat.thread(e.id)?.status) syncResidents();
+  });
+  setTimeout(() => { void placeChatProjects(); }, 4000);
+  input.onPress('Enter', () => { if (dock && !photo.active && !studio.busy && !panelOpen() && !worldMapOpen()) dock.summon(); });
+  input.onPress('KeyV', () => { void toggleCityView(); });
   input.onPress('KeyK', () => { if (!busy && !photo.active) toggleSettings(); });
   window.addEventListener('pointerdown', () => ambience.start(), { once: true });
 
   // ---- HUD ----
   $('loading').classList.add('hidden');
   $('hud').classList.remove('hidden');
-  toast(guestSites.length && !repos.length
+  toast(local.length
+    ? `Your SSHCode projects are here in <b>${esc(place.title)}</b>. Open the city directory (<b>${keymap.label('directory')}</b>) to find a project, see its work or watch an agent arrive.`
+    : guestSites.length && !repos.length
     ? `Welcome to <b>${esc(place.title)}</b>. Until you connect GitHub, the city is home to ${guestSites.length} famous open-source projects, like <b>${esc(guestSites[0].repo.name)}</b>${guestSites[1] ? ` and <b>${esc(guestSites[1].repo.name)}</b>` : ''}. Walk into any of them. ${DEMO ? 'Run OpenWorld on your own computer and your repos move in too.' : `Your own repos move in when you connect GitHub in Settings (<b>${keymap.label('settings')}</b>).`}${earth ? ` Hold <b>${keymap.label('jump')}</b> in the air to fly, <b>${keymap.label('map')}</b> for the map.` : ''}`
     : !repos.length
     ? `Welcome to <b>${esc(place.title)}</b>. Connect GitHub in Settings (<b>${keymap.label('settings')}</b>) and your repos move in as buildings. ${earth ? `Hold <b>${keymap.label('jump')}</b> in the air to fly, <b>${keymap.label('map')}</b> for the map of the world.` : ''}`
@@ -640,7 +1075,7 @@ async function start(where: CityId | GeoPlace) {
   let wxTimer = 0;
   const headingDeg = () => ((Math.atan2(Math.sin(player.yaw), -Math.cos(player.yaw)) * 180) / Math.PI + 360) % 360;
 
-  (window as unknown as { __ow: unknown }).__ow = { THREE, player, robot, dayNight, place, earth, ctx, enterBuilding, exitBuilding, engine, phone, dropAt, photo, ride, get generic() { return generic; }, get interior() { return interior; }, enterGeneric, exitGeneric, get waypoint() { return waypoint; }, setWaypointAt: (lat: number, lon: number, name: string) => { waypoint = { lat, lon, name }; }, autopilot, goHome, pulse: cityPulse.debug, openReview, studio, team };
+  (window as unknown as { __ow: unknown }).__ow = { THREE, player, robot, dayNight, place, earth, ctx, enterBuilding, exitBuilding, engine, phone, dropAt, photo, ride, residents, overlook, timeline, get generic() { return generic; }, get interior() { return interior; }, enterGeneric, exitGeneric, get waypoint() { return waypoint; }, setWaypointAt: (lat: number, lon: number, name: string) => { waypoint = { lat, lon, name }; }, autopilot, goHome, pulse: cityPulse.debug, openReview, studio, team };
 
   // ---- VR (Meta Quest, WebXR): Enter VR button, controllers, wrist phone ----
   const xr = installXR({
@@ -662,23 +1097,55 @@ async function start(where: CityId | GeoPlace) {
   const holdRender = new URLSearchParams(location.search).get('hold') === '1';
   const timer = new THREE.Timer();
   let time = 0;
+  let resyncResidents = 0;
+  const entranceVisitors: THREE.Vector3[] = [];
   function loop() {
     timer.update();
     const dt = Math.min(timer.getDelta(), 0.05);
     time += dt;
     xr.beforePlayer(dt);
-    if (studio.busy) { studio.update(dt); robot.update(dt); } else if (photo.active) { photo.update(dt); robot.update(dt); } else player.update(dt);
+    const canLook = !photo.active && !studio.busy && !engine.renderer.xr.isPresenting;
+    if (!canLook) overlook?.close();
+    const isOverhead = !!overlook?.active;
+    player.firstPerson = streetFirstPerson && canLook && !isOverhead;
+    if (!engine.renderer.xr.isPresenting) robot.root.visible = !player.firstPerson || player.vehicle !== 'foot';
+    if (studio.busy) { studio.update(dt); robot.update(dt); }
+    else if (photo.active) { photo.update(dt); robot.update(dt); }
+    else if (isOverhead) robot.update(dt);
+    else player.update(dt);
     xr.afterPlayer(dt);
+    if (overlook?.active) overlook.update(dt, () => residents?.snapshot ?? []);
+    const inReplay = overlook?.restoringPast ?? false;
+    overlook?.setAvailable(canLook, streetFirstPerson);
+    if (residents) {
+      resyncResidents -= dt;
+      if (resyncResidents <= 0) {
+        resyncResidents = 1.4;
+        syncResidents();
+        overlook?.setAttention(attentionCount(readCityInbox()));
+      }
+      const center = isOverhead ? overlook!.center : player.position;
+      const outside = !interior && !generic && sitesHere();
+      residents.update(dt, center, outside && !inReplay, isOverhead);
+      if (sitesHere() && timeline.end + 250 <= Date.now()) timeline.record(residents.snapshot);
+      rewind?.show(overlook?.replayFrame ?? null, center, dt, overlook?.playing ?? false);
+    }
     if (interior) {
       interior.update(dt);
     } else if (generic) {
       generic.it.update(dt, player);
+      tagOccupants();
     } else {
-      updateGenericDoor(dt);
+      if (!isOverhead) updateGenericDoor(dt);
       dayNight.update(dt, player.position);
-      place.update(dt, time, player.position);
-      cityPulse.update(dt, player.position, player.agl);
-      updateEntrances(dt, player.position);
+      const center = isOverhead ? overlook!.center : player.position;
+      place.update(dt, time, center);
+      cityPulse.update(dt, center, isOverhead ? 45 : player.agl);
+      chatCity?.update(dt, sitesHere());
+      arrivals.update(dt, center, sitesHere() && !inReplay);
+      entranceVisitors.length = 0;
+      entranceVisitors.push(...arrivals.visitors, ...(residents?.visitors ?? []));
+      updateEntrances(dt, isOverhead ? engine.camera.position : player.position, entranceVisitors);
       air.update(dt);
       if (minimap?.waypoint && Math.hypot(minimap.waypoint.x - player.position.x, minimap.waypoint.z - player.position.z) < 8) {
         toast(`Arrived at <b>${esc(minimap.waypoint.name)}</b>. Press <b>${keymap.label('interact')}</b> at the door.`);
@@ -688,7 +1155,7 @@ async function start(where: CityId | GeoPlace) {
     home?.update(dt, player.position, !interior && !generic && !busy ? { interactions, labels, enter: enterHome } : null);
     setNpcFocus(player.position);
     team.update(dt);
-    interactions.update(player.position, player.facing, !panelOpen() && !busy);
+    interactions.update(player.position, player.facing, !panelOpen() && !busy && !isOverhead);
     labels.update(engine.camera);
     ambience.update(dt, interior ? Infinity : air.nearest(player.position), dayNight.night);
     if (!holdRender || (window as unknown as { __owRender?: boolean }).__owRender) engine.render();
@@ -738,7 +1205,7 @@ async function start(where: CityId | GeoPlace) {
           g: veh && 'g' in veh ? (veh as { g: number }).g : undefined, imperial: imperial(),
           autopilot: autopilot.active ? { scale: autopilot.scale, limited: autopilot.limited, name: autopilot.target!.name, distance: autopilot.distance, eta: autopilot.eta() } : null,
         });
-        const n = [...ctx.agents.values()].filter((a) => a.status === 'running' || a.status === 'preparing').length;
+        const n = [...ctx.agents.values()].filter((a) => a.status === 'running' || a.status === 'preparing').length + (activity?.active.length ?? 0);
         agentEl.classList.toggle('hidden', n === 0);
         agentEl.textContent = `⚙ ${n} agent${n === 1 ? '' : 's'} working`;
         lookEl.classList.toggle('hidden', input.locked || panelOpen());
@@ -751,7 +1218,7 @@ async function start(where: CityId | GeoPlace) {
           ? `${esc(interior.repo.name)} HQ<small>${esc(interior.repo.description || 'Inside the building')}</small>`
           : `${esc(place.locationName(player.position.x, player.position.z))}<small>${esc(place.title)}${place.subtitle ? `, ${esc(place.subtitle)}` : ''}</small>`;
         timeEl.textContent = `${dayNight.label()}  ·  T to skip ahead`;
-        const n = [...ctx.agents.values()].filter((a) => a.status === 'running' || a.status === 'preparing').length;
+        const n = [...ctx.agents.values()].filter((a) => a.status === 'running' || a.status === 'preparing').length + (activity?.active.length ?? 0);
         agentEl.classList.toggle('hidden', n === 0);
         agentEl.textContent = `⚙ ${n} agent${n === 1 ? '' : 's'} working`;
         lookEl.classList.toggle('hidden', input.locked || panelOpen());
@@ -762,6 +1229,14 @@ async function start(where: CityId | GeoPlace) {
   }
   // The renderer's loop (not requestAnimationFrame) keeps running inside a VR session.
   engine.renderer.setAnimationLoop(loop);
+  if (!DEMO) {
+    startArrivals();
+    for (const agent of agents) {
+      const site = siteByRepo.get(agent.repo);
+      if (!residents && agent.status === 'running' && site) arrivals.start(`native:${agent.id}`, agent.name, site);
+    }
+    activityTimer = setTimeout(refreshSshcode, 1800);
+  }
 
   // ---- Where you left off: saved every few seconds and on the way out; resumed when the landing asks ----
   const atHomeInside = () => !!generic && !!home && generic.hit.fp.key === home.hit()?.fp.key;
@@ -852,10 +1327,16 @@ async function start(where: CityId | GeoPlace) {
     }
   }
   // Once a day, when something happened while you were away: a gentle nudge toward the briefing.
-  setTimeout(() => void maybePromptBriefing(briefingHooks), resume ? 2500 : 9000);
+  const showDailyBriefing = () => {
+    if (overlook?.active) { setTimeout(showDailyBriefing, 3500); return; }
+    void maybePromptBriefing(briefingHooks);
+  };
+  setTimeout(showDailyBriefing, resume ? 2500 : 9000);
 }
 
 function tierWord(r: Repo) {
+  if (r.sshcodeProject) return 'SSHCode project';
+  if (r.chatProject) return r.chatProject === 'general' ? 'Chats with no project folder' : 'Project office';
   if (r.showcase) return 'Public project';
   return { landmark: 'Skyscraper HQ', tower: 'Tower', midrise: 'Office building', small: 'Storefront studio' }[r.tier];
 }

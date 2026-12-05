@@ -42,6 +42,7 @@ export interface Chunk {
   fpGrid?: Map<string, FootprintData[]>;
   /** Benches in world space [x, y, z, rotY, …], for robots taking a break. */
   benches: number[];
+  parkMeetups: number[];
   /** Street-lamp heads in world space [x, y, z, …] (the night's lights). */
   lampHeads: Float32Array;
 }
@@ -599,6 +600,7 @@ export class Chunks {
       signals: o.signals.map((sg) => ({ phase: sg.phase })),
       bulbs, bulbInfo, scatters, parks,
       benches: benchesOf(o.props, rect.x0, rect.z0),
+      parkMeetups: o.parks.meetups.map((value, i) => value + (i % 3 === 0 ? rect.x0 : i % 3 === 2 ? rect.z0 : 0)),
       lampHeads: lampHeadsOf(o.lamps, rect.x0, rect.z0),
       decks: o.edges.filter((e) => e.bridge).map((e) => ({ pts: e.pts.map((val, i) => val + (i % 2 ? rect.z0 : rect.x0)), ys: e.ys, w: e.width })),
       stats: o.stats,

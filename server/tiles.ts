@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, readdir
 import { dirname, join } from 'node:path';
 import type { Express, Request, Response } from 'express';
 import { PATHS } from './config.ts';
+import { defaultCityTile } from './defaultCity.ts';
 
 const UA = 'OpenWorldHQ/0.1 (local open-world game)';
 const DIR = join(PATHS.cache, 'tiles');
@@ -164,6 +165,14 @@ export function registerTiles(app: Express) {
     const n = 2 ** z;
     if (!src || !Number.isInteger(z) || !Number.isInteger(x) || !Number.isInteger(y) || z < 0 || z > src.maxZ || x < 0 || y < 0 || x >= n || y >= n) {
       res.status(400).json({ error: 'bad tile' });
+      return;
+    }
+    // The Default City is made here, not fetched: its patch of sea answers with its own streets and ground.
+    const own = defaultCityTile(kind, z, x, y);
+    if (own) {
+      res.setHeader('Content-Type', own.type);
+      res.setHeader('Cache-Control', 'public, max-age=300');
+      res.end(own.body);
       return;
     }
     try {

@@ -91,7 +91,15 @@ export function connectLive() {
       listeners.forEach((l) => l(msg));
     } catch { /* ignore */ }
   };
+  ws.onopen = () => openListeners.forEach((l) => l());
   ws.onclose = () => setTimeout(connectLive, 2000);
+}
+
+const openListeners = new Set<() => void>();
+/** Runs each time the live socket connects (also after a drop), so a view can catch up on what it missed. */
+export function onLiveOpen(l: () => void) {
+  openListeners.add(l);
+  return () => openListeners.delete(l);
 }
 
 /** Tell our own server something over the live socket (teammates: where the robot is). Dropped while it reconnects. */

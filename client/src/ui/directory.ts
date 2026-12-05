@@ -6,7 +6,7 @@ import { esc } from '../interact.ts';
 const TIER_LABEL = { landmark: 'Skyscraper', tower: 'Tower', midrise: 'Mid-rise', small: 'Storefront' } as const;
 
 /** Tab: every project HQ in the city — set a waypoint or fast-travel to its door. */
-export function openDirectory(sites: Site[], agentsByRepo: Map<string, number>, cityName: string, actions: { waypoint(s: Site): void; travel(s: Site): void; home?: { address: string; waypoint(): void; travel(): void } }) {
+export function openDirectory(sites: Site[], agentsByRepo: Map<string, number>, cityName: string, actions: { waypoint(s: Site): void; travel(s: Site): void; activity?(s: Site): (() => void) | undefined; home?: { address: string; waypoint(): void; travel(): void } }) {
   const panel = openPanel({ title: 'City Directory', subtitle: `${sites.length} project headquarters in ${esc(cityName)}`, avatar: '⌘' });
   panel.footer.innerHTML = `<input type="text" placeholder="Search projects…" />`;
   const input = panel.footer.querySelector('input')!;
@@ -36,6 +36,7 @@ export function openDirectory(sites: Site[], agentsByRepo: Map<string, number>, 
       const r: Repo = s.repo;
       if (q && !`${r.name} ${r.description} ${r.language}`.toLowerCase().includes(q)) continue;
       const n = agentsByRepo.get(r.name) ?? 0;
+      const activity = actions.activity?.(s);
       const row = document.createElement('div');
       row.className = 'list-item';
       row.innerHTML = `
@@ -45,11 +46,13 @@ export function openDirectory(sites: Site[], agentsByRepo: Map<string, number>, 
           ${n ? `<span class="tag agent">${n} agent${n > 1 ? 's' : ''} working</span>` : ''}
           <span class="tag">${TIER_LABEL[r.tier]}</span>
         </div>
-        <small>${esc(r.description || r.language || '')} · ${r.showcase ? `public project · ${esc(r.fullName)}` : `${r.commits} commits · ${r.prs} PRs`}</small>
+        <small>${esc(r.description || r.language || '')} · ${r.sshcodeProject ? 'local work' : r.showcase ? `public project · ${esc(r.fullName)}` : `${r.commits} commits · ${r.prs} PRs`}</small>
         <div style="display:flex;gap:6px;margin-top:8px">
           <button class="btn" data-a="wp">Set waypoint</button>
           <button class="btn primary" data-a="go">Fast travel</button>
+          ${activity ? '<button class="btn" data-a="activity">SSHCode activity</button>' : ''}
         </div>`;
+      row.querySelector('[data-a=activity]')?.addEventListener('click', () => { panel.close(); activity?.(); });
       row.querySelector('[data-a=wp]')!.addEventListener('click', () => { actions.waypoint(s); panel.close(); });
       row.querySelector('[data-a=go]')!.addEventListener('click', () => { actions.travel(s); panel.close(); });
       panel.body.appendChild(row);

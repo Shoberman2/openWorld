@@ -12,10 +12,14 @@ export interface Prefs {
   /** 0..1, applied by the sound engine. */
   volume: number;
   muted: boolean;
+  /** The chat in the corner opens white; dark is a choice. */
+  chatTheme: 'light' | 'dark';
+  /** How the world is drawn: 3D with chunky pixels, or the smooth picture it had before. */
+  look: 'pixel' | 'smooth';
 }
 
 const STORE = 'ow.prefs';
-const DEFAULTS: Prefs = { showLocation: false, quality: 'auto', volume: 0.8, muted: false };
+const DEFAULTS: Prefs = { showLocation: false, quality: 'auto', volume: 0.8, muted: false, chatTheme: 'light', look: 'pixel' };
 const listeners = new Set<(p: Prefs) => void>();
 
 function load(): Prefs {

@@ -8,6 +8,11 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { FloorViews, type CityViewPlacement } from './cityView.ts';
 import { planarUV, plasterDetail, surfaceMaterial, type SurfaceName } from './surfaces.ts';
 import { quality } from '../engine.ts';
+import { disposeNpc, makeNpc, type Character } from '../characters.ts';
+
+export interface RoomOccupant { id: string; name: string; seed: number; action: () => void; /** What they're working on, shown over their head. */ task?: string }
+interface OccupantSlot { position: THREE.Vector3; yaw: number }
+interface RoomFloor { group: THREE.Group; inter: RoomInteraction[]; slots: OccupantSlot[] }
 import { furnishStore, storeType, STORE_LOOK, type Poi, type StoreKit } from './stores.ts';
 import { Buf, Frame, backdropTexture, edgeDist, hex, inRing, insetRing, rng, signedArea, slab, wall, type Opening, type RGB } from './kit.ts';
 
@@ -33,9 +38,10 @@ export interface BuildingInfo {
   sun?: THREE.DirectionalLight;
   /** Cheaper surfaces and no shadows (VR). */
   lite?: boolean;
+  occupants?: { kind: 'sleeping' | 'working' | 'meeting'; list(): RoomOccupant[] };
 }
 
-export interface RoomInteraction { id: string; position: THREE.Vector3; radius: number; label: string; sub?: string; action: () => void }
+export interface RoomInteraction { id: string; position: THREE.Vector3; radius: number; label: string; sub?: string; weight?: number; action: () => void }
 
 export interface GenericInterior {
   scene: THREE.Scene;
@@ -52,6 +58,8 @@ export interface GenericInterior {
   interactions(): RoomInteraction[];
   /** Called when interactions() changes (new floor): re-read it. */
   onInteractionsChanged: (() => void) | null;
+  /** The agents shown on this floor and where they are, for name tags. */
+  occupantSpots?(): { id: string; position: THREE.Vector3 }[];
   onExit: ((how: 'door' | 'window' | 'roof', floor: number) => void) | null;
 }
 
@@ -263,7 +271,48 @@ export function buildGenericInterior(info: BuildingInfo): GenericInterior {
   const viewMat = new THREE.MeshBasicMaterial({ map: viewTex, side: THREE.FrontSide });
 
   const colliders = new Colliders(8);
-  const floorsLoaded = new Map<number, { group: THREE.Group; inter: RoomInteraction[] }>();
+  const floorsLoaded = new Map<number, RoomFloor>();
+  const people = new Map<string, { npc: Character; inter: RoomInteraction }>();
+  let occupantsSignature = '';
+  let occupantTick = 0;
+  function clearOccupants() {
+    for (const { npc } of people.values()) {
+      npc.root.removeFromParent();
+      disposeNpc(npc);
+    }
+    people.clear();
+  }
+  function syncOccupants() {
+    const occupants = info.occupants;
+    if (!occupants) return;
+    const slots = floorsLoaded.get(cur)?.slots ?? [];
+    const all = occupants.list();
+    const stride = Math.max(1, floorsLoaded.get(0)?.slots.length ?? slots.length);
+    const visible = all.slice(cur * stride, cur * stride + slots.length);
+    const signature = `${cur}:${visible.map((person) => person.id).join(',')}`;
+    if (occupantsSignature === signature) return;
+    occupantsSignature = signature;
+    clearOccupants();
+    for (const [index, person] of visible.entries()) {
+      const slot = slots[index];
+      const npc = makeNpc(0x4f5b61, 0x88654f, { role: 'agent', seed: person.seed });
+      npc.root.position.copy(slot.position);
+      npc.root.rotation.y = slot.yaw;
+      if (occupants.kind === 'sleeping') {
+        if (npc.life) npc.life.away = true;
+        npc.root.rotateX(-Math.PI / 2);
+        npc.mixer.update(.02);
+      }
+      if (occupants.kind === 'meeting') npc.gesture('agree');
+      scene.add(npc.root);
+      people.set(person.id, { npc, inter: {
+        id: `room-agent:${person.id}`, position: slot.position, radius: 3.2, weight: 0.55,
+        label: occupants.kind === 'sleeping' ? `Check on ${person.name}` : `Talk to ${person.name}`,
+        sub: occupants.kind === 'sleeping' ? 'Sleeping' : occupants.kind === 'meeting' ? 'Project meetup' : person.task ?? 'At work', action: person.action,
+      } });
+    }
+    api.onInteractionsChanged?.();
+  }
   let cur = 0;
 
   const addCol = (owner: string, pts: number[], y0: number, y1: number) => {
@@ -290,7 +339,8 @@ export function buildGenericInterior(info: BuildingInfo): GenericInterior {
     }
   };
 
-  function buildFloor(f: number) {
+  function buildFloor(f: number): RoomFloor {
+    const slots: OccupantSlot[] = [];
     const y = f * H;
     const owner = `floor:${f}`;
     const solid = new Buf(), glow = new Buf(), ceil = new Buf(), floorB = new Buf(), gloss = new Buf(), metal = new Buf(), glass = new Buf(), leaves = new Buf();
@@ -593,6 +643,10 @@ export function buildGenericInterior(info: BuildingInfo): GenericInterior {
       collide(u, v, w + 1.7, 0.66, fu, fv, 2.1);
     };
     const bed = (u: number, v: number, fu: number, fv: number) => {
+      if (info.occupants?.kind === 'sleeping') slots.push({
+        position: new THREE.Vector3(F.x(u + fu * .83, v + fv * .83), y + .62, F.z(u + fu * .83, v + fv * .83)),
+        yaw: F.yaw(fu, fv),
+      });
       const p = at(u, v, fu, fv), duvet = pick(PAL.duvet);
       p(0, 0, 0.12, 1.65, 0.2, 2.1, PAL.wood);
       p(0, 0.02, 0.32, 1.55, 0.2, 2.0, PAL.white);
@@ -655,7 +709,25 @@ export function buildGenericInterior(info: BuildingInfo): GenericInterior {
       if (partial && kind === 'shop') storage(placeGrid, fbox, solid, owner, y, R);
     } else if (kind === 'office' || kind === 'tower') {
       if (!own) lightGrid(3.6, y + H - 0.02);
-      if (f === 0) {
+      if (f === 0 && info.occupants?.kind === 'meeting') {
+        placeGrid(5, 3.5, 6, 5, .75, 4, (u, v) => {
+          table(u, v, 3.4, 1.35, 0, 1, PAL.woodLight, PAL.dark);
+          for (const t of [-1, 1]) for (const s of [-.95, 0, .95]) {
+            officeChair(u + s, v + t * 1.1, 0, t);
+            slots.push({ position: new THREE.Vector3(F.x(u + s, v + t * 1.1), y, F.z(u + s, v + t * 1.1)), yaw: F.yaw(0, -t) });
+          }
+        });
+        if (!slots.length) placeGrid(2.2, 2.7, .75, .75, .22, 1, (u, v) => {
+          table(u, v, 1.55, .7, 0, 1, PAL.woodLight, PAL.dark);
+          for (const side of [-1, 1]) {
+            officeChair(u, v + side * .9, 0, side);
+            slots.push({ position: new THREE.Vector3(F.x(u, v + side * .9), y, F.z(u, v + side * .9)), yaw: F.yaw(0, -side) });
+          }
+        });
+        if (!slots.length) placeGrid(.85, .85, 1.6, 1.6, .2, 2, (u, v) => {
+          slots.push({ position: new THREE.Vector3(F.x(u, v), y, F.z(u, v)), yaw: F.yaw(0, 1) });
+        });
+      } else if (f === 0 && info.occupants?.kind !== 'working') {
         // Lobby: a stone reception desk facing the door, a lounge, plants.
         const ru = du + (F.u(din.x, din.z)) * 5, rv = dv + (F.v(din.x, din.z)) * 5;
         const fu = -F.u(din.x, din.z), fv = -F.v(din.x, din.z);
@@ -691,17 +763,38 @@ export function buildGenericInterior(info: BuildingInfo): GenericInterior {
               p(0, -0.1, 0.755, 0.42, 0.012, 0.13, PAL.white);
               if (R() < 0.3) cyl(gloss, u + s + 0.45, v + t * 0.35, 0.75, 0.04, 0.035, 0.1, PAL.white, 10);
               officeChair(u + s, v + t * 1.1, 0, t);
+              if (info.occupants?.kind === 'working') slots.push({
+                position: new THREE.Vector3(F.x(u + s, v + t * 1.1), y, F.z(u + s, v + t * 1.1)),
+                yaw: F.yaw(0, -t),
+              });
             }
             fbox(solid, null, u, v, y + 0.72, 3.2, 0.42, 0.04, hex(0x7f8a95));
           }
           collide(u, v, 3.2, 1.6, 0, 1, 1.2);
           if (k % 9 === 4) robot(u + 2, v, 0, 1);
         });
+        // A small office where no bench fits: single desks in what room there is, so whoever works here has a seat.
+        if (info.occupants?.kind === 'working' && !slots.length) {
+          placeGrid(1.5, 1.5, 2.0, 2.2, 0.35, 6, (u, v) => {
+            const p = at(u, v - 0.35, 0, -1);
+            p(0, 0, 0.72, 1.4, 0.03, 0.7, PAL.white, gloss);
+            p(-0.65, 0, 0, 0.05, 0.72, 0.56, PAL.steel, metal); p(0.65, 0, 0, 0.05, 0.72, 0.56, PAL.steel, metal);
+            p(0, 0.2, 0.75, 0.04, 0.2, 0.04, PAL.dark, metal);
+            p(0, 0.2, 0.93, 0.62, 0.38, 0.025, PAL.black, gloss);
+            p(0, 0.187, 0.95, 0.58, 0.34, 0.005, PAL.screen, glow);
+            officeChair(u, v + 0.35, 0, 1);
+            slots.push({ position: new THREE.Vector3(F.x(u, v + 0.35), y, F.z(u, v + 0.35)), yaw: F.yaw(0, -1) });
+            collide(u, v - 0.35, 1.4, 0.7, 0, 1, 1.2);
+          });
+          if (!slots.length) placeGrid(0.85, 0.85, 1.6, 1.6, 0.2, 4, (u, v) => {
+            slots.push({ position: new THREE.Vector3(F.x(u, v), y, F.z(u, v)), yaw: F.yaw(0, 1) });
+          });
+        }
         placeGrid(0.8, 0.8, 9, 8, 0.7, 10, (u, v) => plant(u, v, 1.2));
       }
     } else if (kind === 'apartments' || kind === 'house') {
       if (!own) downlights(2.4, y + H);
-      if (f === 0 && kind === 'apartments') {
+      if (f === 0 && kind === 'apartments' && info.occupants?.kind !== 'sleeping') {
         // Lobby: brass mailboxes, a bench, plants, a pendant.
         placeGrid(2.4, 0.4, 6, 6, 0.4, 2, (u, v) => {
           const p = at(u, v, 0, 1);
@@ -713,7 +806,9 @@ export function buildGenericInterior(info: BuildingInfo): GenericInterior {
         placeGrid(0.8, 0.8, 5, 5, 0.6, 6, (u, v) => plant(u, v, 1.2));
       } else {
         // A home: living, dining, kitchen, bedroom and study, spread over the floor.
-        const clusters = ['living', 'dining', 'kitchen', 'bed', 'bed', 'living', 'study'];
+        const clusters = info.occupants?.kind === 'sleeping'
+          ? ['bed', 'bed', 'living', 'dining', 'kitchen', 'living', 'study']
+          : ['living', 'dining', 'kitchen', 'bed', 'bed', 'living', 'study'];
         placeGrid(3.8, 3.2, 5.2, 4.6, 0.5, kind === 'house' ? 4 : 40, (u, v, k) => {
           const what = clusters[(k + f) % clusters.length];
           if (what === 'living') {
@@ -858,7 +953,7 @@ export function buildGenericInterior(info: BuildingInfo): GenericInterior {
       m.matrixAutoUpdate = false;
       group.add(m);
     }
-    return { group, inter };
+    return { group, inter, slots };
   }
 
   // Make hole rings wind opposite to the contour (ShapeUtils is tolerant, but be tidy).
@@ -898,6 +993,7 @@ export function buildGenericInterior(info: BuildingInfo): GenericInterior {
     aimSun();
     api.floor = f;
     api.title = `${info.name ?? KIND_NAME[kind]}${floors > 1 ? ` · ${f === 0 ? 'ground floor' : `floor ${f + 1}`}` : ''}`;
+    if (info.occupants) syncOccupants();
     api.onInteractionsChanged?.();
   }
 
@@ -962,9 +1058,16 @@ export function buildGenericInterior(info: BuildingInfo): GenericInterior {
       if (lift?.moving) return;
       const f = Math.max(0, Math.min(floors - 1, Math.floor((p.position.y + 0.8) / H)));
       if (f !== cur) setFloor(f);
+      if (info.occupants) {
+        if (info.occupants.kind !== 'sleeping') for (const { npc } of people.values()) npc.mixer.update(dt);
+        occupantTick -= dt;
+        if (occupantTick <= 0) { occupantTick = .5; syncOccupants(); }
+      }
     },
-    interactions() { return floorsLoaded.get(cur)?.inter ?? []; },
+    interactions() { return [...(floorsLoaded.get(cur)?.inter ?? []), ...Array.from(people.values(), (person) => person.inter)]; },
+    occupantSpots() { return Array.from(people, ([id, person]) => ({ id, position: person.inter.position })); },
     dispose() {
+      clearOccupants();
       for (const fl of floorsLoaded.values()) fl.group.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) m.geometry.dispose(); });
       floorsLoaded.clear();
       colliders.clear();
@@ -977,6 +1080,11 @@ export function buildGenericInterior(info: BuildingInfo): GenericInterior {
     },
   };
   setFloor(0);
+  // In a narrow building the usual spot just inside the door can sit within a wall's (deliberately thick)
+  // collider, and the player would be set down on top of that wall. Step clear of it.
+  const clear = spawn.clone().setY(0.2);
+  colliders.resolve(clear, 0.5);
+  if (inRing(outer, clear.x, clear.z)) { spawn.x = clear.x; spawn.z = clear.z; }
   return api;
 }
 
