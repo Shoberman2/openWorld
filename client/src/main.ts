@@ -1,6 +1,7 @@
 // Settings first: a saved quality choice must reach the URL before the engine reads it.
 import './prefs.ts';
 import * as THREE from 'three';
+import { inject } from '@vercel/analytics';
 import type { AgentInfo, CityId, GeoPlace, Repo, SshcodeActivity, SshcodeRun } from '../../shared/types.ts';
 import { api, connectLive, onLive, track } from './api.ts';
 import { DEMO } from './demo.ts';
@@ -54,6 +55,8 @@ import { loadShowcase, visitWord } from './showcase.ts';
 import { installChatDock } from './chat/dock.ts';
 import { chat } from './chat/store.ts';
 import { ChatCity, buildingName, chatRepo, threadOf } from './chat/city.ts';
+
+inject();
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
