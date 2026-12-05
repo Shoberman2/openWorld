@@ -1,0 +1,226 @@
+// Where the chats live in the city. Every chat is an agent with a home and a workplace: send a message
+// and it leaves its apartment for the project's building; while it works the windows are lit; a while
+// after it answers it goes home, the lights go out and the doors lock.
+import * as THREE from 'three';
+import type { ChatProject, ChatThreadInfo, Repo } from '../../../shared/types.ts';
+import type { Site } from '../place.ts';
+import type { CityWork, ResidentInfo } from '../city/residents.ts';
+import { windowTexture } from '../city/signals.ts';
+import { setEntranceLocks } from '../city/entrance.ts';
+import { chat } from './store.ts';
+
+/** How long an agent stays at its desk after answering, in case you write back. */
+export const STAY_MS = 150_000;
+/** Sleeping agents that keep an apartment in the city, beyond the ones at work. */
+const NEIGHBORS = 12;
+
+const alias = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+const folderName = (dir: string | null) => dir?.split('/').filter(Boolean).pop() ?? '';
+
+/** The building a chat project works in: one that already carries its name (a repo HQ), else its own. */
+export function buildingName(project: ChatProject, known: Iterable<string>) {
+  const want = new Set([alias(project.name), alias(folderName(project.dir))].filter(Boolean));
+  for (const name of known) if (want.has(alias(name))) return name;
+  return project.name;
+}
+
+/** A building for a chat project that has no GitHub repo behind it (the General room included). */
+export function chatRepo(project: ChatProject): Repo {
+  return {
+    name: project.name, fullName: project.name, owner: '', description: project.dir ? 'Chat project' : 'Chats with no project folder', url: '', homepageUrl: '',
+    isPrivate: true, language: null, languageColor: null, stars: 0, diskKb: 0, commits: 0, prs: 0,
+    pushedAt: '', createdAt: '', tier: 'small', score: 0, hasLogo: false, brandColor: project.dir ? '#3f6f8a' : '#7a6a4f', chatProject: project.id,
+  };
+}
+
+export const threadOf = (residentId: string) => (residentId.startsWith('chat:') ? residentId.slice(5) : null);
+const onDuty = (t: ChatThreadInfo, now: number) => t.status === 'running' || (!!t.finishedAt && now - Date.parse(t.finishedAt) < STAY_MS);
+const INSIDE = new Set(['At work', 'Waiting for input']);
+
+function inRing(p: number[], x: number, z: number) {
+  let inside = false;
+  for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) if ((p[i + 1] > z) !== (p[j + 1] > z) && x < ((p[j] - p[i]) * (z - p[i + 1])) / (p[j + 1] - p[i + 1]) + p[i]) inside = !inside;
+  return inside;
+}
+
+/** Lit windows on every floor of a building, as one mesh. */
+function windowsFor(site: Site, mat: THREE.Material) {
+  const ring = site.footprint;
+  if (!ring || ring.length < 6) return null;
+  const base = site.door.y, h = site.top.y - base;
+  const floors = Math.max(1, Math.floor((h - 0.8) / 3.4));
+  // Very tall towers light a spread of floors rather than every one.
+  const first = 0;
+  const count = Math.min(floors - first, 16), step = (floors - first) / count;
+  const pos: number[] = [], uv: number[] = [], idx: number[] = [];
+  for (let k = 0, n = ring.length / 2; k < n; k++) {
+    const j = (k + 1) % n;
+    const ax = ring[k * 2], az = ring[k * 2 + 1], bx = ring[j * 2], bz = ring[j * 2 + 1];
+    const len = Math.hypot(bx - ax, bz - az);
+    if (len < 2.6) continue;
+    let nx = -(bz - az) / len, nz = (bx - ax) / len;
+    const mx = (ax + bx) / 2, mz = (az + bz) / 2;
+    if (inRing(ring, mx + nx * 0.6, mz + nz * 0.6)) { nx = -nx; nz = -nz; }
+    const tx = -nz, tz = nx, half = len * 0.46, cx = mx + nx * 0.34, cz = mz + nz * 0.34;
+    const cols = Math.max(1, Math.round(len / 2.7));
+    for (let f = 0; f < count; f++) {
+      const y = base + (first + Math.floor(f * step)) * 3.4 + Math.min(2.0, h * 0.5), bh = Math.min(1.7, h * 0.4);
+      if (y + bh / 2 > site.top.y - 0.3) continue;
+      const v0 = pos.length / 3;
+      pos.push(cx - tx * half, y - bh / 2, cz - tz * half, cx + tx * half, y - bh / 2, cz + tz * half, cx + tx * half, y + bh / 2, cz + tz * half, cx - tx * half, y + bh / 2, cz - tz * half);
+      uv.push(0, 0, cols / 4, 0, cols / 4, 1, 0, 1);
+      idx.push(v0, v0 + 1, v0 + 2, v0, v0 + 2, v0 + 3);
+    }
+  }
+  if (!idx.length) return null;
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  const mesh = new THREE.Mesh(g, mat);
+  mesh.matrixAutoUpdate = false;
+  mesh.frustumCulled = false;
+  return mesh;
+}
+
+export interface ChatCityOptions {
+  scene: THREE.Scene;
+  /** Every project building in the city, by name. */
+  sites: () => Map<string, Site>;
+  /** The agents that have a body in the city (null in a city without residents). */
+  residents: () => ResidentInfo[] | null;
+  /** Other work going on in a building (coding agents started elsewhere), so its doors stay open. */
+  otherWork: (site: Site) => number;
+  night: () => number;
+}
+
+export class ChatCity {
+  readonly group = new THREE.Group();
+  private mat = new THREE.MeshBasicMaterial({ map: windowTexture(), toneMapped: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3 });
+  private lights = new Map<string, THREE.Mesh | null>();
+  private signature = '';
+  private tick = 0;
+  /** Called when a building opens, locks, lights up or goes dark (labels and door prompts follow). */
+  onChange: (() => void) | null = null;
+
+  constructor(private o: ChatCityOptions) {
+    this.group.name = 'chat-work-lights';
+    o.scene.add(this.group);
+  }
+
+  /** The building a project's agents work in (the General room when the project has none of its own yet). */
+  site(projectId: string): Site | null {
+    const sites = this.o.sites();
+    const project = chat.project(projectId);
+    return sites.get(buildingName(project, sites.keys())) ?? sites.get(buildingName(chat.project('general'), sites.keys())) ?? null;
+  }
+
+  /** Buildings that belong to chat projects (these lock up when nobody is in). */
+  workplaces(): Site[] {
+    const out = new Set<Site>();
+    for (const p of chat.projects) { const s = this.site(p.id); if (s) out.add(s); }
+    return [...out];
+  }
+
+  private threadsAt(site: Site) { return chat.threads.filter((t) => this.site(t.projectId) === site); }
+
+  /** The city's view of every chat: who is on duty and where. Working agents first, then the latest sleepers. */
+  work(): CityWork[] {
+    const now = Date.now();
+    const jobs: CityWork[] = [];
+    let resting = 0;
+    for (const t of chat.threads) {
+      const duty = onDuty(t, now);
+      if (!duty && resting++ >= NEIGHBORS) continue;
+      const site = this.site(t.projectId);
+      if (!site) continue;
+      const model = chat.model(t.model);
+      const label = model ? `${model.group} ${model.label}`.replace(/^(\w+) \1/, '$1') : 'Agent';
+      jobs.push({
+        id: `chat:${t.id}`, name: t.agent, provider: label, model: label, title: t.title, site, assignmentId: t.id,
+        state: t.status === 'running' ? 'running' : duty ? 'waiting' : 'idle',
+      });
+    }
+    return jobs;
+  }
+
+  /** Agents who are in the building right now. */
+  inside(site: Site): { thread: ChatThreadInfo; working: boolean }[] {
+    const bodies = this.o.residents();
+    const now = Date.now();
+    return this.threadsAt(site).filter((t) => {
+      if (!onDuty(t, now)) return false;
+      // In a city where agents walk, the lights wait for them to arrive.
+      const body = bodies?.find((r) => r.id === `chat:${t.id}`);
+      return !bodies || !body ? t.status === 'running' : INSIDE.has(body.phase);
+    }).map((thread) => ({ thread, working: thread.status === 'running' }));
+  }
+
+  /** Chats working per building, for the signs over the roofs and the directory. */
+  counts() {
+    const m = new Map<string, number>();
+    for (const t of chat.working) { const s = this.site(t.projectId); if (s) m.set(s.repo.name, (m.get(s.repo.name) ?? 0) + 1); }
+    return m;
+  }
+
+  isWorkplace(site: Site) { return this.workplaces().includes(site); }
+  locked(site: Site) { return this.isWorkplace(site) && !this.inside(site).length && !this.o.otherWork(site); }
+
+  /** What the door says: who is in, or who has the key. */
+  doorWords(site: Site): string | null {
+    if (!this.isWorkplace(site)) return null;
+    const names = (list: string[]) => (list.length > 2 ? `${list.slice(0, 2).join(', ')} and ${list.length - 2} more` : list.join(' and '));
+    const here = this.inside(site);
+    if (here.length) {
+      const busy = here.filter((x) => x.working).map((x) => x.thread.agent);
+      return busy.length ? `Open · ${names(busy)} working` : `Open · ${names(here.map((x) => x.thread.agent))} at the desk`;
+    }
+    if (this.o.otherWork(site)) return 'Open';
+    // Someone who answered while still on the road is coming in to wait at the desk all the same.
+    const now = Date.now();
+    const due = this.threadsAt(site).filter((t) => onDuty(t, now)).map((t) => t.agent);
+    if (due.length) return `Locked · ${names(due)} on the way`;
+    return 'Locked · everyone has gone home';
+  }
+
+  /** Lights and locks follow the people. Cheap enough to run a few times a second. */
+  update(dt: number, visible: boolean) {
+    this.group.visible = visible;
+    const nt = this.o.night();
+    this.mat.color.setRGB(1.0 + 0.9 * nt, 0.88 + 0.68 * nt, 0.7 + 0.42 * nt);
+    if ((this.tick -= dt) > 0) return;
+    this.tick = 0.4;
+    const places = this.workplaces();
+    const now = Date.now();
+    const locked: THREE.Vector3[] = [];
+    let signature = '';
+    const lit = new Set<string>();
+    for (const site of places) {
+      const here = this.inside(site);
+      const isLocked = !here.length && !this.o.otherWork(site);
+      if (isLocked) locked.push(site.door);
+      if (here.length) lit.add(site.repo.name);
+      signature += `${site.repo.name}:${isLocked ? 'L' : 'O'}:${here.map((x) => `${x.thread.agent}${x.working ? '*' : ''}`).join(',')}:${this.threadsAt(site).filter((t) => onDuty(t, now)).length};`;
+    }
+    setEntranceLocks(locked);
+    for (const site of places) {
+      const name = site.repo.name;
+      if (lit.has(name) && !this.lights.has(name)) {
+        const mesh = windowsFor(site, this.mat);
+        this.lights.set(name, mesh);
+        if (mesh) this.group.add(mesh);
+      }
+      const mesh = this.lights.get(name);
+      if (mesh) mesh.visible = lit.has(name);
+    }
+    if (signature !== this.signature) { this.signature = signature; this.onChange?.(); }
+  }
+
+  /** The world moved under us (a long flight re-centered it): the window meshes are rebuilt where the buildings now are. */
+  reset() {
+    for (const mesh of this.lights.values()) if (mesh) { mesh.geometry.dispose(); mesh.removeFromParent(); }
+    this.lights.clear();
+    this.signature = '';
+    this.tick = 0;
+  }
+}

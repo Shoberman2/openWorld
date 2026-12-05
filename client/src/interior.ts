@@ -1209,6 +1209,49 @@ export async function buildInterior(ctx: GameCtx, repo: Repo, view?: CityViewPla
     else if (msg.type === 'agent:event') onAgentEvent(msg.agentId, msg.event);
   });
 
+  const residentDesks = new Map<string, { slot: (typeof labSlots)[number]; npc: Character; waiting: boolean }>();
+  let residentTick = 0;
+  function removeResidentDesk(id: string) {
+    const entry = residentDesks.get(id);
+    if (!entry) return;
+    entry.npc.root.removeFromParent();
+    disposeNpc(entry.npc);
+    removeLabel(`resident-desk:${id}`);
+    ctx.interactions.remove(`resident-desk:${id}`);
+    if (!entry.slot.agentId) {
+      drawIdleMonitor(entry.slot.c, 3, 'Free desk for a new agent');
+      entry.slot.t.needsUpdate = true;
+    }
+    residentDesks.delete(id);
+  }
+  function refreshResidentDesks() {
+    const residents = ctx.residentOffice?.(repo.name) ?? [];
+    for (const [id, entry] of residentDesks) {
+      if (entry.slot.agentId || !residents.some((r) => r.id === id)) removeResidentDesk(id);
+    }
+    for (const resident of residents) {
+      let entry = residentDesks.get(resident.id);
+      if (!entry) {
+        const slot = labSlots.find((s) => !s.agentId && ![...residentDesks.values()].some((r) => r.slot === s));
+        if (!slot) break;
+        const npc = makeNpc(0xe2e8ef, 0x34e0c8, { role: 'agent', seed: resident.seed });
+        npc.root.position.set(slot.x, 0, slot.z - .78);
+        floorGroups[LAB_F].add(npc.root);
+        entry = { slot, npc, waiting: !resident.waiting };
+        residentDesks.set(resident.id, entry);
+      }
+      if (entry.waiting === resident.waiting) continue;
+      entry.waiting = resident.waiting;
+      const { slot } = entry;
+      const key = `resident-desk:${resident.id}`;
+      const status = resident.status ?? (resident.waiting ? 'Waiting for input' : 'Working in SSHCode');
+      drawIdleMonitor(slot.c, resident.seed % 100, status);
+      slot.t.needsUpdate = true;
+      addLabel(key, new THREE.Vector3(slot.x, 2.1, slot.z - .78), `${esc(resident.name)}<small>${status}</small>`, { cls: 'agent', maxDist: 16 }, LAB_F);
+      addInteract(key, new THREE.Vector3(slot.x, 0, slot.z - .78), 2.1, `Talk to ${resident.name}`, status, resident.open, LAB_F);
+    }
+  }
+
   // ---------- agents with a question: a raised hand and a speech bubble ----------
   function askBubble(s: AgentSlot) {
     const a = s.info;
@@ -1656,7 +1699,12 @@ export async function buildInterior(ctx: GameCtx, repo: Repo, view?: CityViewPla
           else { if (Math.random() < 0.4) gesture(n.ch, 'agree'); n.nextGesture = 8 + Math.random() * 14; }
         }
       }
-      if (cur === LAB_F) tickRounds(dt);
+      if (cur === LAB_F) {
+        tickRounds(dt);
+        residentTick -= dt;
+        if (residentTick <= 0) { residentTick = .45; refreshResidentDesks(); }
+        for (const { npc } of residentDesks.values()) npc.mixer.update(dt);
+      }
       // Walkers: along their path at an office pace, turning into each leg.
       for (let k = walks.length - 1; k >= 0; k--) {
         const w = walks[k], pos = w.n.ch.root.position, to = w.pts[w.i];
@@ -1696,6 +1744,7 @@ export async function buildInterior(ctx: GameCtx, repo: Repo, view?: CityViewPla
     dispose() {
       offLive();
       offPulse();
+      for (const id of residentDesks.keys()) removeResidentDesk(id);
       for (const c of lobbyWork.children) (c.userData.dispose as (() => void) | undefined)?.();
       lift.dispose();
       for (const id of interactIds) ctx.interactions.remove(id);

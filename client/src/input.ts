@@ -15,6 +15,7 @@ export class Input {
   mouseDY = 0;
   enabled = true;
   locked = false;
+  allowPointerLock = true;
   /** Input from another device (VR controllers): held key codes and an analog stick (x right, y forward). */
   virtual = { keys: new Set<string>(), x: 0, y: 0 };
   private pressHandlers = new Map<string, Array<() => void>>();
@@ -32,6 +33,8 @@ export class Input {
         return;
       }
       if (isTyping(e)) return;
+      if (e.code === 'Tab' && !this.allowPointerLock && e.target instanceof Element
+        && e.target.closest('.city-view-switch, .city-view-roster, .panel')) return;
       const code = keymap.translate(e.code);
       if (e.code === 'Tab' || code === 'Tab') e.preventDefault();
       if (!code) return;
@@ -41,7 +44,7 @@ export class Input {
     window.addEventListener('keyup', (e) => {
       if (e.code === 'AltLeft' || e.code === 'AltRight') {
         e.preventDefault();
-        if (this.altHeld && this.altRelock && this.enabled && !isTyping(e)) this.canvas.requestPointerLock();
+        if (this.altHeld && this.altRelock && this.enabled && this.allowPointerLock && !isTyping(e)) this.canvas.requestPointerLock();
         this.altHeld = false; this.altRelock = false;
         return;
       }
@@ -60,7 +63,7 @@ export class Input {
     canvas.addEventListener('click', () => {
       // A drag that looked around isn't a click: keep the cursor free.
       if (this.drag?.looked) return;
-      if (this.enabled && !this.locked && !this.altHeld) canvas.requestPointerLock();
+      if (this.enabled && this.allowPointerLock && !this.locked && !this.altHeld) canvas.requestPointerLock();
     });
     document.addEventListener('pointerlockchange', () => {
       this.locked = document.pointerLockElement === canvas;
@@ -129,7 +132,7 @@ export class Input {
   }
 
   lock() {
-    if (!this.locked) this.canvas.requestPointerLock();
+    if (this.allowPointerLock && !this.locked) this.canvas.requestPointerLock();
   }
 
   /** Let the mouse go (a free cursor for the phone or a panel) until the game view is clicked again. */

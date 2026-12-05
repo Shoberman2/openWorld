@@ -51,7 +51,7 @@ function segDist(x: number, z: number, ax: number, az: number, bx: number, bz: n
 export function chooseEarthSites(
   repos: Repo[], fps: HostFp[], edges: NEdge[],
   solid: (x: number, z: number) => boolean, wet: (x: number, z: number) => boolean, ground: (x: number, z: number) => number,
-  radius: number,
+  radius: number, occupied: EarthSite[] = [],
 ): { sites: EarthSite[]; leftovers: Repo[] } {
   const segs = new SegGrid<{ ax: number; az: number; bx: number; bz: number; w: number; drive: boolean }>();
   for (const e of edges) for (let i = 0; i + 3 < e.pts.length; i += 2) {
@@ -96,12 +96,13 @@ export function chooseEarthSites(
   const sorted = [...byScore(repos.filter((r) => !r.showcase)), ...byScore(repos.filter((r) => r.showcase))];
   const sites: EarthSite[] = [];
   const taken = new Set<HostFp>();
-  const spaced = (d: Door) => sites.every((s) => s.door.distanceTo(d.door) > 14);
+  const reserved = new Set(occupied.map((site) => site.fp.key));
+  const spacedFrom = (d: Door, existing: EarthSite[]) => existing.every((s) => s.door.distanceTo(d.door) > 14);
   const claim = (repo: Repo, pool: HostFp[]) => {
     for (const f of pool) {
-      if (taken.has(f)) continue;
+      if (taken.has(f) || reserved.has(f.key)) continue;
       const door = findDoor(f, repo.tier === 'small' ? 3.5 : 6);
-      if (!door || !spaced(door)) continue;
+      if (!door || !spacedFrom(door, occupied) || !spacedFrom(door, sites)) continue;
       taken.add(f);
       sites.push(makeSite(repo, f, door));
       return true;
@@ -110,7 +111,7 @@ export function chooseEarthSites(
   };
   const tallPool = usable.filter((f) => dist0(f) < radius * 0.7).sort((a, b) => (b.h - dist0(b) * 0.3) - (a.h - dist0(a) * 0.3));
   const leftovers: Repo[] = [], guestLeftovers: Repo[] = [];
-  let hub: HostFp | null = null;
+  let hub: HostFp | null = occupied[0]?.fp ?? null;
   for (const guests of [false, true]) {
     const pass = sorted.filter((r) => !!r.showcase === guests);
     if (!pass.length) continue;

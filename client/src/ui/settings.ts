@@ -175,9 +175,23 @@ function display(page: HTMLElement) {
         <h4>On screen</h4>
         ${toggle('loc', 'Location panel', 'Coordinates, altitude, heading, weather and address in the top-left corner. Always in Settings › Location.', prefs.showLocation)}
         ${toggle('look', 'Building names', 'Name and address of the building in the middle of the view.', lookLabels.on)}
+        <div class="st-row">
+          <div class="st-act"><b>Chat color</b><span>The chat in the top-right corner opens white. Dark suits a night in the city.</span></div>
+          <div class="st-seg" role="radiogroup" aria-label="Chat color">
+            <button data-chat="light" role="radio" aria-checked="${prefs.chatTheme === 'light'}">Light</button>
+            <button data-chat="dark" role="radio" aria-checked="${prefs.chatTheme === 'dark'}">Dark</button>
+          </div>
+        </div>
       </section>
       <section class="st-group">
         <h4>Graphics</h4>
+        <div class="st-row">
+          <div class="st-act"><b>Look</b><span>Pixel draws the same 3D city in chunky pixels with inked edges. Smooth is the full-resolution picture. Switches right away.</span></div>
+          <div class="st-seg" role="radiogroup" aria-label="Look">
+            <button data-style="pixel" role="radio" aria-checked="${prefs.look === 'pixel'}">Pixel</button>
+            <button data-style="smooth" role="radio" aria-checked="${prefs.look === 'smooth'}">Smooth</button>
+          </div>
+        </div>
         <div class="st-row">
           <div class="st-act"><b>Quality</b><span>Ultra renders up to 4K with sharper shadows, finer ambient occlusion, extra antialiasing and more of the city in detail, and lowers the resolution by itself if frames run long. Performance renders less and streams a smaller area: for older laptops and VR. ${autoNote()}Changing it reloads; you'll be right back.</span></div>
           <div class="st-seg" role="radiogroup">
@@ -198,9 +212,11 @@ function display(page: HTMLElement) {
       </section>`;
   };
   const onClick = (e: MouseEvent) => {
-    const t = (e.target as HTMLElement).closest<HTMLElement>('[data-toggle],[data-q]');
+    const t = (e.target as HTMLElement).closest<HTMLElement>('[data-toggle],[data-q],[data-style],[data-chat]');
     if (!t) return;
     if (t.dataset.q) { if (t.dataset.q !== prefs.quality) applyQuality(t.dataset.q as typeof prefs.quality); return; }
+    if (t.dataset.style) { setPref('look', t.dataset.style === 'smooth' ? 'smooth' : 'pixel'); render(); return; }
+    if (t.dataset.chat) { setPref('chatTheme', t.dataset.chat === 'dark' ? 'dark' : 'light'); render(); return; }
     const id = t.dataset.toggle;
     if (id === 'loc') setPref('showLocation', !prefs.showLocation);
     else if (id === 'look') lookLabels.on = !lookLabels.on;

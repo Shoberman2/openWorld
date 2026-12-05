@@ -31,6 +31,8 @@ export interface ParkOut {
   rocks: Float32Array;
   /** Stone walls along big parks' edges. */
   wall: MeshData | null;
+  /** Dry park clearings near an existing path. */
+  meetups: number[];
 }
 
 // Cover classes in the raster.
@@ -329,7 +331,17 @@ export function buildParks(c: ParkCtx) {
     g.restore();
   };
 
-  const out: ParkOut = { trees: new Float32Array(trees), rocks: new Float32Array(rocks), wall: wallBuf.out() };
+  const meetups: number[] = [];
+  if (lod === 0 && parkPolys.length) {
+    for (let z = 8; z < size - 8 && meetups.length < 36; z += 7) for (let x = 8; x < size - 8 && meetups.length < 36; x += 7) {
+      if (at(x, z) !== PARK || c.wetAt(x, z) || c.built(x, z) || c.road(x, z)) continue;
+      if (![[4, 0], [-4, 0], [0, 4], [0, -4], [7, 0], [0, 7]].some(([dx, dz]) => c.road(x + dx, z + dz))) continue;
+      let spaced = true;
+      for (let i = 0; i < meetups.length; i += 3) if (Math.hypot(meetups[i] - x, meetups[i + 2] - z) < 32) { spaced = false; break; }
+      if (spaced) meetups.push(x, c.hAt(x, z), z);
+    }
+  }
+  const out: ParkOut = { trees: new Float32Array(trees), rocks: new Float32Array(rocks), wall: wallBuf.out(), meetups };
   return { out, paint };
 }
 

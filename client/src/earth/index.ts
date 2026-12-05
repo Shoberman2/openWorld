@@ -21,8 +21,20 @@ import { driveLeft } from './build/chunk.ts';
 import { EU_TAXI_SHARE, euVehicles } from './cities/eu-vehicles.ts';
 import { cityTaxiShare, tintCityTaxis } from './apac-traffic.ts';
 import type { FootprintData } from './build/types.ts';
+import type { RoadNet } from './net.ts';
 
 const HOME_R = 850;
+
+export interface AgentApartment {
+  id: number;
+  name: string;
+  door: THREE.Vector3;
+  out: THREE.Vector3;
+  approach: THREE.Vector3;
+  roof: THREE.Vector3;
+}
+
+export interface OutdoorMeetup { kind: 'cafe' | 'park'; name: string; position: THREE.Vector3 }
 
 export interface EarthApi {
   frame: GeoFrame;
@@ -34,6 +46,12 @@ export interface EarthApi {
   /** Move to a spot on Earth (streams it in first). Returns where the player should stand. */
   teleport(lat: number, lon: number, say?: (m: string) => void): Promise<THREE.Vector3>;
   heightAt(x: number, z: number): number;
+  /** Give newly seen projects a free building near home without moving existing projects. */
+  addProjectSites(repos: Repo[]): Promise<EarthSite[]>;
+  roadNetwork(): RoadNet;
+  apartmentSites(): AgentApartment[];
+  apartmentEntrance(id: number): BuildingHit | null;
+  meetupSpots(center: THREE.Vector3, radius: number): OutdoorMeetup[];
   /** "Midtown, New York" style names for the HUD. */
   area(x: number, z: number): { place: string; sub: string };
   onRebase: (() => void) | null;
@@ -162,6 +180,7 @@ export async function buildEarthPlace(place: GeoPlace, repos: Repo[], say: (m: s
     console.info(`[earth] ${pick.leftovers.length} projects found no building within ${Math.round(r)} m: ${pick.leftovers.map((p) => `${p.name} (${p.tier})`).join(", ")}`);
   }
   chunks.keepCpu = false;
+  let apartmentHosts: EarthSite[] = [];
   const sitesGroup = new THREE.Group();
   for (const g of await Promise.all(sites.map((s: EarthSite) => buildEarthRepo(s)))) sitesGroup.add(g);
   sitesGroup.traverse((obj) => { obj.matrixAutoUpdate = false; obj.updateMatrix(); });
@@ -413,6 +432,88 @@ export async function buildEarthPlace(place: GeoPlace, repos: Repo[], say: (m: s
     frame, e0, home, atHome, country,
     onRebase: null,
     heightAt,
+    async addProjectSites(newRepos) {
+      if (!atHome || !newRepos.length) return [];
+      const origin = frame;
+      const available = newRepos.filter((repo) => !sites.some((site) => site.repo.name === repo.name));
+      if (!available.length) return [];
+      collect();
+      const edges = [...chunks.net.drive, ...chunks.net.walk.filter((edge) => !edge.drive)];
+      const additions = chooseEarthSites(available, fps, edges, solid, wet, heightAt, HOME_R * 2.4, [...sites, ...apartmentHosts]).sites;
+      const buildings = await Promise.all(additions.map(buildEarthRepo));
+      if (origin !== frame || !atHome) return [];
+      for (const group of buildings) {
+        group.traverse((object) => { object.matrixAutoUpdate = false; object.updateMatrix(); });
+        sitesGroup.add(group);
+      }
+      sites.push(...additions);
+      return additions;
+    },
+    roadNetwork: () => chunks.net,
+    apartmentSites() {
+      if (!atHome) return [];
+      if (!apartmentHosts.length) {
+        collect();
+        const edges = [...chunks.net.drive, ...chunks.net.walk.filter((edge) => !edge.drive)];
+        const center = sites[0]?.center ?? { x: 0, z: 0 };
+        const candidates = fps.filter((f) => f.area >= 230 && f.area <= 1450 && f.h >= 11
+          && Math.hypot(f.cx - center.x, f.cz - center.z) > 85);
+        const homes: Repo[] = Array.from({ length: 5 }, (_, i) => ({
+          name: `Agent Apartments ${i + 1}`, fullName: '', owner: '', description: '', url: '', homepageUrl: '',
+          isPrivate: true, language: null, languageColor: null, stars: 0, diskKb: 0, commits: 0, prs: 0,
+          pushedAt: '', createdAt: '', score: 0, tier: 'small', hasLogo: false, brandColor: '',
+        }));
+        apartmentHosts = chooseEarthSites(homes, candidates, edges, solid, wet, heightAt, HOME_R, sites).sites;
+      }
+      return apartmentHosts.map((s) => ({
+        id: s.fp.key, name: s.repo.name, door: s.door, out: s.doorOut,
+        approach: s.door.clone().addScaledVector(s.doorOut, 1.65), roof: s.top,
+      }));
+    },
+    apartmentEntrance(id) {
+      if (!atHome) return null;
+      const site = apartmentHosts.find((host) => host.fp.key === id);
+      if (!site) return null;
+      const pos = site.door.clone().addScaledVector(site.doorOut, .4);
+      const hit = chunks.buildingNear(pos.x, pos.z, .9);
+      return hit?.fp.key === id ? hit : null;
+    },
+    meetupSpots(center, radius) {
+      if (!atHome) return [];
+      const venues: OutdoorMeetup[] = [];
+      const free = (p: THREE.Vector3) => {
+        p.y = heightAt(p.x, p.z);
+        if (wet(p.x, p.z)) return false;
+        const probe = p.clone().add(new THREE.Vector3(0, .1, 0));
+        colliders.resolve(probe, .65);
+        return Math.hypot(probe.x - p.x, probe.z - p.z) < .25;
+      };
+      const close = (x: number, z: number) => Math.hypot(x - center.x, z - center.z) <= radius;
+      for (const ch of chunks.chunks.values()) {
+        if (ch.lod !== 0 || center.x + radius < ch.x0 || center.x - radius > ch.x0 + ch.size
+          || center.z + radius < ch.z0 || center.z - radius > ch.z0 + ch.size) continue;
+        const parks = ch.parkMeetups;
+        for (let i = 0; i < parks.length; i += 3) {
+          if (!close(parks[i], parks[i + 2])) continue;
+          const position = new THREE.Vector3(parks[i], parks[i + 1], parks[i + 2]);
+          if (free(position)) venues.push({ kind: 'park', name: 'Park path', position });
+        }
+        for (const f of ch.footprints) {
+          if (!f.poi || !/cafe|coffee|café/i.test([f.poi.cls, f.poi.sub, f.poi.name].join(' ')) || !close(f.cx + ch.x0, f.cz + ch.z0)) continue;
+          let best: THREE.Vector3 | null = null;
+          for (let i = 0; i < f.ring.length; i += 2) {
+            const j = (i + 2) % f.ring.length;
+            const dx = f.ring[j] - f.ring[i], dz = f.ring[j + 1] - f.ring[i + 1], length = Math.hypot(dx, dz);
+            if (length < 3) continue;
+            const point = new THREE.Vector3(ch.x0 + (f.ring[i] + f.ring[j]) / 2 - dz / length * 3, 0,
+              ch.z0 + (f.ring[i + 1] + f.ring[j + 1]) / 2 + dx / length * 3);
+            if (free(point) && (!best || point.distanceToSquared(center) < best.distanceToSquared(center))) best = point;
+          }
+          if (best) venues.push({ kind: 'cafe', name: f.poi.name, position: best });
+        }
+      }
+      return venues.sort((a, b) => a.position.distanceToSquared(center) - b.position.distanceToSquared(center));
+    },
     onShift: null,
     attach(camera, sky) { cam = camera; dn = sky; },
     setLite(on) { lite = on; tune(); crowdBudget(); },

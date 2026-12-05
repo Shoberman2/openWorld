@@ -201,6 +201,8 @@ interface Entry {
   /** Stands in for those parts in the group, so anything that restyles the group's meshes (a stale project's dust) shows here. */
   probe: THREE.Mesh;
   dusty: boolean;
+  /** Nobody is working inside: the lobby is dark and the doors stay shut for passers-by. */
+  locked: boolean;
 }
 const entries: Entry[] = [];
 const PROBE_GEO = new THREE.BufferGeometry();
@@ -223,6 +225,26 @@ function dustOf(m: THREE.Material) {
   }
   return d;
 }
+const darkMats = new Map<THREE.Material, THREE.Material>();
+/** Lights out: the same surfaces with their glow turned right down, for a locked-up lobby. */
+function darkOf(m: THREE.Material) {
+  let d = darkMats.get(m);
+  if (!d) {
+    const c = m.clone() as THREE.MeshStandardMaterial;
+    if (c.emissiveIntensity != null) c.emissiveIntensity *= 0.04;
+    if (c.color && (m === MAT?.downlight || m === MAT?.ceilingLight)) c.color.multiplyScalar(0.12);
+    darkMats.set(m, (d = c));
+  }
+  return d;
+}
+
+let lockedDoors: THREE.Vector3[] = [];
+/**
+ * Which project doors are locked right now (by door position). A locked lobby goes dark and its doors only
+ * open for the people who work there; everything else about the entrance stays as it was.
+ */
+export function setEntranceLocks(doors: THREE.Vector3[]) { lockedDoors = doors; }
+
 function rebuildShared() {
   for (const h of sharedHolders.values()) {
     h.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
@@ -240,7 +262,7 @@ function rebuildShared() {
     let mats = byHost.get(host);
     if (!mats) byHost.set(host, (mats = new Map()));
     for (const st of e.statics) {
-      const mat = e.dusty ? dustOf(st.mat) : st.mat;
+      const mat = e.dusty ? dustOf(st.mat) : e.locked ? darkOf(st.mat) : st.mat;
       const l = mats.get(mat) ?? [];
       l.push(st.geo.clone().applyMatrix4(m4));
       mats.set(mat, l);
@@ -254,7 +276,7 @@ function rebuildShared() {
       list.forEach((x) => x.dispose());
       if (!g) continue;
       const m = new THREE.Mesh(g, mat);
-      const base = [...dustMats].find(([, d]) => d === mat)?.[0] ?? mat;
+      const base = [...dustMats].find(([, d]) => d === mat)?.[0] ?? [...darkMats].find(([, d]) => d === mat)?.[0] ?? mat;
       const see = base === MAT?.glass;
       m.castShadow = !see && base !== MAT?.downlight && base !== MAT?.ceilingLight;
       m.receiveShadow = !see;
@@ -267,7 +289,7 @@ function rebuildShared() {
 }
 
 /** Doors slide open when you're close, the revolving door turns; far entrances are hidden. */
-export function updateEntrances(dt: number, player: THREE.Vector3) {
+export function updateEntrances(dt: number, player: THREE.Vector3, visitors: THREE.Vector3[] = []) {
   const night = shared.uNight.value;
   for (let i = entries.length - 1; i >= 0; i--) {
     const e = entries[i];
@@ -278,6 +300,8 @@ export function updateEntrances(dt: number, player: THREE.Vector3) {
     if (!e.attached) { e.attached = true; sharedDirty = 0.25; }
     const dusty = e.probe.material !== MAT!.stone;
     if (dusty !== e.dusty) { e.dusty = dusty; sharedDirty = Math.max(sharedDirty, 0.05); }
+    const locked = lockedDoors.some((p) => Math.hypot(p.x - e.at.x, p.z - e.at.z) < 4.5 && Math.abs(p.y - e.at.y) < 6);
+    if (locked !== e.locked) { e.locked = locked; sharedDirty = Math.max(sharedDirty, 0.05); }
     // An entrance is a few dozen small meshes: past ~180 m (or from well above) it is a few pixels
     // under its tower, and a city of them was most of the frame's draw calls. Shadows closer still.
     const d = Math.hypot(player.x - e.at.x, player.y - e.at.y, player.z - e.at.z);
@@ -289,12 +313,13 @@ export function updateEntrances(dt: number, player: THREE.Vector3) {
       for (const m of e.casters) m.castShadow = cast;
       e.casting = cast;
     }
-    e.halo.opacity = night * 0.85;
-    const want = d < 5 && Math.abs(player.y - e.at.y) < 4 ? 1 : 0;
+    e.halo.opacity = night * (e.locked ? 0.12 : 0.85);
+    const entering = visitors.some((v) => v.distanceToSquared(e.at) < 25);
+    const want = (!e.locked && d < 5 && Math.abs(player.y - e.at.y) < 4) || entering ? 1 : 0;
     e.open += (want - e.open) * Math.min(1, dt * (want ? 3.2 : 1.6));
     for (const l of e.leaves) l.mesh.position.x = l.closedX + (l.openX - l.closedX) * e.open;
     if (e.wings) {
-      e.spin += ((want ? 1.1 : 0.12) - e.spin) * Math.min(1, dt * 1.5);
+      e.spin += ((want ? 1.1 : e.locked ? 0 : 0.12) - e.spin) * Math.min(1, dt * 1.5);
       e.wings.rotation.y += e.spin * dt;
     }
   }
@@ -513,7 +538,7 @@ export function buildEntrance(o: EntranceOpts): THREE.Group {
   probe.visible = false;
   group.add(probe);
   const at = new THREE.Vector3(o.door.x + o.out.x * P, o.door.y, o.door.z + o.out.z * P);
-  entries.push({ group, at, leaves, halo, wings, open: 0, spin: 0, attached: false, casters: null, casting: true, statics: b.take(), probe, dusty: false });
+  entries.push({ group, at, leaves, halo, wings, open: 0, spin: 0, attached: false, casters: null, casting: true, statics: b.take(), probe, dusty: false, locked: false });
   return group;
 }
 

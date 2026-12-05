@@ -17,6 +17,7 @@ import { searchPlaces, reverse } from './geo.ts';
 import { registerOffice } from './office.ts';
 import { registerMasters } from './masters.ts';
 import { registerTiles } from './tiles.ts';
+import { defaultCityPlace } from './defaultCity.ts';
 import { registerWeather } from './weather.ts';
 import { registerPhotos } from './photos.ts';
 import { registerClips } from './clips.ts';
@@ -27,11 +28,14 @@ import { registerSchedules } from './schedules.ts';
 import { registerBriefing } from './briefing.ts';
 import { registerControl } from './control.ts';
 import { registerProviders, providerStatuses } from './providers/index.ts';
-import { guardHttp, localOnly, trustedRequest } from './guard.ts';
+import { guardHttp, localOnly, loopback, trustedRequest } from './guard.ts';
 import { registerTeam } from './team/index.ts';
 import { teamStats } from './team/stats.ts';
 import { registerShowcase, showcaseStats, showcaseToggle } from './showcase.ts';
+import { readSshcodeActivity } from './sshcode.ts';
+import { registerCityControl } from './city-control.ts';
 import { registerGitHubLogin, clientId as githubClientId } from './githubLogin.ts';
+import { registerChat } from './chat.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.env.PORT) || 4317;
@@ -203,7 +207,18 @@ app.post('/api/talk', h(async (req, res) => {
 
 // ---------- agents ----------
 
+const cityControl = registerCityControl(app);
 app.get('/api/agents', h(async () => listAgents()));
+app.get('/api/sshcode/activity', h(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  if (!loopback(req.socket.remoteAddress) || hidingPrivate()) return { available: false };
+  try {
+    const activity = await readSshcodeActivity();
+    return activity ? { available: true, activity } : { available: false };
+  } catch {
+    return res.status(503).json({ error: 'SSHCode activity is temporarily unavailable' });
+  }
+}));
 app.post('/api/agents', h(async (req) => {
   const repo = await findRepo(String(req.body?.repo));
   return startAgent(repo, String(req.body?.task || ''), req.body?.provider ? String(req.body.provider) : null);
@@ -231,7 +246,7 @@ app.get('/api/geo/search', h(async (req) => searchPlaces(String(req.query.q ?? '
 app.get('/api/geo/reverse', h(async (req, res) => {
   const lat = Number(req.query.lat), lon = Number(req.query.lon);
   if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 85 || Math.abs(lon) > 180) return res.status(400).json({ error: 'lat and lon are required' });
-  return (await reverse(Math.round(lat * 1e4) / 1e4, Math.round(lon * 1e4) / 1e4)) ?? res.status(404).json({ error: 'nothing there' });
+  return defaultCityPlace(lat, lon) ?? (await reverse(Math.round(lat * 1e4) / 1e4, Math.round(lon * 1e4) / 1e4)) ?? res.status(404).json({ error: 'nothing there' });
 }));
 
 // ---------- boardroom ----------
@@ -348,6 +363,9 @@ registerControl(app);
 // ---- agents & keys ----
 registerProviders(app, h);
 
+// ---- city chat: your own conversations with any model ----
+const chat = registerChat(app, h, (msg) => broadcastAll(msg));
+
 // ---- teammates: presence and chat through a team relay (never the main server's port) ----
 const team = registerTeam(app, h, (msg) => broadcastAll(msg));
 
@@ -402,6 +420,7 @@ process.on('unhandledRejection', (e) => console.warn('Unhandled:', e instanceof 
 for (const sig of ['SIGINT', 'SIGTERM'] as const) {
   process.once(sig, () => {
     stopAllAgents();
-    process.exit(0);
+    chat.stopAll();
+    void cityControl.close().finally(() => process.exit(0));
   });
 }

@@ -7,6 +7,8 @@ export interface Interactable {
   radius: number;
   label: string;
   sub?: string;
+  /** Below 1 makes this win over nearer things (a person at a desk beside a window). Default 1. */
+  weight?: number;
   action: () => void;
 }
 
@@ -29,7 +31,7 @@ export class Interactions {
       const d = Math.hypot(dx, dz);
       if (d > it.radius || Math.abs(it.position.y - pos.y) > 6) continue;
       const dot = d > 0.01 ? (dx * fx + dz * fz) / d : 1;
-      const score = d * (1.6 - dot * 0.6);
+      const score = d * (1.6 - dot * 0.6) * (it.weight ?? 1);
       if (score < bestScore) { bestScore = score; best = it; }
     }
     this.current = best;

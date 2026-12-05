@@ -11,6 +11,7 @@ import { registerShowcase } from './showcase.ts';
 import { registerTiles } from './tiles.ts';
 import { registerWeather } from './weather.ts';
 import { reverse, searchPlaces } from './geo.ts';
+import { defaultCityPlace } from './defaultCity.ts';
 
 const NOT_HERE = 'Not in the web demo. Run OpenWorld on your own computer for this: github.com/Shoberman2/openWorld';
 
@@ -76,7 +77,8 @@ app.get('/api/geo/reverse', async (req, res, next) => {
   const lat = Number(req.query.lat), lon = Number(req.query.lon);
   if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 85 || Math.abs(lon) > 180) { res.status(400).json({ error: 'lat and lon are required' }); return; }
   try {
-    const place = await reverse(Math.round(lat * 1e3) / 1e3, Math.round(lon * 1e3) / 1e3);
+    // The Default City is not on any map: it names its own streets.
+    const place = defaultCityPlace(lat, lon) ?? await reverse(Math.round(lat * 1e3) / 1e3, Math.round(lon * 1e3) / 1e3);
     if (place) res.json(place); else res.status(404).json({ error: 'nothing there' });
   } catch (e) { next(e); }
 });

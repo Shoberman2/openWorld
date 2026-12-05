@@ -42,7 +42,7 @@ function dotTexture() {
 }
 
 /** Lit office windows: warm panes between dark mullions, one tile per 3 m of wall. */
-function windowTexture() {
+export function windowTexture() {
   const c = document.createElement('canvas');
   c.width = 128; c.height = 64;
   const g = c.getContext('2d')!;
@@ -157,6 +157,7 @@ export interface CityPulseOptions {
   scene: THREE.Scene;
   camera: THREE.Camera;
   agents: () => Map<string, AgentInfo>;
+  otherAgents?: () => Map<string, number>;
   /** Projects are only in the world at home (the HQs stay behind when you fly far away). */
   visible: () => boolean;
   /** 0 by day .. 1 at night: lit windows glow harder in the dark. */
@@ -455,7 +456,8 @@ export function installCityPulse(o: CityPulseOptions) {
   // ---- reacting to the pulse ----
   const byRepo = new Map(fx.map((f) => [f.site.repo.name, f]));
   const ciOf = new Map<string, RepoPulse['ci']>();
-  const liveCount = (repo: string) => { let n = 0; for (const a of o.agents().values()) if (a.repo === repo && live(a)) n++; return n; };
+  let otherAgents = o.otherAgents?.();
+  const liveCount = (repo: string) => { let n = otherAgents?.get(repo) ?? 0; for (const a of o.agents().values()) if (a.repo === repo && live(a)) n++; return n; };
   function apply(f: SiteFx) {
     const p = pulse.get(f.site.repo.name);
     const ci = p?.ci ?? 'none';
@@ -542,7 +544,8 @@ export function installCityPulse(o: CityPulseOptions) {
       feedT -= dt;
       if (feedT < 0) {
         feedT = 0.5;
-        let s = '';
+        otherAgents = o.otherAgents?.();
+        let s = JSON.stringify([...(otherAgents ?? [])]);
         for (const a of o.agents().values()) if (live(a)) s += a.id;
         if (s !== agentsSig) { agentsSig = s; fx.forEach(apply); }
         walkBy(player, agl);

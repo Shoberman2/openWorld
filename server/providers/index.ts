@@ -160,6 +160,19 @@ async function chatOptions(): Promise<ChatProviderId[]> {
   return opts;
 }
 
+/** City chat: every vendor key (or OpenAI-compatible server) that is set up, with the models it offers. */
+export function keyedChatModels(): { provider: 'anthropic' | 'openai' | 'gemini' | 'xai' | 'compat'; models: string[]; preferred: string }[] {
+  const out: ReturnType<typeof keyedChatModels> = [];
+  for (const slot of ['anthropic', 'openai', 'gemini', 'xai'] as const) {
+    if (!keyFor(slot).key) continue;
+    const preferred = defaultModel(slot);
+    out.push({ provider: slot, models: [...new Set([preferred, ...modelsFor(slot)])].filter(Boolean), preferred });
+  }
+  const c = compatConfig();
+  if (c?.model) out.push({ provider: 'compat', models: [...new Set([c.model, ...compatListed])], preferred: c.model });
+  return out;
+}
+
 /** Who voices the office: the user's pick if still usable, else the first that works. null = scripted lines only. */
 export async function chatProvider(): Promise<{ provider: ChatProviderId; model: string } | null> {
   const opts = await chatOptions();

@@ -28,9 +28,11 @@ export const ACTIONS: Action[] = [
   { id: 'dive', label: 'Cut the thrusters', hint: 'Dive · push the nose down', group: 'Flying', code: 'KeyC', defaults: ['KeyC', 'ControlLeft'] },
   { id: 'wingsuit', label: 'Wingsuit', hint: 'Open or stow it in the air', group: 'Flying', code: 'KeyQ', defaults: ['KeyQ'] },
   { id: 'autopilot', label: 'Autopilot', hint: 'Fly to the waypoint', group: 'Flying', code: 'KeyO', defaults: ['KeyO'] },
+  { id: 'chat', label: 'Chat', hint: 'Talk to any model, see your agents', group: 'World', code: 'Enter', defaults: ['Enter', 'Slash'] },
   { id: 'phone', label: 'Phone', hint: 'Agents, projects, maps, home', group: 'World', code: 'KeyP', defaults: ['KeyP'] },
   { id: 'map', label: 'Map', group: 'World', code: 'KeyM', defaults: ['KeyM'] },
   { id: 'directory', label: 'Directory', hint: 'Your projects · fast travel', group: 'World', code: 'Tab', defaults: ['Tab'] },
+  { id: 'city-view', label: 'City view', hint: 'Watch the neighborhood from above', group: 'World', code: 'KeyV', defaults: ['KeyV'] },
   { id: 'photo', label: 'Photo mode', group: 'World', code: 'KeyF', defaults: ['KeyF'] },
   { id: 'timelapse', label: 'Time-lapse', group: 'World', code: 'KeyL', defaults: ['KeyL'] },
   { id: 'clock', label: 'Skip 3 hours ahead', group: 'World', code: 'KeyT', defaults: ['KeyT'] },
@@ -79,7 +81,8 @@ function save() {
 
 function buildReverse() {
   const m = new Map<string, string>();
-  for (const a of ACTIONS) for (const k of bindings[a.id]) if (k) m.set(k, a.code);
+  for (const a of ACTIONS) if (a.id !== 'city-view') for (const k of bindings[a.id]) if (k) m.set(k, a.code);
+  for (const k of bindings['city-view']) if (k && !m.has(k)) m.set(k, 'KeyV');
   return m;
 }
 

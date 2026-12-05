@@ -203,6 +203,7 @@ export class Player {
   pitch = 0.18;
   facing = 0; // character yaw
   distance = 3.2;
+  firstPerson = false;
   speed = 0; // horizontal speed, m/s
   mode: MoveMode = 'walk';
   camCollide = true;
@@ -287,7 +288,7 @@ export class Player {
 
   constructor(public ch: Robot, private input: Input, private camera: THREE.PerspectiveCamera) {
     window.addEventListener('wheel', (e) => {
-      if (!this.input.enabled) return;
+      if (!this.input.enabled || !this.input.allowPointerLock) return;
       this.zoom = THREE.MathUtils.clamp(this.zoom + e.deltaY * 0.004, -1.4, 10);
     }, { passive: true });
     // Tumbling turns the body about the hips: yaw first, then pitch and roll.
@@ -829,6 +830,16 @@ export class Player {
       this.camera.updateProjectionMatrix();
     }
     if (this.xrView) return;
+    if (this.firstPerson && !this.ride) {
+      const forward = this.forward().multiplyScalar(Math.cos(this.pitch));
+      forward.y = -Math.sin(this.pitch);
+      this.camera.position.copy(this.position);
+      this.camera.position.y += 1.63;
+      this.camera.lookAt(forward.add(this.camera.position));
+      this.camDist = -1;
+      this.haveHead = false;
+      return;
+    }
     const want = new THREE.Vector3();
     const head = this.desiredCamera(want);
     const fast = this.mode === 'fly' || this.mode === 'air' ? Math.min(18, this.vel.length() * 0.2) : 0;
