@@ -6,6 +6,7 @@ import type { PlayerWorld } from '../player.ts';
 import type { Site } from '../place.ts';
 import type { MeetupKind, ResidentInfo } from './residents.ts';
 import type { CityTimeline } from './timeline.ts';
+import { prefs, onPrefs } from '../prefs.ts';
 import './overlook.css';
 
 /** A place picked on the map: a point on the ground or a roof, and the project building there, if any. */
@@ -222,6 +223,10 @@ export class CityOverlook {
     // The card over a picked place, and a line of help the first few times.
     this.card = document.createElement('div');
     this.card.className = 'city-map-card';
+    // The panels on the map are the chat's own surfaces: white, or dark when the chat is.
+    const theme = () => { this.section.dataset.theme = this.card.dataset.theme = prefs.chatTheme === 'dark' ? 'dark' : 'light'; };
+    theme();
+    onPrefs(theme);
     this.card.hidden = true;
     this.card.addEventListener('click', (event) => {
       const b = (event.target as HTMLElement).closest<HTMLButtonElement>('button[data-map]');
@@ -338,6 +343,8 @@ export class CityOverlook {
   private setFolded(folded: boolean) {
     this.folded = folded;
     this.section.hidden = folded || !this.active || !this.hasResidents;
+    // The projects list shares that corner and makes room (overlook.css).
+    document.body.classList.toggle('city-roster-open', !this.section.hidden);
   }
   /** Who lives here, what they are doing, the camera that follows them and the city's timeline. */
   showResidents() {
@@ -439,6 +446,7 @@ export class CityOverlook {
     this.input.allowPointerLock = true;
     this.input.consumeMouse();
     this.section.hidden = true;
+    document.body.classList.remove('city-roster-open');
     this.hint.hidden = true;
     this.pickNothing();
     this.pointers.clear();
@@ -625,10 +633,21 @@ export class CityOverlook {
   /** Bring a project's building into view and open its card, as picking it on the map does (from the list of projects). */
   showSite(site: Site) {
     if (!this.active) return;
-    this.focusOn(site.top, THREE.MathUtils.clamp(this.zoom, 110, 210));
+    // Far enough out that the roof is on screen: the camera looks at the foot of the building, and a tower's top would otherwise be above the view.
+    const tall = Math.max(0, site.top.y - site.door.y);
+    const lean = Math.sin(this.incline) + Math.cos(this.incline) * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) * .31 - this.incline);
+    const whole = lean > .08 ? tall / lean : tall * 3;
+    this.focusOn(site.top, Math.min(this.far, Math.max(THREE.MathUtils.clamp(this.zoom, 110, 210), whole)));
     this.lastRoster = '';
     this.openSpot({ point: site.top.clone(), site });
   }
+
+  /** The project building whose card is open, if one is (the list of projects opens the same one). */
+  get shownSite() { return this.active && this.spot?.site && !this.card.hidden ? this.spot.site : null; }
+  /** Put the open card away (the list of projects, when the open project is picked again). */
+  clearPick() { this.pickNothing(); }
+  /** How much of the right edge of the screen is taken by the list of projects, in pixels: the card keeps out of it. */
+  rightInset = 0;
 
   /** Follow someone through the city from outside the map's own list (the projects board). */
   watch(id: string) {
@@ -754,7 +773,7 @@ export class CityOverlook {
     if (off) return;
     const w = window.innerWidth, h = window.innerHeight;
     const half = this.card.offsetWidth / 2, tall = this.card.offsetHeight;
-    const x = THREE.MathUtils.clamp((this.v.x + 1) / 2 * w, half + 12, w - half - 12);
+    const x = THREE.MathUtils.clamp((this.v.x + 1) / 2 * w, half + 12, Math.max(half + 12, w - half - 12 - this.rightInset));
     const y = (1 - this.v.y) / 2 * h;
     // Above the place when there is room, else below it.
     const above = y - tall - 18 > 70;

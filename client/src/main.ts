@@ -243,10 +243,21 @@ async function start(where: CityId | GeoPlace) {
   // The projects board on the map: every project with agents, who is on it and what each is doing.
   const board = overlook && residents ? new ProjectBoard($('hud'), {
     open: (key) => { const s = siteByRepo.get(key); if (s) overlook.showSite(s); },
+    close: () => overlook.clearPick(),
     follow: (id) => overlook.watch(id),
     chat: (thread) => dock?.open(thread),
+    point: (key) => { labels.hot = key ? `b:${key}` : null; },
   }) : null;
   const cssColor = (n: number) => `#${n.toString(16).padStart(6, '0')}`;
+  /** Where the panels over the map are on screen (the chat, the list of projects, the residents, the small map): tags keep out from under them. */
+  function panelBoxes() {
+    const boxes: { x0: number; x1: number; y0: number; y1: number }[] = [];
+    for (const el of document.querySelectorAll<HTMLElement>('.ow-chat, .city-board, .city-view-roster, .ow-minimap')) {
+      const r = el.getBoundingClientRect();
+      if (r.width && r.height && getComputedStyle(el).visibility !== 'hidden') boxes.push({ x0: r.left - 6, x1: r.right + 6, y0: r.top - 6, y1: r.bottom + 6 });
+    }
+    return boxes;
+  }
   function boardProjects(): BoardProject[] | null {
     if (!residents || !sitesHere()) return null;
     const roster = residents.snapshot;
@@ -273,10 +284,18 @@ async function start(where: CityId | GeoPlace) {
       const progress = works ? chatCity!.progress(s) : null;
       const lead = members.find((m) => m.tone === 'work') ?? members[0];
       const over = works && !members.length && !n && !!chatCity!.finished(s);
+      const tone: BoardTone = progress?.tone ?? (n ? 'work' : lead?.tone ?? 'rest');
+      // The line's right end: the same news in a word or two, so the list reads down like a table.
+      const hands = Math.max(n, members.filter((m) => m.tone === 'work').length);
+      const brief = tone === 'error' ? 'Hit a problem'
+        : tone === 'work' ? (hands > 1 ? `${hands} working` : lead?.thread && lead.tone === 'work' ? lead.doing : 'Working')
+        : tone === 'wait' ? (lead?.doing === 'At the desk' ? 'At the desk' : 'Waiting for you')
+        : tone === 'way' ? 'On the way'
+        : over ? 'Finished' : 'Nobody in';
       (members.length ? busy : over ? done : quiet).push({
-        key: s.repo.name, name: s.repo.name, mark: markHtml(s.repo), members, finished: over,
+        key: s.repo.name, name: s.repo.name, mark: markHtml(s.repo), members, finished: over, brief,
         words: progress?.words ?? (n ? `${n} working` : lead ? `${lead.name}: ${lead.doing}` : over ? 'Finished' : 'Nobody in'),
-        tone: progress?.tone ?? (n ? 'work' : lead?.tone ?? 'rest'),
+        tone,
       });
     }
     const byName = (a: BoardProject, b: BoardProject) => a.name.localeCompare(b.name);
@@ -1407,10 +1426,16 @@ async function start(where: CityId | GeoPlace) {
       labels.maxVisible = isOverhead ? 30 : 7;
       refreshCityLabels();
     }
-    if (board && (boardTick -= dt) <= 0) {
-      boardTick = .5;
+    if (board && overlook && (boardTick -= dt) <= 0) {
+      boardTick = .3;
       const show = isOverhead && !inReplay && !interior && !generic && !busy;
-      board.update(show ? boardProjects() : null, show);
+      // The list opens the project the map is on: the building whose card is up, or the one the followed agent works in.
+      const followed = show && overlook.selected ? residents?.snapshot.find((r) => r.id === overlook.selected) ?? null : null;
+      board.update(show ? boardProjects() : null, show, { project: overlook.shownSite?.repo.name ?? followed?.site.repo.name ?? null, agent: followed?.id ?? null });
+      // Nothing on the map goes under the list: the card over a building stays beside it, and tags there wait.
+      overlook.rightInset = window.innerWidth >= 900 ? board.inset : 0;
+      labels.keepOut = show ? panelBoxes() : [];
+      if (!show) labels.hot = null;
     }
     // The buildings' tags follow the work inside them.
     if (isOverhead && labelsForMap && chatCity && (tagTick -= dt) <= 0) {
