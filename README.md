@@ -145,7 +145,7 @@ OpenWorld is a place to work with your models, with the city as the screen. The 
 - **Mode**: **Do the work** or **Plan first**. In plan mode the agent only reads, lays out the steps and stops until you say go.
 - **Instructions**: choose **Instructions** in the chat panel to write what your agents should always know or do, for every chat and for one project. They go along with every message, to any model, and a chat already under way hears the change on its next message.
 - **Keep typing while it works**: a message sent while the agent is busy waits in line (up to five) and goes out when the turn before it ends. **Remove** takes it back out. **Stop** ends the turn and drops what was waiting.
-- **Every chat is an agent** with a name, an apartment and a workplace. Send a message and the agent leaves home, walks or drives to the project's building and takes a desk. The windows are lit while it works. It waits at the desk for a couple of minutes after it answers, then goes home to sleep, the lights go out and the doors lock.
+- **Every chat is an agent** with a name, an apartment and a workplace. Send a message and the agent leaves home, walks or drives to the project's building and takes a desk. The windows of the building come on when it walks in. It waits at the desk for a couple of minutes after it answers, then goes home to sleep, the lights go out and the doors lock.
 - **See it for yourself**: choose **Watch in the city** on a chat to follow its agent, press **V** for the city map, or walk to the building in first person. The sign over the door says who is in, or that it is locked. Inside, the agent sits at a desk with its task over its head; press **E** beside it to open its chat.
 - **The chat bar is the only thing on the screen**: **Connect a model**, **Inbox**, **Residents** (the agents who live in the city) and **Settings** are links under the list of chats.
 
@@ -153,8 +153,10 @@ Chats are saved in `~/.openworld/chat` and stay on this computer. **Settings →
 
 ### The city as a map
 
-A city opens on the map: the whole city from above, with every project named, a green dot where someone is working and a tag that follows each agent on the move. You are the black **You** tag in the middle.
+A city opens on the map: downtown from above, close and low enough to watch the streets, the cranes and the windows. You are the black **You** tag in the middle.
 
+- **The lights tell you who is working.** The building of a project of yours is dark while nobody is in. When an agent starts on it, the windows come on, more of them the more agents are at work, by day as well as at night. Seen from above, the rest of the city turns its own lights down so the offices at work stand out. A building with work in it also carries a white tag with a green dot and the number working; the other projects are named in plain text so the buildings stay in view. A tag follows each agent on the move.
+- **Leave it alone and it turns.** After a few seconds without a touch the view circles the city slowly, about eight minutes a turn. Moving the pointer over the map, picking a place or following a resident holds it still; it stays still if your computer is set to reduce motion.
 - **Drag** to move the map, **scroll** or pinch to zoom toward the pointer, and drag with the right button (or hold **Shift**) to turn and tilt. **WASD** pans too. Zoom all the way out to see the whole city; the view stops below the clouds, so the city is never hidden behind them.
 - **Click a place** for a card: a project shows who is in and offers **Open chat**, and any spot offers **Drop in**, which dives to the street and stands you there in first person. A double click drops in at once.
 - **V** goes back to where you stand, and **V** again brings the map back. On the street, **B** switches between first and third person. **Settings → Display & sound → A city opens on** picks the map or the street, and `?view=map` or `?view=street` in the URL picks it for one visit.

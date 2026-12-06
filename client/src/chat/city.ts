@@ -7,6 +7,7 @@ import type { Site } from '../place.ts';
 import type { CityWork, ResidentInfo } from '../city/residents.ts';
 import { windowTexture } from '../city/signals.ts';
 import { setEntranceLocks } from '../city/entrance.ts';
+import { officeLit } from '../city/worklight.ts';
 import { chat } from './store.ts';
 
 /** How long an agent stays at its desk after answering, in case you write back. */
@@ -205,13 +206,15 @@ export class ChatCity {
     setEntranceLocks(locked);
     for (const site of places) {
       const name = site.repo.name;
-      if (lit.has(name) && !this.lights.has(name)) {
+      // Buildings whose own windows show the work (city/worklight.ts) need no lights drawn over them.
+      const drawn = lit.has(name) && !officeLit(name);
+      if (drawn && !this.lights.has(name)) {
         const mesh = windowsFor(site, this.mat);
         this.lights.set(name, mesh);
         if (mesh) this.group.add(mesh);
       }
       const mesh = this.lights.get(name);
-      if (mesh) mesh.visible = lit.has(name);
+      if (mesh) mesh.visible = drawn;
     }
     if (signature !== this.signature) { this.signature = signature; this.onChange?.(); }
   }

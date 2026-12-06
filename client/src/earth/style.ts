@@ -5,6 +5,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { quality, shared } from '../engine.ts';
 import { styleGlsl } from './build/facades.ts';
 import { reflectOut } from '../post/reflect.ts';
+import { workLight } from '../city/worklight.ts';
 // ---- Europe & Middle East
 import { euProps } from './cities/eu-props.ts';
 
@@ -342,6 +343,11 @@ export function buildingMaterial() {
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uNight = shared.uNight;
     sh.uniforms.uRooms = facadeQuality.uRooms;
+    sh.uniforms.uWorkMap = workLight.uMap;
+    sh.uniforms.uWorkLevel = workLight.uLevel;
+    sh.uniforms.uWorkBox = workLight.uBox;
+    sh.uniforms.uWorkQuiet = workLight.uQuiet;
+    sh.uniforms.uWorkGlow = workLight.uGlow;
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', `#include <common>
         attribute vec4 aFac; attribute float aSeed; varying vec4 vFac; flat varying float vSeed; varying float vWy; varying vec3 vWp; varying vec3 vWn;`)
@@ -349,7 +355,7 @@ export function buildingMaterial() {
         vFac = aFac; vSeed = aSeed; vWp = (modelMatrix * vec4(position, 1.0)).xyz; vWy = vWp.y; vWn = mat3(modelMatrix) * normal;`);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
-        uniform float uNight; uniform float uRooms; varying vec4 vFac; flat varying float vSeed; varying float vWy; varying vec3 vWp; varying vec3 vWn;
+        uniform float uNight; uniform float uRooms; uniform sampler2D uWorkMap; uniform sampler2D uWorkLevel; uniform vec4 uWorkBox; uniform float uWorkQuiet; uniform vec2 uWorkGlow; varying vec4 vFac; flat varying float vSeed; varying float vWy; varying vec3 vWp; varying vec3 vWn;
         ${NOISE}
         ${BUMP}
         ${LETTERS}
@@ -384,6 +390,18 @@ export function buildingMaterial() {
         float day = 1.0 - uNight;
         float win = 0.0; float lit = 0.0; float litTint = 0.0; float shopLit = 0.0; float rough = 0.9; float metal = 0.0; float hgt = 0.0; float signLit = 0.0;
         vec3 roomE = vec3(0.0);
+        // A project's office (city/worklight.ts): the share of its windows that are lit because someone is
+        // working there, 0 when nobody is in. Below zero: any other building, with the city's own lights.
+        float owWork = -1.0;
+        if (isWall > 0.5 && uWorkBox.w > 0.0) {
+          // Which building this wall belongs to: look at the map a few meters inside the wall.
+          float wl = length(vWn.xz);
+          vec2 wp = (vWp.xz - vWn.xz / max(wl, 0.001) * uWorkBox.w - uWorkBox.xy) * uWorkBox.z;
+          if (wl > 0.3 && wp.x > 0.0 && wp.x < 1.0 && wp.y > 0.0 && wp.y < 1.0) {
+            float office = floor(textureLod(uWorkMap, wp, 0.0).r * 255.0 + 0.5);
+            if (office > 0.5) owWork = textureLod(uWorkLevel, vec2((office + 0.5) / 256.0, 0.5), 0.0).r;
+          }
+        }
         if (isWall > 0.5) {
           vec3 R = wallRay();
           if (glassB > 0.5) {
@@ -419,7 +437,8 @@ export function buildingMaterial() {
             float tilt = (1.0 - farG) * (1.0 - clamp(mull, 0.0, 1.0)) * (1.0 - step(fract(fv), spH));
             hgt += tilt * ((pr - 0.5) * 0.07 * (fract(fu) - 0.5) * paneW + (eh21(pane + 7.3) - 0.5) * 0.05 * (fract(fv) - 0.5) * floorH);
             float hs = eh21(pane + vec2(seed * 57.0, 3.0));
-            float on = step(0.7, hs) * step(1.0, v) * (0.35 + 0.65 * fract(hs * 17.3));
+            // Offices of your projects light up window by window as agents come in; the rest of the city keeps its own evening.
+            float on = (owWork < 0.0 ? step(0.7 + uWorkQuiet * 0.2, hs) * (0.35 + 0.65 * fract(hs * 17.3)) : step(1.0 - owWork, fract(hs * 5.71)) * (0.78 + 0.22 * fract(hs * 17.3))) * step(1.0, v);
             lit = win * on;
             litTint = fract(hs * 31.7);
             // A lobby / shop base at street level.
@@ -436,7 +455,7 @@ export function buildingMaterial() {
             if (win > 0.01 && near > 0.0) {
               vec2 pu = vec2(fract(fu), (fract(fv) - spH) / (1.0 - spH));
               vec3 d = vec3(R.x / paneW, R.y / (floorH * (1.0 - spH)), R.z / paneW);
-              float officeLit = step(0.35, hs) * mix(0.55, 1.0, uNight);
+              float officeLit = owWork < 0.0 ? step(0.35, hs) * mix(0.55, 1.0, uNight) : step(1.0 - owWork, fract(hs * 5.71)) * mix(0.8, 1.0, uNight);
               roomE += owRoom(pu, d, vec2(1.5, 0.12), 4.0, hs + seed, 1.0, officeLit, day) * win * near * (1.0 - spandrel) * 0.9;
               lit *= 1.0 - near;
             }
@@ -629,7 +648,7 @@ export function buildingMaterial() {
                 + 0.0015 * sin(fr.y * floorH * 9.0 + gt * 6.28) * step(0.5, brick + sash));
             }
             float hs = eh21(cell + vec2(seed * 71.0, lotI * 13.0 + floor(u / max(W, 1.0)) * 13.0 + W));
-            float on = step(0.62, hs) * (0.35 + 0.65 * fract(hs * 17.3));
+            float on = owWork < 0.0 ? step(0.62 + uWorkQuiet * 0.24, hs) * (0.35 + 0.65 * fract(hs * 17.3)) : step(1.0 - owWork, fract(hs * 5.71)) * (0.78 + 0.22 * fract(hs * 17.3));
             lit = paneG * on * (1.0 - blind * 0.5) * (0.75 + 0.35 * fr.y);
             litTint = fract(hs * 31.7);
             shopLit = shop;
@@ -641,7 +660,7 @@ export function buildingMaterial() {
               vec3 d = vec3(R.x / (2.0 * ww * bayW), R.y / (2.0 * wh * floorH), R.z / (2.0 * ww * bayW));
               float growX = (0.5 - ww) / (2.0 * ww) + 0.7, growY = (0.5 - wh) / (2.0 * wh);
               float kindR = abs(st - 5.0) < 0.5 || abs(st - 7.0) < 0.5 ? 1.0 : 0.0;
-              roomE += owRoom(pu, d, vec2(growX, growY), 3.2, hs + seed, kindR, on * uNight, day) * paneG * (1.0 - blind) * near;
+              roomE += owRoom(pu, d, vec2(growX, growY), 3.2, hs + seed, kindR, on * (owWork < 0.0 ? uNight : mix(0.8, 1.0, uNight)), day) * paneG * (1.0 - blind) * near;
               lit *= 1.0 - near;
             }
             if (shop > 0.01) {
@@ -688,7 +707,7 @@ export function buildingMaterial() {
             signLit = 0.1;
           }
         }
-        float facadeWin = win; float facadeLit = lit; float facadeTint = litTint; float facadeShop = shopLit; float facadeRough = rough; float facadeMetal = metal; float facadeH = hgt; float facadePx = max(px, 0.002); float facadeSign = signLit;
+        float facadeWin = win; float facadeLit = lit; float facadeTint = litTint; float facadeShop = shopLit; float facadeRough = rough; float facadeMetal = metal; float facadeH = hgt; float facadePx = max(px, 0.002); float facadeSign = signLit; float facadeWork = owWork;
         vec3 facadeRoom = roomE;`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
         roughnessFactor = facadeRough;`)
@@ -704,7 +723,9 @@ export function buildingMaterial() {
         }`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         vec3 warm = facadeTint < 0.55 ? vec3(1.0, 0.68, 0.38) : facadeTint < 0.85 ? vec3(1.0, 0.86, 0.66) : vec3(0.72, 0.84, 1.0);
-        totalEmissiveRadiance += facadeLit * warm * uNight * 0.6;
+        // Lights that are on for work show by day as well, and stand out from the city's own at night.
+        if (facadeWork >= 0.0) warm = mix(vec3(1.0, 0.78, 0.5), vec3(1.0, 0.9, 0.74), facadeTint);
+        totalEmissiveRadiance += facadeLit * warm * (facadeWork >= 0.0 ? mix(uWorkGlow.x, uWorkGlow.y, uNight) : uNight * 0.6 * (1.0 - uWorkQuiet * 0.35));
         // Shop windows glow warm all day (lit interiors), brighter after dark (far away: an average).
         totalEmissiveRadiance += facadeShop * vec3(1.0, 0.82, 0.58) * (0.09 + uNight * 0.92);
         // Rooms behind the glass (seen through it: less where the glass reflects, at grazing angles).

@@ -105,13 +105,20 @@ export class Labels {
     let n = 0;
     for (const s of shown) {
       const half = Math.min(150, (s.it.el.textContent?.length ?? 10) * 3.8 + 14);
-      const r = { x0: s.x - half, x1: s.x + half, y0: s.y - 30, y1: s.y + 4 };
-      if (n >= this.maxVisible || placed.some((p) => r.x0 < p.x1 && p.x0 < r.x1 && r.y0 < p.y1 && p.y0 < r.y1)) { s.it.el.style.display = 'none'; continue; }
+      // A label that matters (rank 4 and up: work is going on there) moves a row up or down before it gives way to a neighbor.
+      let r: { x0: number; x1: number; y0: number; y1: number } | null = null, y = s.y;
+      if (n < this.maxVisible) for (const shift of s.it.rank >= 4 ? [0, -34, 34] : [0]) {
+        const box = { x0: s.x - half, x1: s.x + half, y0: s.y + shift - 30, y1: s.y + shift + 4 };
+        if (placed.some((p) => box.x0 < p.x1 && p.x0 < box.x1 && box.y0 < p.y1 && p.y0 < box.y1)) continue;
+        r = box; y = s.y + shift;
+        break;
+      }
+      if (!r) { s.it.el.style.display = 'none'; continue; }
       placed.push(r);
       n++;
       s.it.el.style.display = '';
       s.it.el.style.left = `${s.x}px`;
-      s.it.el.style.top = `${s.y}px`;
+      s.it.el.style.top = `${y}px`;
       s.it.el.style.opacity = String(THREE.MathUtils.clamp((s.it.maxDist - s.d) / (s.it.maxDist * 0.25), 0, 1));
     }
   }

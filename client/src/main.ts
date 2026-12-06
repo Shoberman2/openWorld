@@ -42,7 +42,9 @@ import { installLanding } from './landing/index.ts';
 import { installXR, apiPhoneSource, xrSettings } from './xr/index.ts';
 import { currentBriefing, maybePromptBriefing, openBriefingPanel, waiting, type BriefingHooks } from './ui/briefing.ts';
 import { savePostcard, saveSession, takeResume, type SavedSession } from './session.ts';
-import { installCityPulse } from './city/signals.ts';
+import { installCityPulse, towerParts } from './city/signals.ts';
+import { officeLevel, setOffices, setWorking, showOffices, updateWorkLight, workLight } from './city/worklight.ts';
+import { pulse } from './pulse.ts';
 import { CityResidents, type CityWork, type ResidentInfo } from './city/residents.ts';
 import { CityOverlook, type MapSpot } from './city/overlook.ts';
 import { CityRewind, CityTimeline } from './city/timeline.ts';
@@ -289,12 +291,13 @@ async function start(where: CityId | GeoPlace) {
     for (const s of place.sites) {
       const n = busy.get(s.repo.name) ?? 0;
       if (onMap) {
-        // From above: buildings with work in them are named from any height, then your chat projects,
-        // then the rest as you come closer. The door signs belong to the street.
-        const works = workplaces.has(s);
-        const words = n ? `${n} working` : works ? (chatCity!.locked(s) ? 'Locked' : 'Open') : '';
+        // From above: a building with work in it gets a tag you can read from any height, and so does a chat
+        // project's office while someone is at the desk. The rest are named quietly as you come closer, so
+        // the buildings and their windows stay in view. The door signs belong to the street.
+        const works = workplaces.has(s), open = works && !chatCity!.locked(s);
+        const words = n ? `${n} working` : open ? 'Open' : '';
         labels.set(`b:${s.repo.name}`, new THREE.Vector3(s.top.x, s.top.y + 6, s.top.z), `${esc(s.repo.name)}${words ? `<small>${words}</small>` : ''}`,
-          { maxDist: n || works ? 1e6 : LABEL_DIST[s.repo.tier] * (s.repo.showcase ? 2 : 3.5), cls: n ? 'agent' : works ? 'workplace' : '', rank: n ? 5 : works ? 4 : s.repo.showcase ? 0 : 1 });
+          { maxDist: n || open ? 1e6 : LABEL_DIST[s.repo.tier] * (s.repo.showcase ? 2 : 3.5), cls: n ? 'agent' : open ? 'workplace' : 'quiet', rank: n ? 5 : open ? 4 : works ? 2 : s.repo.showcase ? 0 : 1 });
         continue;
       }
       labels.set(`b:${s.repo.name}`, new THREE.Vector3(s.top.x, s.top.y + 10, s.top.z),
@@ -309,8 +312,39 @@ async function start(where: CityId | GeoPlace) {
   if (earth) earth.onShift = (map) => { player.shift(map); xrShift?.(map); };
   let xrShift: ((map: (v: THREE.Vector3) => void) => void) | null = null;
   // The state of the work on the buildings: CI beacons, lit floors, releases, commits, walk-by news.
-  const cityPulse = installCityPulse({ sites: place.sites, scene: cityScene, camera: engine.camera, agents: () => ctx.agents, otherAgents: () => activityCounts, visible: sitesHere, night: () => dayNight.night,
-    partsNear: earth ? (x, z, r) => earth.footprintsNear(x, z, r).map((n) => ({ ring: n.ring, base: n.fp.base, top: n.fp.top, cx: n.cx, cz: n.cz })) : undefined });
+  const partsNear = earth ? (x: number, z: number, r: number) => earth.footprintsNear(x, z, r).map((n) => ({ ring: n.ring, base: n.fp.base, top: n.fp.top, cx: n.cx, cz: n.cz })) : undefined;
+  const cityPulse = installCityPulse({ sites: place.sites, scene: cityScene, camera: engine.camera, agents: () => ctx.agents, otherAgents: () => activityCounts, visible: sitesHere, night: () => dayNight.night, partsNear });
+  // Which offices have their lights on: a project's building is dark until someone is working in it, then
+  // its windows come on (city/worklight.ts). The public projects of a city without yours keep the city's own lights.
+  let officesDrawn = '', officesTimer = 0, outlinesTimer = 0;
+  function updateOffices(dt: number, fromAbove: boolean) {
+    // From above, the rest of the city turns its own lights down so the offices at work are the brightest
+    // thing in view (only where there are offices to tell apart: a city of public projects keeps its evening).
+    const quiet = fromAbove && workLight.uBox.value.w > 0 ? 1 : 0;
+    workLight.uQuiet.value += (quiet - workLight.uQuiet.value) * (1 - Math.exp(-dt * 3));
+    updateWorkLight(dt);
+    outlinesTimer -= dt;
+    if ((officesTimer -= dt) > 0) return;
+    officesTimer = 0.5;
+    const here = !!earth && sitesHere();
+    showOffices(here);
+    if (!here) return;
+    const own = [...siteByRepo.values()].filter((site) => !site.repo.showcase);
+    // The outlines can grow while the map around a tower loads (its other parts arrive), and projects can
+    // move in: they are looked up again every few seconds.
+    if (outlinesTimer <= 0) {
+      outlinesTimer = 4;
+      const offices = own.map((site) => ({ name: site.repo.name, rings: towerParts(site, partsNear).map((part) => part.ring) }));
+      const drawn = offices.map((o) => `${o.name}:${o.rings.length}:${o.rings.reduce((n, ring) => n + ring.length, 0)}`).join('|');
+      if (drawn !== officesDrawn) { officesDrawn = drawn; setOffices(offices); }
+    }
+    for (const site of own) {
+      const name = site.repo.name;
+      // Coding agents count from the moment they start; a chat's agent turns the lights on when it walks in.
+      setWorking(name, 'agents', Math.max(pulse.get(name)?.activeAgents ?? 0, (activityCounts.get(name) ?? 0) + nativeWork(name)));
+      setWorking(name, 'chats', chatCity?.inside(site).length ?? 0);
+    }
+  }
 
   // ---- Live agents ---- (the web demo has none, and no socket to ask)
   if (!DEMO) connectLive();
@@ -1181,7 +1215,7 @@ async function start(where: CityId | GeoPlace) {
   let wxTimer = 0;
   const headingDeg = () => ((Math.atan2(Math.sin(player.yaw), -Math.cos(player.yaw)) * 180) / Math.PI + 360) % 360;
 
-  (window as unknown as { __ow: unknown }).__ow = { THREE, player, robot, dayNight, place, earth, ctx, enterBuilding, exitBuilding, engine, dropAt, photo, ride, residents, overlook, timeline, get generic() { return generic; }, get interior() { return interior; }, enterGeneric, exitGeneric, get waypoint() { return waypoint; }, setWaypointAt: (lat: number, lon: number, name: string) => { waypoint = { lat, lon, name }; }, autopilot, goHome, pulse: cityPulse.debug, openReview, studio, team };
+  (window as unknown as { __ow: unknown }).__ow = { THREE, player, robot, dayNight, place, earth, ctx, enterBuilding, exitBuilding, engine, dropAt, photo, ride, residents, overlook, timeline, get generic() { return generic; }, get interior() { return interior; }, enterGeneric, exitGeneric, get waypoint() { return waypoint; }, setWaypointAt: (lat: number, lon: number, name: string) => { waypoint = { lat, lon, name }; }, autopilot, goHome, pulse: cityPulse.debug, lights: { set: setWorking, level: officeLevel, state: workLight }, openReview, studio, team };
 
   // ---- VR (Meta Quest, WebXR): Enter VR button, controllers, wrist phone ----
   const xr = installXR({
@@ -1271,6 +1305,7 @@ async function start(where: CityId | GeoPlace) {
       // From above, the sun's shadows cover everything in view: towers shade their neighbors, and the city has depth.
       if (isOverhead) dayNight.shadowReach = THREE.MathUtils.clamp(overlook!.distance * .85, 150, 1100);
       cityPulse.update(dt, center, isOverhead ? 45 : player.agl);
+      updateOffices(dt, isOverhead);
       chatCity?.update(dt, sitesHere());
       arrivals.update(dt, center, sitesHere() && !inReplay);
       entranceVisitors.length = 0;
