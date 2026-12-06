@@ -309,7 +309,11 @@ export async function buildChunk(job: ChunkJob): Promise<{ out: ChunkOut; transf
       const tagged = colourTag ? taggedColor(colourTag) : null;
       const wall = tint ?? (!glass && known < 0 && tagged !== null && seed < 0.8 ? tagged : pal[Math.floor(hash01(key + 3) * pal.length)]);
       const roof = glass ? 0x9aa4ad : west?.roof(sty.name, hash01(key + 5)) ?? reg.roofs[Math.floor(hash01(key + 5) * reg.roofs.length)];
-      const flat = (eastFlatRoof(job.country, latAt(cz), lonAt(cx)) ?? reg.flat ?? 0xc9c6bf) - Math.floor(hash01(key + 7) * 3) * 0x060606;
+      // Flat roofs: the region's mix of roofing where it has one (a city from above is not one gray), else one color in three shades.
+      const flatHere = eastFlatRoof(job.country, latAt(cz), lonAt(cx));
+      const flat = flatHere === null && reg.flats && !glass
+        ? reg.flats[Math.floor(hash01(key + 7) * reg.flats.length) % reg.flats.length]
+        : (flatHere ?? reg.flat ?? 0xc9c6bf) - Math.floor(hash01(key + 7) * 3) * 0x060606;
       const y0 = minH > 0.5 ? gmin + minH : gmin - 1.6;
       const top = gmin + h;
       const cell = Math.min(CELLS - 1, Math.max(0, Math.floor((cz / size) * CELLS))) * CELLS + Math.min(CELLS - 1, Math.max(0, Math.floor((cx / size) * CELLS)));

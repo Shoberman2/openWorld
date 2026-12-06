@@ -1,5 +1,7 @@
 // Settings first: a saved quality choice must reach the URL before the engine reads it.
 import './prefs.ts';
+import { prefs } from './prefs.ts';
+import { notify, setTabTitle } from './background.ts';
 import * as THREE from 'three';
 import { inject } from '@vercel/analytics';
 import type { AgentInfo, CityId, GeoPlace, Repo, SshcodeActivity, SshcodeRun } from '../../shared/types.ts';
@@ -42,7 +44,7 @@ import { currentBriefing, maybePromptBriefing, openBriefingPanel, waiting, type 
 import { savePostcard, saveSession, takeResume, type SavedSession } from './session.ts';
 import { installCityPulse } from './city/signals.ts';
 import { CityResidents, type CityWork, type ResidentInfo } from './city/residents.ts';
-import { CityOverlook } from './city/overlook.ts';
+import { CityOverlook, type MapSpot } from './city/overlook.ts';
 import { CityRewind, CityTimeline } from './city/timeline.ts';
 import { attentionCount, openCityInbox, type InboxSource } from './city/inbox.ts';
 import { hashStr } from './city/layout.ts';
@@ -187,19 +189,39 @@ async function start(where: CityId | GeoPlace) {
   const residents = earth && !DEMO ? new CityResidents(earth, place.world, labels, interactions, inspectResident, (home) => {
     void enterAgentApartment(home);
   }) : null;
-  const overlook = residents ? new CityOverlook(engine.camera, $('game') as HTMLCanvasElement, input, place.world, timeline, {
+  // The city as a map: wherever there is a real map under it, with or without agents living in it.
+  const overlook = earth ? new CityOverlook(engine.camera, $('game') as HTMLCanvasElement, input, place.world, timeline, {
     toggle: () => { void toggleCityView(); },
     perspective: () => { streetFirstPerson = !streetFirstPerson; },
     meet: (resident) => { void meetResident(resident); },
     walk: (resident) => {
-      if (!residents.startWalk(resident.id)) toast(`No clear walk is available for <b>${esc(resident.name)}</b> right now.`);
+      if (!residents?.startWalk(resident.id)) toast(`No clear walk is available for <b>${esc(resident.name)}</b> right now.`);
     },
     details: (resident) => inspectResident(resident.id),
-    inbox: () => { openCityInbox(readCityInbox); },
+    inbox: DEMO ? undefined : () => { openCityInbox(readCityInbox); },
     meetup: (resident, kind) => {
-      if (!residents.planMeetup(resident.id, kind)) toast('No coworker or reachable meetup spot is available for this project right now.');
+      if (!residents?.planMeetup(resident.id, kind)) toast('No coworker or reachable meetup spot is available for this project right now.');
     },
-  }) : null;
+    sites: () => (sitesHere() ? place.sites : []),
+    describe: (spot) => {
+      const s = spot.site;
+      if (s) {
+        const n = agentsByRepo().get(s.repo.name) ?? 0;
+        return { title: s.repo.name, chat: !!dock && !!chatCity?.isWorkplace(s),
+          sub: chatCity?.doorWords(s) ?? (n ? `${n} agent${n > 1 ? 's' : ''} working` : s.repo.showcase ? visitWord(s.repo) : tierWord(s.repo)) };
+      }
+      const area = earth.area(spot.point.x, spot.point.z);
+      const street = place.locationName(spot.point.x, spot.point.z);
+      return { title: street || area.place || place.title, sub: [street ? area.place : '', area.sub].filter(Boolean).join(', ') || place.title, chat: false };
+    },
+    dropIn: (spot) => { void dropIn(spot); },
+    chat: (site) => {
+      const project = chat.projects.find((p) => chatCity?.site(p.id) === site && buildingName(p, siteByRepo.keys()) === site.repo.name);
+      if (!project || !dock) return;
+      const latest = chat.threads.find((t) => t.projectId === project.id);
+      if (latest) dock.open(latest.id); else dock.openProject(project.id);
+    },
+  }, !!residents) : null;
   let streetFirstPerson = false;
   cityScene.add(arrivals.group);
   if (residents) cityScene.add(residents.group);
@@ -264,8 +286,19 @@ async function start(where: CityId | GeoPlace) {
     labels.clear();
     if (!sitesHere()) return;
     const busy = agentsByRepo();
+    const onMap = !!overlook?.active;
+    const workplaces = new Set(onMap ? chatCity?.workplaces() ?? [] : []);
     for (const s of place.sites) {
       const n = busy.get(s.repo.name) ?? 0;
+      if (onMap) {
+        // From above: buildings with work in them are named from any height, then your chat projects,
+        // then the rest as you come closer. The door signs belong to the street.
+        const works = workplaces.has(s);
+        const words = n ? `${n} working` : works ? (chatCity!.locked(s) ? 'Locked' : 'Open') : '';
+        labels.set(`b:${s.repo.name}`, new THREE.Vector3(s.top.x, s.top.y + 6, s.top.z), `${esc(s.repo.name)}${words ? `<small>${words}</small>` : ''}`,
+          { maxDist: n || works ? 1e6 : LABEL_DIST[s.repo.tier] * (s.repo.showcase ? 2 : 3.5), cls: n ? 'agent' : works ? 'workplace' : '', rank: n ? 5 : works ? 4 : s.repo.showcase ? 0 : 1 });
+        continue;
+      }
       labels.set(`b:${s.repo.name}`, new THREE.Vector3(s.top.x, s.top.y + 10, s.top.z),
         `${esc(s.repo.name)}${s.repo.showcase ? '<small>Public project</small>' : ''}${n ? `<small style="color:var(--good)">⚙ ${n} agent${n > 1 ? 's' : ''} working</small>` : ''}`,
         { maxDist: LABEL_DIST[s.repo.tier], minDist: 30, cls: n ? 'agent' : '' });
@@ -521,16 +554,18 @@ async function start(where: CityId | GeoPlace) {
    * Where to stand outside a door: 6 m out on the street if that's open, else the nearest open spot in
    * front of it (not inside a wall, on top of a canopy or in water). Faces the door.
    */
-  const doorstep = (s: Site) => {
+  /** Open ground to stand on: not inside a wall, on top of a canopy or in water. */
+  const standable = (x: number, z: number) => {
     const w = player.world;
-    const clear = (x: number, z: number) => {
-      const g = w.groundY(x, z);
-      if (w.water && !Number.isNaN(w.water(x, z))) return false;
-      if (w.colliders.topBelow(x, z, g + 400) > g + 0.6) return false;
-      const p = new THREE.Vector3(x, g + 0.1, z);
-      w.colliders.resolve(p, 0.9);
-      return Math.hypot(p.x - x, p.z - z) < 0.05;
-    };
+    const g = w.groundY(x, z);
+    if (w.water && !Number.isNaN(w.water(x, z))) return false;
+    if (w.colliders.topBelow(x, z, g + 400) > g + 0.6) return false;
+    const p = new THREE.Vector3(x, g + 0.1, z);
+    w.colliders.resolve(p, 0.9);
+    return Math.hypot(p.x - x, p.z - z) < 0.05;
+  };
+  const doorstep = (s: Site) => {
+    const clear = standable;
     const side = new THREE.Vector3(-s.doorOut.z, 0, s.doorOut.x);
     let at: THREE.Vector3 | null = null;
     search: for (const d of [6, 5, 7, 4, 8, 3.5, 9, 3, 10, 2.5]) for (const l of [0, 1.5, -1.5, 3, -3]) {
@@ -552,6 +587,56 @@ async function start(where: CityId | GeoPlace) {
     if (minimap) minimap.waypoint = null;
     await fade(false);
   };
+
+  /** The nearest open ground to a point picked on the map (a roof puts you on the street beside it). */
+  const landing = (p: THREE.Vector3) => {
+    for (let r = 0; r <= 90; r += 3) {
+      const steps = r ? Math.max(8, Math.round(r * 1.6)) : 1;
+      for (let k = 0; k < steps; k++) {
+        const a = (k / steps) * Math.PI * 2, x = p.x + Math.sin(a) * r, z = p.z + Math.cos(a) * r;
+        if (standable(x, z)) return new THREE.Vector3(x, player.world.groundY(x, z), z);
+      }
+    }
+    return p.clone();
+  };
+  /** Which way to look from a spot on the street: down the longest open run (the street, not the wall beside you). */
+  const openHeading = (at: THREE.Vector3, prefer: number) => {
+    let best = prefer, far = -1;
+    for (let k = 0; k < 12; k++) {
+      const a = prefer + (k * Math.PI) / 6;
+      let run = 0;
+      while (run < 72 && standable(at.x + Math.sin(a) * (run + 4), at.z + Math.cos(a) * (run + 4))) run += 4;
+      // The way the map was facing wins a tie.
+      if (run > far) { far = run; best = a; }
+    }
+    return best;
+  };
+  /** From the map into the street: the camera dives to the spot, and you are standing there. */
+  async function dropIn(spot: MapSpot) {
+    if (!overlook?.active || !earth || busy || !sitesHere()) return;
+    busy = true;
+    try {
+      await overlook.dive(spot.site ? spot.site.approach : spot.point);
+      await fade(true);
+      let at: THREE.Vector3, facing = overlook.heading;
+      if (spot.site) ({ at, facing } = doorstep(spot.site));
+      else {
+        const g = earth.frame.toGeo(spot.point.x, spot.point.z);
+        at = landing(await earth.teleport(g.lat, g.lon));
+        facing = openHeading(at, facing);
+      }
+      player.setVehicle('foot');
+      player.setWorld(place.world, at, facing);
+      overlook.close();
+      streetFirstPerson = true;
+      waypoint = null;
+      track('map_drop_in', { kind: spot.site ? 'project' : 'street' });
+    } catch (e) {
+      toast(`Couldn't land there: ${esc((e as Error).message)}`);
+    }
+    await fade(false);
+    busy = false;
+  }
 
   let replayId = 0;
   function officeHit(site: Site) {
@@ -752,12 +837,14 @@ async function start(where: CityId | GeoPlace) {
     if (!earth.atHome) await dropAt(earth.home.lat, earth.home.lon, place.title);
     if (!earth.atHome) return;
     player.setVehicle('foot');
-    const walking = residents?.snapshot.filter((resident) => !['Sleeping', 'At work', 'Waiting for input'].includes(resident.phase));
-    const origin = walking?.length
-      ? walking.reduce((sum, resident) => sum.add(resident.position), new THREE.Vector3()).multiplyScalar(1 / walking.length)
-      : player.position;
+    // You in the middle, and far enough out to see every project of yours (the public ones when you have none yet).
+    const origin = player.position;
+    const own = place.sites.filter((site) => !site.repo.showcase);
+    let reach = 150;
+    for (const site of own.length ? own : place.sites) reach = Math.max(reach, Math.hypot(site.center.x - origin.x, site.center.z - origin.z) + 50);
     if (phone.isOpen()) phone.close();
-    overlook.open(origin);
+    overlook.open(origin, reach);
+    track('map_open', { projects: own.length });
   }
 
   let activitySignature = JSON.stringify(activity);
@@ -1031,7 +1118,18 @@ async function start(where: CityId | GeoPlace) {
     const note = toast(`<b>${esc(t.agent)}</b> ${t.status === 'error' ? 'hit a problem' : 'replied'} in <b>${esc(chat.project(t.projectId).name)}</b> · ${esc(t.title)}`, 9000);
     note.style.cursor = 'pointer';
     note.addEventListener('click', () => { note.remove(); dock?.open(t.id); });
+    // And when OpenWorld is not the window in front: a desktop notification, if you asked for them.
+    if (notify(`${t.agent} ${t.status === 'error' ? 'hit a problem' : 'replied'}`, `${chat.project(t.projectId).name} · ${t.title}${t.preview ? `\n${t.preview.replace(/[*_`#]/g, '').slice(0, 140)}` : ''}`, `ow-chat-${t.id}`, () => dock?.open(t.id))) track('chat_notified', { error: t.status === 'error' });
   });
+  // The tab says what is going on, for when OpenWorld is one tab among many: replies waiting, then who is at work.
+  const retitle = () => {
+    const unread = DEMO ? [] : chat.unread;
+    const working = (DEMO ? 0 : chat.working.length) + [...ctx.agents.values()].filter((a) => a.status === 'running' || a.status === 'preparing').length + (activity?.active.length ?? 0);
+    setTabTitle(working, unread.length, unread[0]?.agent ?? null);
+  };
+  retitle();
+  setInterval(retitle, 2000);
+  if (!DEMO) chat.on(retitle);
   // A project added from the chat gets its building without a restart (on the real map; classic cities place theirs at the start).
   let placing = false;
   const placeChatProjects = async () => {
@@ -1099,7 +1197,22 @@ async function start(where: CityId | GeoPlace) {
   let time = 0;
   let resyncResidents = 0;
   const entranceVisitors: THREE.Vector3[] = [];
+  let labelsForMap = false;
+  const youAt = new THREE.Vector3();
+  let drawnAt = 0, loopAt = performance.now();
   function loop() {
+    // Open in the background (another window has the keyboard): the city keeps living at 30 frames a
+    // second, a half or a quarter of the work, so it can stay open all day.
+    const held = !document.hasFocus() && !engine.renderer.xr.isPresenting && !photo.active && !studio.busy;
+    engine.paced = held;
+    const nowMs = performance.now();
+    if (held) {
+      if (nowMs - drawnAt < 31) return;
+      drawnAt = nowMs;
+    }
+    // Seconds since the last frame, however long: a hidden tab draws none.
+    const gap = (nowMs - loopAt) / 1000;
+    loopAt = nowMs;
     timer.update();
     const dt = Math.min(timer.getDelta(), 0.05);
     time += dt;
@@ -1126,7 +1239,12 @@ async function start(where: CityId | GeoPlace) {
       }
       const center = isOverhead ? overlook!.center : player.position;
       const outside = !interior && !generic && sitesHere();
-      residents.update(dt, center, outside && !inReplay, isOverhead);
+      // Back from a hidden tab: everyone is where the time away took them (a walk to work is over, not paused).
+      if (gap > 2) {
+        syncResidents();
+        for (let left = Math.min(gap, 120); left > 0; left -= 0.05) residents.update(0.05, center, false, isOverhead);
+      }
+      residents.update(dt, center, outside && !inReplay, isOverhead, isOverhead ? Math.max(350, overlook!.reach) : 350);
       if (sitesHere() && timeline.end + 250 <= Date.now()) timeline.record(residents.snapshot);
       rewind?.show(overlook?.replayFrame ?? null, center, dt, overlook?.playing ?? false);
     }
@@ -1137,9 +1255,11 @@ async function start(where: CityId | GeoPlace) {
       tagOccupants();
     } else {
       if (!isOverhead) updateGenericDoor(dt);
-      dayNight.update(dt, player.position);
       const center = isOverhead ? overlook!.center : player.position;
+      dayNight.update(dt, center);
       place.update(dt, time, center);
+      // From above, the sun's shadows cover everything in view: towers shade their neighbors, and the city has depth.
+      if (isOverhead) dayNight.shadowReach = THREE.MathUtils.clamp(overlook!.distance * .85, 150, 1100);
       cityPulse.update(dt, center, isOverhead ? 45 : player.agl);
       chatCity?.update(dt, sitesHere());
       arrivals.update(dt, center, sitesHere() && !inReplay);
@@ -1152,6 +1272,14 @@ async function start(where: CityId | GeoPlace) {
         minimap.waypoint = null;
       }
     }
+    // The map names the buildings its own way (and shows where you are); the street gets its signs back after.
+    if (isOverhead !== labelsForMap && !interior && !generic && !busy) {
+      labelsForMap = isOverhead;
+      labels.maxVisible = isOverhead ? 30 : 7;
+      refreshCityLabels();
+    }
+    if (isOverhead && labelsForMap) labels.set('you', youAt.copy(player.position).setY(player.position.y + 3), 'You', { cls: 'you', maxDist: 1e6, rank: 9 });
+    else labels.remove('you');
     home?.update(dt, player.position, !interior && !generic && !busy ? { interactions, labels, enter: enterHome } : null);
     setNpcFocus(player.position);
     team.update(dt);
@@ -1326,6 +1454,10 @@ async function start(where: CityId | GeoPlace) {
       track('link_opened', { repo: r.name, room: link.get('room') ?? 'lobby' });
     }
   }
+  // The city opens as a map of all your work, with you in the middle; the street is one click down.
+  // (Not when you were brought straight into a building, and ?view=street|map overrides the setting.)
+  const viewQ = link.get('view');
+  if (overlook && !interior && !generic && !linkRepo && (viewQ === 'map' || (viewQ !== 'street' && prefs.startView === 'map'))) await toggleCityView();
   // Once a day, when something happened while you were away: a gentle nudge toward the briefing.
   const showDailyBriefing = () => {
     if (overlook?.active) { setTimeout(showDailyBriefing, 3500); return; }

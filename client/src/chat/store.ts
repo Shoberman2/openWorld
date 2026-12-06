@@ -1,6 +1,6 @@
 // The chats themselves, kept in step with the server: the dock draws them and the city turns them into
 // residents. One copy for the whole page, so a reply that streams in moves the text and the agent together.
-import type { ChatAccess, ChatFolder, ChatMessage, ChatModelOption, ChatPart, ChatProject, ChatState, ChatThread, ChatThreadInfo, ServerMsg } from '../../../shared/types.ts';
+import type { ChatAccess, ChatFolder, ChatMessage, ChatMode, ChatModelOption, ChatOptions, ChatPart, ChatProject, ChatState, ChatThread, ChatThreadInfo, ServerMsg } from '../../../shared/types.ts';
 import { onLive, onLiveOpen } from '../api.ts';
 
 export type ChatEvent =
@@ -12,6 +12,9 @@ export type ChatEvent =
   | { kind: 'delta'; threadId: string; messageId: string; index: number };
 
 const GENERAL: ChatProject = { id: 'general', name: 'General', dir: null };
+
+/** How a message is sent: which model, how hard it thinks, whether it only plans, what it may touch. */
+export interface SendWith { model: string | null; access: ChatAccess; mode: ChatMode; options: ChatOptions }
 
 async function call<T>(method: string, url: string, body?: unknown): Promise<T> {
   const res = await fetch(url, { method, headers: body === undefined ? undefined : { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -31,6 +34,8 @@ class ChatStore {
   models: ChatModelOption[] = [];
   defaultModel: string | null = null;
   setupHint: string | null = null;
+  /** Your standing instructions for every chat. */
+  instructions = '';
   /** Threads whose messages are here. */
   private full = new Map<string, ChatThread>();
   /** Pieces of a reply that arrived before the thread itself did (a new chat's first words, a slow read). */
@@ -64,6 +69,7 @@ class ChatStore {
       this.models = s.models;
       this.defaultModel = s.defaultModel;
       this.setupHint = s.setupHint;
+      this.instructions = s.instructions ?? '';
       this.loaded = true;
       this.problem = null;
       for (const id of [...this.full.keys()]) if (!s.threads.some((t) => t.id === id)) this.full.delete(id);
@@ -170,21 +176,27 @@ class ChatStore {
   // ---------- doing things ----------
 
   /** A new chat in a project, opened with its first message. */
-  async create(projectId: string, text: string, model: string | null, access: ChatAccess): Promise<ChatThread> {
-    const t = await call<ChatThread>('POST', '/api/chat/threads', { projectId, text, model: model ?? undefined, access });
+  async create(projectId: string, text: string, how: SendWith): Promise<ChatThread> {
+    const t = await call<ChatThread>('POST', '/api/chat/threads', { projectId, text, ...how, model: how.model ?? undefined });
     this.keep(t);
     return t;
   }
 
-  async send(threadId: string, text: string, model: string | null, access: ChatAccess) {
-    this.upsert(await call<ChatThreadInfo>('POST', `/api/chat/threads/${encodeURIComponent(threadId)}/messages`, { text, model: model ?? undefined, access }));
+  /** Send in a thread. While its agent is still working the message waits in the thread's queue. */
+  async send(threadId: string, text: string, how: SendWith) {
+    this.upsert(await call<ChatThreadInfo>('POST', `/api/chat/threads/${encodeURIComponent(threadId)}/messages`, { text, ...how, model: how.model ?? undefined }));
+  }
+
+  /** Take a waiting message back out of the queue. */
+  async unqueue(threadId: string, queuedId: string) {
+    this.upsert(await call<ChatThreadInfo>('DELETE', `/api/chat/threads/${encodeURIComponent(threadId)}/queue/${encodeURIComponent(queuedId)}`));
   }
 
   async stop(threadId: string) {
     this.upsert(await call<ChatThreadInfo>('POST', `/api/chat/threads/${encodeURIComponent(threadId)}/stop`));
   }
 
-  async patch(threadId: string, patch: { title?: string; model?: string; access?: ChatAccess; read?: true }) {
+  async patch(threadId: string, patch: { title?: string; model?: string; access?: ChatAccess; mode?: ChatMode; options?: ChatOptions; read?: true }) {
     this.upsert(await call<ChatThreadInfo>('PATCH', `/api/chat/threads/${encodeURIComponent(threadId)}`, patch));
   }
 
@@ -201,6 +213,19 @@ class ChatStore {
     return p;
   }
 
+  /** What every agent is told in every chat. */
+  async saveInstructions(text: string) {
+    this.instructions = (await call<{ instructions: string }>('PUT', '/api/chat/instructions', { text })).instructions;
+    this.emit({ kind: 'state' });
+  }
+
+  /** What agents in one project are told on top of that. */
+  async saveProjectInstructions(id: string, text: string) {
+    const p = await call<ChatProject>('PATCH', `/api/chat/projects/${encodeURIComponent(id)}`, { instructions: text });
+    this.projects = this.projects.map((x) => (x.id === p.id ? p : x));
+    this.emit({ kind: 'state' });
+  }
+
   async removeProject(id: string) {
     await call('DELETE', `/api/chat/projects/${encodeURIComponent(id)}`);
     await this.refresh();
@@ -208,4 +233,4 @@ class ChatStore {
 }
 
 export const chat = new ChatStore();
-export type { ChatMessage, ChatThreadInfo, ChatProject, ChatModelOption, ChatAccess };
+export type { ChatMessage, ChatThreadInfo, ChatProject, ChatModelOption, ChatAccess, ChatMode, ChatOptions };

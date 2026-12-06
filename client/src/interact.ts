@@ -49,19 +49,20 @@ export class Interactions {
 /** HTML labels pinned to world positions (building names, NPC tags, speech bubbles). */
 export class Labels {
   private root = document.getElementById('labels')!;
-  private items = new Map<string, { el: HTMLDivElement; pos: THREE.Vector3; maxDist: number; minDist: number; hidden: boolean }>();
+  private items = new Map<string, { el: HTMLDivElement; pos: THREE.Vector3; maxDist: number; minDist: number; hidden: boolean; rank: number }>();
   private v = new THREE.Vector3();
   /** Optional line-of-sight test; labels behind buildings are hidden. Re-checked a few at a time. */
   occluder: ((from: THREE.Vector3, to: THREE.Vector3) => boolean) | null = null;
   maxVisible = 7;
   private cursor = 0;
 
-  set(id: string, pos: THREE.Vector3, html: string, opts: { cls?: string; maxDist?: number; minDist?: number } = {}) {
+  /** `rank`: when labels crowd each other, the higher rank is the one that stays (then the nearer one). */
+  set(id: string, pos: THREE.Vector3, html: string, opts: { cls?: string; maxDist?: number; minDist?: number; rank?: number } = {}) {
     let it = this.items.get(id);
     if (!it) {
       const el = document.createElement('div');
       this.root.appendChild(el);
-      it = { el, pos: pos.clone(), maxDist: 80, minDist: 0, hidden: false };
+      it = { el, pos: pos.clone(), maxDist: 80, minDist: 0, hidden: false, rank: 0 };
       this.items.set(id, it);
     }
     it.el.className = `wlabel ${opts.cls ?? ''}`;
@@ -69,6 +70,7 @@ export class Labels {
     it.pos.copy(pos);
     it.maxDist = opts.maxDist ?? 80;
     it.minDist = opts.minDist ?? 0;
+    it.rank = opts.rank ?? 0;
   }
 
   move(id: string, pos: THREE.Vector3) { this.items.get(id)?.pos.copy(pos); }
@@ -89,7 +91,7 @@ export class Labels {
         it.hidden = camera.position.distanceTo(it.pos) < it.maxDist && this.occluder(camera.position, it.pos);
       }
     } else for (const it of all) it.hidden = false;
-    // Nearest first; at most `maxVisible`, and never two on top of each other.
+    // Highest rank, then nearest first; at most `maxVisible`, and never two on top of each other.
     const shown: { it: typeof all[0]; x: number; y: number; d: number }[] = [];
     for (const it of all) {
       const d = camera.position.distanceTo(it.pos);
@@ -98,7 +100,7 @@ export class Labels {
       if (!visible) { it.el.style.display = 'none'; continue; }
       shown.push({ it, x: ((this.v.x + 1) / 2) * w, y: ((1 - this.v.y) / 2) * h, d });
     }
-    shown.sort((a, b) => a.d - b.d);
+    shown.sort((a, b) => b.it.rank - a.it.rank || a.d - b.d);
     const placed: { x0: number; x1: number; y0: number; y1: number }[] = [];
     let n = 0;
     for (const s of shown) {

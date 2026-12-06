@@ -89,3 +89,69 @@ body.overlooking-city #hud .ow-tp-btn, body.overlooking-city .ow-look { display:
 .city-inbox-transcript { display: grid; gap: 5px; max-height: 34vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .city-inbox pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .city-inbox [hidden] { display: none; }
+
+/* ---- The city as a map ---- */
+body.overlooking-city #game { cursor: grab; }
+body.overlooking-city #game:active { cursor: grabbing; }
+.city-view-roster header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.city-view-roster.folded { padding: 13px 13px 13px 17px; gap: 0; }
+.city-view-roster.folded h2 { font-size: 17px; margin: 0 0 1px; }
+.city-view-body { display: flex; flex-direction: column; gap: 12px; }
+.city-view-fold {
+  flex: none; border: 0; border-radius: 999px; min-height: 44px; padding: 0 16px; background: #252d25; color: #f5f3ec;
+  font: inherit; font-size: 14px; font-weight: 600; cursor: pointer;
+}
+.city-view-fold:hover { background: #313a30; }
+
+/* The card over a place you clicked: what it is, and the way in. */
+.city-map-card {
+  position: fixed; z-index: 4; width: max-content; max-width: min(320px, calc(100vw - 24px)); transform: translateX(-50%);
+  display: grid; gap: 2px; padding: 16px 18px 16px; border-radius: 20px; pointer-events: auto;
+  background: #fff; color: #1a1a18; box-shadow: 0 1px 2px rgba(20, 20, 15, .08), 0 14px 36px rgba(20, 20, 15, .26);
+  font: 400 16px/1.4 Inter, system-ui, sans-serif; letter-spacing: 0;
+}
+.city-map-card[hidden] { display: none; }
+.city-map-card strong { font-size: 18px; font-weight: 600; letter-spacing: -.01em; overflow-wrap: anywhere; }
+.city-map-card span { color: #5a574f; overflow-wrap: anywhere; }
+.city-map-card-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.city-map-card button {
+  border: 0; border-radius: 999px; min-height: 44px; padding: 0 20px; font: inherit; font-weight: 600; cursor: pointer;
+  background: #f4f4f2; color: #1a1a18; transition: transform .12s ease, background .12s ease;
+}
+.city-map-card button[data-map="drop"] { background: #1a1a18; color: #fff; }
+.city-map-card button:hover { transform: translateY(-1px); }
+.city-map-card button:focus-visible { outline: 2px solid #1a1a18; outline-offset: 2px; }
+
+.city-map-hint {
+  position: fixed; left: 50%; bottom: 26px; z-index: 3; transform: translateX(-50%); margin: 0; padding: 10px 18px; border-radius: 999px;
+  background: rgba(255, 255, 255, .94); color: #1a1a18; font: 500 15px/1.3 Inter, system-ui, sans-serif; white-space: nowrap;
+  box-shadow: 0 1px 2px rgba(20, 20, 15, .08), 0 10px 28px rgba(20, 20, 15, .2); pointer-events: none;
+}
+.city-map-hint[hidden] { display: none; }
+@media (max-width: 660px) {
+  /* A phone has one column: the hint sits above the roster, and the little map waits (the big one is on screen). */
+  .city-map-hint { white-space: normal; text-align: center; width: max-content; max-width: calc(100vw - 32px); bottom: 200px; }
+  body.overlooking-city .ow-minimap { display: none; }
+}
+
+/* Names on the map: white tags that read at a glance, a dot where the thing is. */
+body.overlooking-city .wlabel {
+  padding: 5px 11px; border: 0; border-radius: 999px; background: rgba(255, 255, 255, .95); color: #1a1a18;
+  font-size: 13px; font-weight: 600; box-shadow: 0 1px 2px rgba(20, 20, 15, .1), 0 6px 18px rgba(20, 20, 15, .18);
+}
+body.overlooking-city .wlabel small { color: #5a574f; font-weight: 500; }
+body.overlooking-city .wlabel.agent small { color: #1f7a4d; font-weight: 600; }
+body.overlooking-city .wlabel.agent::before, body.overlooking-city .wlabel.workplace::before {
+  content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 7px; border-radius: 50%; background: #8c8a84; vertical-align: 1px;
+}
+body.overlooking-city .wlabel.agent::before { background: #1f7a4d; animation: city-map-pulse 1.6s ease-in-out infinite; }
+body.overlooking-city .wlabel.resident-label::before { display: none; }
+body.overlooking-city .wlabel.resident-label::after, body.overlooking-city .wlabel.you::after {
+  content: ''; position: absolute; left: 50%; bottom: -13px; width: 9px; height: 9px; margin-left: -6px; border-radius: 50%;
+  background: #1f7a4d; border: 2px solid #fff; box-shadow: 0 1px 4px rgba(20, 20, 15, .4);
+}
+body.overlooking-city .wlabel.you { background: #1a1a18; color: #fff; }
+body.overlooking-city .wlabel.you::after { background: #1a1a18; }
+body.overlooking-city .wlabel.resident-home { background: rgba(255, 255, 255, .8); font-weight: 500; }
+@keyframes city-map-pulse { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(.62); opacity: .55; } }
+@media (prefers-reduced-motion: reduce) { body.overlooking-city .wlabel.agent::before { animation: none; } }

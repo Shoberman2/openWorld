@@ -3,7 +3,9 @@
 import { ACTIONS, RESERVED, keyName, keymap, type ActionGroup } from '../keymap.ts';
 import { prefs, setPref, onPrefs, applyQuality } from '../prefs.ts';
 import { lookLabels, type HudLocation } from './hud.ts';
-import { openPanel, panelOpen, type Panel } from './panel.ts';
+import { openPanel, panelOpen, toast, type Panel } from './panel.ts';
+import { DEMO } from '../demo.ts';
+import { canNotify, setNotify } from '../background.ts';
 import { esc } from '../interact.ts';
 import { agentsTab } from './agentKeys.ts';
 import { teamTab } from '../team/settingsTab.ts';
@@ -182,14 +184,23 @@ function display(page: HTMLElement) {
             <button data-chat="dark" role="radio" aria-checked="${prefs.chatTheme === 'dark'}">Dark</button>
           </div>
         </div>
+        ${DEMO || !canNotify() ? '' : toggle('notify', 'Reply notifications', 'A desktop notification when a reply lands while OpenWorld is in the background. The tab always shows who is working and what is waiting.', prefs.notify)}
       </section>
       <section class="st-group">
         <h4>Graphics</h4>
         <div class="st-row">
-          <div class="st-act"><b>Look</b><span>Pixel draws the same 3D city in chunky pixels with inked edges. Smooth is the full-resolution picture. Switches right away.</span></div>
+          <div class="st-act"><b>Look</b><span>Realistic is the full picture. Animated draws the same city like an animated film, with ink lines and flat, bright color. Pixel draws it in chunky pixels. Switches right away.</span></div>
           <div class="st-seg" role="radiogroup" aria-label="Look">
+            <button data-style="smooth" role="radio" aria-checked="${prefs.look === 'smooth'}">Realistic</button>
+            <button data-style="animated" role="radio" aria-checked="${prefs.look === 'animated'}">Animated</button>
             <button data-style="pixel" role="radio" aria-checked="${prefs.look === 'pixel'}">Pixel</button>
-            <button data-style="smooth" role="radio" aria-checked="${prefs.look === 'smooth'}">Smooth</button>
+          </div>
+        </div>
+        <div class="st-row">
+          <div class="st-act"><b>A city opens on</b><span>The map shows the whole city from above with every project and who is working. The street puts you where you stand. Press ${keymap.label('city-view')} to switch at any time.</span></div>
+          <div class="st-seg" role="radiogroup" aria-label="A city opens on">
+            <button data-start="map" role="radio" aria-checked="${prefs.startView === 'map'}">The map</button>
+            <button data-start="street" role="radio" aria-checked="${prefs.startView === 'street'}">The street</button>
           </div>
         </div>
         <div class="st-row">
@@ -212,15 +223,25 @@ function display(page: HTMLElement) {
       </section>`;
   };
   const onClick = (e: MouseEvent) => {
-    const t = (e.target as HTMLElement).closest<HTMLElement>('[data-toggle],[data-q],[data-style],[data-chat]');
+    const t = (e.target as HTMLElement).closest<HTMLElement>('[data-toggle],[data-q],[data-style],[data-start],[data-chat]');
     if (!t) return;
     if (t.dataset.q) { if (t.dataset.q !== prefs.quality) applyQuality(t.dataset.q as typeof prefs.quality); return; }
-    if (t.dataset.style) { setPref('look', t.dataset.style === 'smooth' ? 'smooth' : 'pixel'); render(); return; }
+    if (t.dataset.style) { setPref('look', t.dataset.style === 'pixel' ? 'pixel' : t.dataset.style === 'animated' ? 'animated' : 'smooth'); render(); return; }
+    if (t.dataset.start) { setPref('startView', t.dataset.start === 'street' ? 'street' : 'map'); render(); return; }
     if (t.dataset.chat) { setPref('chatTheme', t.dataset.chat === 'dark' ? 'dark' : 'light'); render(); return; }
     const id = t.dataset.toggle;
     if (id === 'loc') setPref('showLocation', !prefs.showLocation);
     else if (id === 'look') lookLabels.on = !lookLabels.on;
     else if (id === 'mute') setPref('muted', !prefs.muted);
+    else if (id === 'notify') {
+      const on = !prefs.notify;
+      void setNotify(on).then((problem) => {
+        if (problem) toast(esc(problem), 9000);
+        else if (on) toast('You will get a notification when a reply lands while OpenWorld is in the background.');
+        render();
+      });
+      return;
+    }
     render();
   };
   const onInput = (e: Event) => {

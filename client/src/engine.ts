@@ -55,10 +55,13 @@ document.documentElement.dataset.quality = TIER;
 // Sharp ground, roads and facades at grazing angles (three clamps this to what the GPU supports).
 THREE.Texture.DEFAULT_ANISOTROPY = TIER === 'ultra' ? 16 : TIER === 'high' ? 8 : 1;
 
-// How the world is drawn: chunky pixels (the default) or the smooth picture. `?look=` overrides Settings for one visit.
+// How the world is drawn: the realistic picture (the default), an animated-film look, or chunky pixels.
+// `?look=smooth|animated|pixel` overrides Settings for one visit.
+export type Look = 'smooth' | 'animated' | 'pixel';
 const LOOK_Q = new URLSearchParams(location.search).get('look');
-const wantsPixels = () => (LOOK_Q === 'smooth' ? false : LOOK_Q === 'pixel' ? true : prefs.look === 'pixel');
-let pixelLook = wantsPixels();
+const wantedLook = (): Look => (LOOK_Q === 'smooth' || LOOK_Q === 'animated' || LOOK_Q === 'pixel' ? LOOK_Q : prefs.look);
+let look: Look = wantedLook();
+let pixelLook = look === 'pixel';
 
 /** Pixel ratio a tier asks for at this window size (Ultra: up to a 3840x2160-sized frame). */
 function tierPixelRatio(w: number, h: number) {
@@ -195,22 +198,25 @@ export class Engine {
       this.composer.addPass(this.smaa);
     }
     this.pixel = new PixelPass(this.camera, () => this.sceneRT.depthTexture);
-    this.pixel.enabled = pixelLook;
+    this.pixel.enabled = look !== 'smooth';
+    this.pixel.toon = look === 'animated';
     this.composer.addPass(this.pixel);
     document.body.classList.toggle('look-pixel', pixelLook);
-    onPrefs(() => this.setPixelLook(wantsPixels()));
+    onPrefs(() => this.setLook(wantedLook()));
     this.gpuTimer = this.renderer.getContext().getExtension('EXT_disjoint_timer_query_webgl2');
     this.resize();
 
     window.addEventListener('resize', () => this.resize());
   }
 
-  /** Switch between the pixel look and the smooth picture, live. */
-  setPixelLook(on: boolean) {
-    if (on === pixelLook) return;
-    pixelLook = on;
-    this.pixel.enabled = on;
-    document.body.classList.toggle('look-pixel', on);
+  /** Switch between the realistic picture, the animated look and the pixel look, live. */
+  setLook(next: Look) {
+    if (next === look) return;
+    look = next;
+    pixelLook = next === 'pixel';
+    this.pixel.enabled = next !== 'smooth';
+    this.pixel.toon = next === 'animated';
+    document.body.classList.toggle('look-pixel', pixelLook);
     // The resolution each look wants is different: start its adaptive steps over.
     this.maxPixelRatio = 0; this.ceilingUntil = 0; this.calm = 0;
     const pr = tierPixelRatio(window.innerWidth, window.innerHeight);
@@ -219,6 +225,7 @@ export class Engine {
     this.resize();
   }
   get pixelLook() { return pixelLook; }
+  get look() { return look; }
 
   setScene(scene: THREE.Scene) {
     this.scene = scene;
@@ -278,6 +285,8 @@ export class Engine {
   gpuMs = 0;
   /** Time the GPU per frame (tests turn it off to run their own timer). */
   gpuTiming = true;
+  /** Frames are being held back on purpose (the window is in the background): their spacing says nothing about the GPU. */
+  paced = false;
   private calm = 0;
   private ceiling = 0;
   private ceilingUntil = 0;
@@ -286,7 +295,7 @@ export class Engine {
     // In VR the headset sets the resolution and post-processing doesn't run per eye: draw straight out.
     if (this.renderer.xr.isPresenting) { lights.enabled = false; this.renderer.render(this.scene, this.camera); return; }
     const now = performance.now();
-    if (this.lastFrame) {
+    if (this.lastFrame && !this.paced) {
       const dt = Math.min(200, now - this.lastFrame);
       this.frameMs += (dt - this.frameMs) * 0.05;
       this.judge += dt;
@@ -332,7 +341,7 @@ export class Engine {
         }
       }
     }
-    this.lastFrame = now;
+    this.lastFrame = this.paced ? 0 : now;
     const ext = this.gpuTiming ? this.gpuTimer : null;
     if (this.upscaler.enabled) this.upscaler.begin(this.camera, this.sceneRT.width, this.sceneRT.height);
     if (!ext) { this.renderPass.timer = null; this.composer.render(); this.upscaler.end(); return; }

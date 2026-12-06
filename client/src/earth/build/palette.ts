@@ -4,10 +4,14 @@
 
 const hex = (s: string) => parseInt(s.slice(1), 16);
 
-const REGION: Record<string, { walls: number[]; roofs: number[]; glass: number[]; pitch: number; flat?: number }> = {
+// Flat roofs seen from above are not one gray: tar and gravel, pale ballast, weathered white membrane, a
+// silver coat, the odd dark new roof. Listed by how common each is (a repeat is a heavier weight).
+const US_FLATS = ['#7d7b77', '#7d7b77', '#74726d', '#a39f96', '#a39f96', '#c2bfb7', '#c2bfb7', '#9a8f7c', '#5f6062', '#b0b3b5'].map(hex);
+
+const REGION: Record<string, { walls: number[]; roofs: number[]; glass: number[]; pitch: number; flat?: number; flats?: number[] }> = {
   us: {
     walls: ['#8a4a36', '#9b5a43', '#6e3f31', '#b9ab92', '#c8bfae', '#a68c6c', '#8d8f8e', '#d0cbbf', '#b29674', '#7d4a39', '#aaa498'].map(hex),
-    roofs: ['#4b4f55', '#5a5c60', '#3f4349', '#5e463d'].map(hex), glass: ['#5d7286', '#647a8d', '#4f6577', '#6f8494', '#6b7a84'].map(hex), pitch: 11, flat: 0x7d7b77,
+    roofs: ['#4b4f55', '#5a5c60', '#3f4349', '#5e463d'].map(hex), glass: ['#5d7286', '#647a8d', '#4f6577', '#6f8494', '#6b7a84'].map(hex), pitch: 11, flat: 0x7d7b77, flats: US_FLATS,
   },
   nl: {
     walls: ['#73392b', '#874534', '#5a3127', '#985440', '#653a2f', '#d2cbbb', '#4b3029', '#7f3f30'].map(hex),
@@ -51,7 +55,7 @@ const REGION: Record<string, { walls: number[]; roofs: number[]; glass: number[]
   },
   base: {
     walls: ['#bdb4a2', '#ad9c80', '#8f4c37', '#cbc6bb', '#8e9295', '#b29674', '#aaa498'].map(hex),
-    roofs: ['#4b4f55', '#633d31', '#5a5c60'].map(hex), glass: ['#5d7286', '#647a8d', '#6f8494'].map(hex), pitch: 11, flat: 0x7d7b77,
+    roofs: ['#4b4f55', '#633d31', '#5a5c60'].map(hex), glass: ['#5d7286', '#647a8d', '#6f8494'].map(hex), pitch: 11, flat: 0x7d7b77, flats: US_FLATS,
   },
 };
 
