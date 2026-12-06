@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import type { Repo } from '../../../shared/types.ts';
 import { loadLogo, logoTexture } from '../city/buildings.ts';
+import { projectColor, projectCrown } from '../city/marks.ts';
 import { buildEntrance, entranceDepth } from '../city/entrance.ts';
 import { hashStr } from '../city/layout.ts';
 import type { Site } from '../place.ts';
@@ -188,6 +189,9 @@ export async function buildEarthRepo(site: EarthSite): Promise<THREE.Group> {
       group.add(m);
     }
   }
+
+  // Its own color around the roof line and over the roof (city/marks.ts): from above, this building is that project.
+  group.add(projectCrown(r, H, projectColor(repo), repo.name));
 
   // Entrance: a glass lobby pavilion with doors, canopy, letters and a logo (city/entrance.ts).
   const logoTex = logoMat.map!;

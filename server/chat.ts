@@ -630,9 +630,20 @@ function runFake(turn: Turn, prompt: string, label: string) {
 
 // ---------- turns ----------
 
+/** New work in a finished project opens it again. */
+function reopen(projectId: string) {
+  const project = projects.find((p) => p.id === projectId);
+  if (!project?.finishedAt) return;
+  delete project.finishedAt;
+  writeJson(PROJECTS, projects);
+  broadcast({ type: 'chat:projects', projects: allProjects() });
+  logEvent('chat_project_reopened', { by: 'message' });
+}
+
 async function startTurn(t: Stored, ask: Ask) {
   const text = ask.text.trim();
   if (!text) throw fail(400, 'Type a message first.');
+  reopen(t.projectId);
   if (turns.has(t.id)) {
     // Still working: the message waits its turn, with the settings it was written under.
     const waiting = queues.get(t.id) ?? [];
@@ -878,6 +889,20 @@ export function registerChat(app: Express, h: Handler, send: (msg: ServerMsg) =>
       writeJson(PROJECTS, projects);
       broadcast({ type: 'chat:projects', projects: allProjects() });
       logEvent('chat_instructions_saved', { scope: 'project', length: text.length });
+    }
+    if (typeof req.body?.finished === 'boolean' && req.body.finished !== !!project.finishedAt) {
+      // Finished: whoever is still working there stops, and everyone goes home. The chats stay.
+      if (req.body.finished) {
+        let stopped = 0, chats = 0;
+        for (const t of threads.values()) if (t.projectId === project.id) { chats++; if (turns.has(t.id)) { stopTurn(t.id); stopped++; } }
+        project.finishedAt = new Date().toISOString();
+        logEvent('chat_project_finished', { chats, stopped });
+      } else {
+        delete project.finishedAt;
+        logEvent('chat_project_reopened', { by: 'button' });
+      }
+      writeJson(PROJECTS, projects);
+      broadcast({ type: 'chat:projects', projects: allProjects() });
     }
     return allProjects().find((p) => p.id === project.id)!;
   }));

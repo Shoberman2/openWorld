@@ -7,7 +7,7 @@ import type { PlayerWorld } from '../player.ts';
 import type { Model } from '../vehicles/models.ts';
 import { botAccent, makeBot, type Bot } from './bot.ts';
 import { podCarModel, POD_SEAT } from './podcar.ts';
-import { commute, neighborhoodWalk, type Leg } from './commute.ts';
+import { commute, driveRoute, neighborhoodWalk, type Leg } from './commute.ts';
 import { hashStr } from './layout.ts';
 import { driveLeft } from '../earth/build/chunk.ts';
 
@@ -27,7 +27,8 @@ export interface CityWork {
 }
 
 export type Phase = 'Sleeping' | 'Getting a prompt' | 'Driving to work' | 'Walking to work'
-  | 'At work' | 'Waiting for input' | 'Heading home' | 'Driving home' | 'Walking home' | 'Walking around' | 'Heading to meet' | 'Meeting';
+  | 'At work' | 'Waiting for input' | 'Heading home' | 'Driving home' | 'Walking home' | 'Walking around' | 'Heading to meet' | 'Meeting'
+  | 'Waiting for a taxi' | 'Taking a taxi to work' | 'Taking a taxi home';
 
 export type MeetupKind = 'cafe' | 'park' | 'office';
 interface Meetup { kind: MeetupKind; name: string; position: THREE.Vector3; handoff: boolean; project?: string }
@@ -62,6 +63,11 @@ interface Resident {
   roll: number;
   pitch: number;
   /** The way still ahead of them, drawn on the ground for the view from above, and where each leg starts in it. */
+  /** Takes taxis instead of keeping a car. */
+  taxi: boolean;
+  /** The taxi called for this trip (its car is `car` while it is theirs). */
+  cab: Cab | null;
+  hailed: boolean;
   trail: THREE.Mesh | null;
   trailLegs: number[];
   /** The route's middle line (x, y, z) and which way is sideways (x, z), per point; and half the width it is drawn at now. */
@@ -93,6 +99,18 @@ export interface ResidentInfo {
   heading?: number;
 }
 
+/**
+ * A taxi: its car, its driver, and its own way along the road (up to where its fare waits, and on after setting them down).
+ * `path` is null while it stands at the curb or carries its fare.
+ */
+interface Cab {
+  car: Model; driver: Bot; path: THREE.Vector3[] | null; at: number;
+  position: THREE.Vector3; heading: number; speed: number; steer: number;
+  /** Seconds it stays at the curb before pulling away, and how much of it is drawn (it fades in far up the road, and out far down it). */
+  wait: number; fade: number; leaving: boolean;
+}
+const TAXI = 0xf5c518, CABBIE = 0x7d8a99;
+
 const horizontal = (a: THREE.Vector3, b: THREE.Vector3) => Math.hypot(a.x - b.x, a.z - b.z);
 const phases = new Set<Phase>(['Getting a prompt', 'At work', 'Waiting for input', 'Sleeping', 'Meeting']);
 const turnTo = (from: number, to: number) => Math.atan2(Math.sin(to - from), Math.cos(to - from));
@@ -101,6 +119,28 @@ const SIGNAL = { prompted: 'prompt', running: 'work', waiting: 'wait', idle: 'of
 const TROT = 2.05, WALK = 1.4, AMBLE = 1, DRIVE = 8.6;
 /** A route's dashes: meters from one dash to the next, and how fast they run ahead (m/s). */
 const DASH = 7, FLOW = 3.2;
+
+/** One step of a car along its path. `stop`: it eases to a halt at the end. Returns how far it rolled, and whether it is through. */
+function drivePath(car: Cab, path: THREE.Vector3[], dt: number, stop: boolean) {
+  const target = path[car.at];
+  if (!target) return { rolled: 0, done: true };
+  const dx = target.x - car.position.x, dz = target.z - car.position.z, dist = Math.hypot(dx, dz);
+  let ahead = dist;
+  for (let i = car.at; i < path.length - 1; i++) ahead += Math.hypot(path[i + 1].x - path[i].x, path[i + 1].z - path[i].z);
+  const want = stop ? Math.min(DRIVE, Math.sqrt(6.4 * ahead + .3)) : DRIVE;
+  car.speed = want > car.speed ? Math.min(want, car.speed + dt * 2.7) : Math.max(want, car.speed - dt * 5.5);
+  const rolled = Math.min(dist, dt * car.speed);
+  if (dist > .01) {
+    const angle = Math.atan2(Math.sin(Math.atan2(dx, dz) - car.heading), Math.cos(Math.atan2(dx, dz) - car.heading));
+    car.heading += angle * Math.min(1, dt * 4.2);
+    car.steer = THREE.MathUtils.damp(car.steer, THREE.MathUtils.clamp(angle * 1.9, -1, 1), 7, dt);
+    car.position.x += dx * rolled / dist;
+    car.position.z += dz * rolled / dist;
+    car.position.y = THREE.MathUtils.lerp(car.position.y, target.y, rolled / dist);
+  }
+  if (rolled >= dist - .01) car.at++;
+  return { rolled, done: car.at >= path.length };
+}
 
 export class CityResidents {
   readonly group = new THREE.Group();
@@ -125,7 +165,7 @@ export class CityResidents {
       id: r.work.id, name: r.work.name, provider: r.work.provider, model: r.work.model, title: r.work.title, state: r.work.state,
       phase: r.phase, canWalk: r.phase === 'Sleeping' && r.work.state === 'idle' && this.earth.atHome && !this.motion.matches,
       indoors: r.phase === 'Meeting' && r.meeting?.venue.kind === 'office',
-      driving: r.phase.startsWith('Driving') || (r.phase === 'Heading to meet' && r.trip[r.leg]?.mode === 'drive'),
+      driving: r.phase.startsWith('Driving') || r.phase.startsWith('Taking a taxi') || (r.phase === 'Heading to meet' && r.trip[r.leg]?.mode === 'drive'),
       meetup: r.meeting?.venue,
       home: r.home, site: r.work.site, position: r.position, heading: r.heading,
     }));
@@ -162,7 +202,7 @@ export class CityResidents {
       work, home, bot, accent, destination: 'home', phase: 'Sleeping', position: home.door.clone(), heading: 0,
       trip: [], leg: 0, point: 0, timer: 0, rest: 1 + seed % 28, walks: 0, meeting: null, car: null,
       carOut: false, carPosition: new THREE.Vector3(), carHeading: 0, riding: false, hop: null, speed: 0, steer: 0, roll: 0, pitch: 0,
-      trail: null, trailLegs: [], trailLine: null, trailWide: 0, look: new THREE.Vector3(), notice: 0, hello: 0,
+      taxi: (seed >>> 7) % 3 === 0, cab: null, hailed: false, trail: null, trailLegs: [], trailLine: null, trailWide: 0, look: new THREE.Vector3(), notice: 0, hello: 0,
     };
     this.group.add(bot.root);
     this.residents.set(work.id, resident);
@@ -318,12 +358,13 @@ export class CityResidents {
   }
 
   /** The car for this trip waits at the curb where they will get in (no car when the whole way is on foot). */
-  private parkFor(r: Resident) {
+  private parkFor(r: Resident, here = false) {
     const drive = r.trip.find((leg, i) => i >= r.leg && leg.mode === 'drive' && leg.points.length > 1);
     r.carOut = !!drive;
     r.roll = r.pitch = r.steer = 0;
-    if (!drive) return;
+    if (!drive) { if (r.cab) this.releaseCab(r); return; }
     const [a, b] = drive.points;
+    if (r.taxi) { this.callCab(r, drive.points, here); return; }
     r.carPosition.copy(a);
     r.carHeading = Math.atan2(b.x - a.x, b.z - a.z);
     if (!r.car) {
@@ -333,8 +374,181 @@ export class CityResidents {
     }
   }
 
-  private seat() {
-    return new THREE.Vector3(driveLeft(this.earth.country) ? -POD_SEAT.x : POD_SEAT.x, POD_SEAT.y, POD_SEAT.z);
+  /** The driver's seat, or the one beside it. */
+  private seat(passenger = false) {
+    return new THREE.Vector3((driveLeft(this.earth.country) ? -POD_SEAT.x : POD_SEAT.x) * (passenger ? -1 : 1), POD_SEAT.y, POD_SEAT.z);
+  }
+
+  // ---- taxis: some agents keep no car and ride with a driver ----
+  private cabs: Cab[] = [];
+
+  /** A cab for this trip: it comes up the road while they walk to the curb, and waits there if it is first. */
+  private callCab(r: Resident, drive: THREE.Vector3[], here = false) {
+    if (r.cab) this.releaseCab(r);
+    if (r.car) { r.car.group.removeFromParent(); r.car.dispose(); r.car = null; }
+    r.carOut = true;
+    const [a, b] = drive;
+    const car = podCarModel(TAXI, !driveLeft(this.earth.country), true);
+    const driver = makeBot({ accent: CABBIE, seed: hashStr(r.work.id) + 11, name: 'Cab' });
+    driver.seated = true;
+    driver.root.position.copy(this.seat());
+    car.group.add(driver.root);
+    car.group.visible = false;
+    this.group.add(car.group);
+    const path = here ? null : this.cabApproach(drive);
+    const first = path?.[0] ?? a, next = path?.[1] ?? b;
+    const cab: Cab = {
+      car, driver, path, at: 1, position: first.clone(), heading: Math.atan2(next.x - first.x, next.z - first.z),
+      speed: path ? DRIVE * .8 : 0, steer: 0, wait: 0, fade: path ? 0 : 1, leaving: false,
+    };
+    r.car = car;
+    r.cab = cab;
+    r.hailed = false;
+    r.carPosition.copy(cab.position);
+    r.carHeading = cab.heading;
+    this.fadeCab(cab);
+  }
+
+  /** Up the lane it will leave along, the last ninety meters of it, then in to the curb. Null: no clear way, it is simply there. */
+  private cabApproach(drive: THREE.Vector3[]): THREE.Vector3[] | null {
+    const [a, b] = drive;
+    const dir = new THREE.Vector3().subVectors(drive[2] ?? b, drive[2] ? b : a).setY(0).normalize();
+    const net = this.earth.roadNetwork();
+    if (net) {
+      const lane = driveRoute(net, a.clone().addScaledVector(dir, -85), a, driveLeft(this.earth.country));
+      // The last meters of the lane are left out: from there it pulls in.
+      while (lane.length && horizontal(lane.at(-1)!, a) < 9) lane.pop();
+      const last = lane.at(-1), before = lane.at(-2);
+      if (last) {
+        const pull = new THREE.Vector3().subVectors(a, last).setY(0).normalize();
+        const along = before ? new THREE.Vector3().subVectors(last, before).setY(0).normalize() : pull;
+        if (pull.dot(dir) > .5 && along.dot(dir) > .5) {
+          let keep = lane.length - 1, run = horizontal(last, a);
+          while (keep > 0 && run < 90) { run += horizontal(lane[keep], lane[keep - 1]); keep--; }
+          if (run > 14) return [...lane.slice(keep), a.clone()];
+        }
+      }
+    }
+    for (const back of [34, 22, 12]) {
+      const from = a.clone().addScaledVector(dir, -back);
+      from.y = this.world.groundY(from.x, from.z);
+      if (this.clearBetween(from, a)) return [from, a.clone()];
+    }
+    return null;
+  }
+
+  /** The cab's way on after its fare is out: along the lane ahead. Empty: nowhere clear to go, it fades where it stands. */
+  private cabLeave(at: THREE.Vector3, heading: number): THREE.Vector3[] {
+    const dir = new THREE.Vector3(Math.sin(heading), 0, Math.cos(heading));
+    const net = this.earth.roadNetwork();
+    if (net) {
+      const lane = driveRoute(net, at, at.clone().addScaledVector(dir, 120), driveLeft(this.earth.country));
+      while (lane.length && horizontal(lane[0], at) < 9) lane.shift();
+      if (lane.length && new THREE.Vector3().subVectors(lane[0], at).setY(0).normalize().dot(dir) > .4) return lane;
+    }
+    for (const far of [40, 24]) {
+      const to = at.clone().addScaledVector(dir, far);
+      to.y = this.world.groundY(to.x, to.z);
+      if (this.clearBetween(at, to)) return [to];
+    }
+    return [];
+  }
+
+  /** How much of a cab is drawn: its own paint and glass fade, its driver steps in and out of sight halfway. */
+  private fadeCab(cab: Cab) {
+    const k = THREE.MathUtils.clamp(cab.fade, 0, 1);
+    cab.driver.root.visible = k > .5;
+    cab.car.group.traverse((node) => {
+      const mesh = node as THREE.Mesh;
+      if (!mesh.isMesh || mesh.parent === null) return;
+      let inDriver = false;
+      for (let n: THREE.Object3D | null = mesh; n; n = n.parent) if (n === cab.driver.root) { inDriver = true; break; }
+      if (inDriver) return;
+      const material = mesh.material as THREE.Material & { userData: { full?: number; clear?: boolean } };
+      material.userData.full ??= material.opacity;
+      material.userData.clear ??= material.transparent;
+      material.transparent = material.userData.clear || k < 1;
+      material.opacity = material.userData.full * k;
+    });
+  }
+
+  /** The cab comes up the road to the curb. */
+  private cabCome(r: Resident, dt: number) {
+    const cab = r.cab!;
+    const { rolled, done } = drivePath(cab, cab.path!, dt, true);
+    if (cab.fade < 1) { cab.fade = Math.min(1, cab.fade + dt / .7); this.fadeCab(cab); }
+    for (const wheel of cab.car.wheels) wheel.obj.rotateX(rolled / wheel.r);
+    cab.car.parts.steerL.rotation.y = cab.car.parts.steerR.rotation.y = cab.steer * .5;
+    cab.car.parts.wheel.rotation.z = -cab.steer * 1.5;
+    cab.driver.steer = cab.steer;
+    r.carPosition.copy(cab.position);
+    r.carHeading = cab.heading;
+    if (done) { cab.path = null; cab.speed = 0; cab.steer = 0; if (cab.fade < 1) { cab.fade = 1; this.fadeCab(cab); } }
+  }
+
+  /** Its fare is out: the cab is its own again, waits a moment and drives on. */
+  private releaseCab(r: Resident) {
+    const cab = r.cab;
+    r.cab = null;
+    if (!cab) return;
+    r.car = null;
+    r.carOut = false;
+    if (!cab.car.group.visible || this.motion.matches) { this.scrapCab(cab); return; }
+    cab.position.copy(r.carPosition);
+    cab.heading = r.carHeading;
+    cab.speed = 0;
+    cab.steer = 0;
+    cab.path = this.cabLeave(cab.position, cab.heading);
+    cab.at = 0;
+    cab.wait = 1.3;
+    cab.fade = 1;
+    cab.leaving = true;
+    this.fadeCab(cab);
+    this.cabs.push(cab);
+  }
+
+  private scrapCab(cab: Cab) {
+    cab.car.group.removeFromParent();
+    cab.driver.dispose();
+    cab.car.dispose();
+  }
+
+  /** The cab is gone at once (its fare was taken off the street, or is no longer here). */
+  private dropCab(r: Resident) {
+    const cab = r.cab;
+    r.cab = null;
+    if (!cab) return;
+    if (r.bot.root.parent === cab.car.group) this.unseat(r);
+    this.scrapCab(cab);
+    r.car = null;
+    r.carOut = false;
+  }
+
+  /** Cabs with no fare drive on down the road and fade out far off. */
+  private updateCabs(dt: number, big: number) {
+    for (let i = this.cabs.length - 1; i >= 0; i--) {
+      const cab = this.cabs[i];
+      let rolled = 0;
+      if (cab.wait > 0) cab.wait -= dt;
+      else if (cab.path && cab.at < cab.path.length) rolled = drivePath(cab, cab.path, dt, false).rolled;
+      else {
+        // Through its path: it rolls on as it fades.
+        rolled = cab.speed * dt;
+        cab.position.x += Math.sin(cab.heading) * rolled;
+        cab.position.z += Math.cos(cab.heading) * rolled;
+        cab.fade -= dt / .8;
+        if (cab.fade <= 0) { this.scrapCab(cab); this.cabs.splice(i, 1); continue; }
+        this.fadeCab(cab);
+      }
+      for (const wheel of cab.car.wheels) wheel.obj.rotateX(rolled / wheel.r);
+      cab.car.parts.steerL.rotation.y = cab.car.parts.steerR.rotation.y = cab.steer * .5;
+      cab.car.parts.wheel.rotation.z = -cab.steer * 1.5;
+      cab.driver.steer = cab.steer;
+      cab.driver.update(dt);
+      cab.car.group.position.copy(cab.position);
+      cab.car.group.rotation.set(0, cab.heading, 0);
+      cab.car.group.scale.setScalar(Math.min(big, 1.7));
+    }
   }
 
   private placeCar(r: Resident, big = 1) {
@@ -346,11 +560,12 @@ export class CityResidents {
 
   /** A hop over the door and into the seat. */
   private hopIn(r: Resident) {
-    if (!r.carOut || !r.car) { r.carOut = true; r.carPosition.copy(r.trip[r.leg].points[0]); this.parkFor(r); }
+    if (!r.carOut || !r.car) { r.carOut = true; r.carPosition.copy(r.trip[r.leg].points[0]); this.parkFor(r, true); }
     this.placeCar(r);
     r.car!.group.updateMatrixWorld(true);
-    r.hop = { t: 0, from: r.position.clone(), to: r.car!.group.localToWorld(this.seat()), into: true, yaw0: r.heading, yaw1: r.carHeading };
+    r.hop = { t: 0, from: r.position.clone(), to: r.car!.group.localToWorld(this.seat(r.taxi)), into: true, yaw0: r.heading, yaw1: r.carHeading };
     r.riding = true;
+    r.bot.passenger = r.taxi;
     r.speed = 0;
   }
 
@@ -364,11 +579,13 @@ export class CityResidents {
     land.y = this.world.support?.(land.x, land.z, this.world.groundY(land.x, land.z) + .3) ?? this.world.groundY(land.x, land.z);
     r.hop = { t: 0, from, to: land, into: false, yaw0: r.heading, yaw1: Math.atan2(land.x - from.x, land.z - from.z) };
     r.speed = 0;
+    if (r.cab) this.releaseCab(r);
   }
 
   private unseat(r: Resident) {
     r.riding = false;
     r.bot.seated = false;
+    r.bot.passenger = false;
     r.bot.steer = 0;
     if (r.bot.root.parent !== this.group) {
       this.group.add(r.bot.root);
@@ -393,7 +610,7 @@ export class CityResidents {
     if (h.into) {
       r.heading = r.carHeading;
       r.car!.group.add(root);
-      root.position.copy(this.seat());
+      root.position.copy(this.seat(r.taxi));
       root.rotation.set(0, 0, 0);
       root.scale.setScalar(1);
     } else r.heading = h.yaw1;
@@ -411,7 +628,12 @@ export class CityResidents {
     old.dispose();
     r.bot = bot;
     r.accent = accent;
-    if (r.car) { r.car.group.removeFromParent(); r.car.dispose(); r.car = null; if (r.riding) { this.unseat(r); r.hop = null; } if (r.carOut) this.parkFor(r); }
+    if (r.car) {
+      const out = r.carOut;
+      if (r.riding) { this.unseat(r); r.hop = null; }
+      if (r.cab) this.dropCab(r); else { r.car.group.removeFromParent(); r.car.dispose(); r.car = null; }
+      if (out) this.parkFor(r);
+    }
   }
 
   /** You picked them out (on the map, say): they look up at where you are watching from and wave. */
@@ -579,6 +801,7 @@ export class CityResidents {
     r.bot.root.visible = false;
     r.bot.feeling = 'calm';
     r.carOut = false;
+    if (r.cab) this.dropCab(r);
     if (r.car) r.car.group.visible = false;
   }
 
@@ -587,6 +810,7 @@ export class CityResidents {
     this.interactions.remove(`resident:${id}`);
     r.bot.dispose();
     this.dropTrail(r);
+    if (r.cab) this.dropCab(r);
     if (r.car) { r.car.group.removeFromParent(); r.car.dispose(); }
     if (r.meeting) this.endMeeting(r.meeting, r);
     this.residents.delete(id);
@@ -600,10 +824,22 @@ export class CityResidents {
     const leg = r.trip[r.leg];
     if (!leg) { this.finish(r); return; }
     const driving = leg.mode === 'drive';
-    r.phase = r.destination === 'meetup' ? 'Heading to meet' : r.destination === 'stroll' ? 'Walking around' : driving ? (r.destination === 'home' ? 'Driving home' : 'Driving to work')
+    r.phase = r.destination === 'meetup' ? 'Heading to meet' : r.destination === 'stroll' ? 'Walking around'
+      : driving ? (r.taxi ? (r.destination === 'home' ? 'Taking a taxi home' : 'Taking a taxi to work') : r.destination === 'home' ? 'Driving home' : 'Driving to work')
       : (r.destination === 'home' ? 'Walking home' : 'Walking to work');
     // Align once when a leg starts, such as when an agent boards a car or steps out onto the curb.
     if (r.point === 0) {
+      if (driving && !r.riding && r.cab?.path) {
+        // The cab is still coming up the road: they wait at the curb, watch it come and wave it down.
+        const cab = r.cab;
+        r.phase = 'Waiting for a taxi';
+        r.speed = 0;
+        r.look.copy(cab.position).y += 1.1;
+        r.notice = Math.max(r.notice, .3);
+        r.heading += turnTo(r.heading, Math.atan2(cab.position.x - r.position.x, cab.position.z - r.position.z)) * Math.min(1, dt * 6);
+        if (!r.hailed && horizontal(cab.position, r.position) < 34) { r.hailed = true; r.bot.wave(1.7); }
+        return;
+      }
       if (driving && !r.riding) { this.hopIn(r); return; }
       r.position.copy(leg.points[0]);
       r.point = 1;
@@ -691,8 +927,9 @@ export class CityResidents {
       const isStill = phases.has(r.phase) && r.phase !== 'Getting a prompt';
       if (!isStill && this.earth.atHome) {
         if (this.motion.matches) this.finish(r);
-        else if (r.hop) this.hopStep(r, dt);
+        else if (r.hop) { if (r.cab?.path) this.cabCome(r, dt); this.hopStep(r, dt); }
         else {
+          if (r.cab?.path) this.cabCome(r, dt);
           r.timer -= dt;
           if (r.timer <= 0) { r.bot.reading = false; this.move(r, dt); }
           else r.speed = 0;
@@ -716,6 +953,7 @@ export class CityResidents {
         if (r.car) {
           r.car.group.visible = r.carOut;
           if (r.carOut) this.placeCar(r, Math.min(big, 1.7));
+          if (r.cab) { if (inCar) r.cab.driver.steer = r.steer; r.cab.driver.update(dt); }
         }
         root.visible = true;
         if (!r.riding && !r.hop) {
@@ -751,6 +989,7 @@ export class CityResidents {
         if (r.car) r.car.group.visible = false;
       }
     }
+    this.updateCabs(dt, big);
     // Out on the street they notice you when you walk up, and each other when they pass.
     for (const [i, a] of out.entries()) {
       if (a.hello > 0 || a.meeting || a.phase === 'Getting a prompt') continue;

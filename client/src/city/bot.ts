@@ -29,6 +29,8 @@ export interface Bot {
   listening: boolean;
   /** At a keyboard: hands tapping, eyes on the screen. */
   typing: boolean;
+  /** Seated in a car someone else drives. */
+  passenger: boolean;
   /** In bed: eyes shut, light down low. */
   asleep: boolean;
   feeling: BotFeeling;
@@ -296,7 +298,7 @@ export function makeBot(look: BotLook): Bot {
   const cheek = `#${new THREE.Color(look.accent).lerp(new THREE.Color(0xffffff), 0.25).getHexString()}`;
 
   const bot: Bot = {
-    root, speed: 0, hurry: false, seated: false, steer: 0, carry: false, reading: false, talking: false, listening: false, typing: false, asleep: false,
+    root, speed: 0, hurry: false, seated: false, steer: 0, carry: false, reading: false, talking: false, listening: false, typing: false, passenger: false, asleep: false,
     feeling: 'calm', signal: 'off', gaze: null,
     wave(seconds = 1.6) { waveLeft = Math.max(waveLeft, seconds); },
     cheer() { cheerAt = 0; },
@@ -368,7 +370,9 @@ export function makeBot(look: BotLook): Bot {
         blend(w.droop * 0.6 * stand, sx * 0.4, side * 0.03, -0.04);
         blend(w.listen * 0.7, -0.1, side * 0.05, -0.5 - 0.1 * side);
         blend(w.talk, -0.32 - 0.14 * Math.sin(t * 5.1 + side), side * 0.1, -1.05 - 0.3 * Math.sin(t * 6.3 + side * 2));
-        blend(w.seat, -1.05 + side * bot.steer * 0.24, -side * 0.3, -0.58);
+        // At the wheel: hands on it. Riding along: hands in the lap.
+        if (bot.passenger) blend(w.seat, -0.5, side * 0.04, -1.02);
+        else blend(w.seat, -1.05 + side * bot.steer * 0.24, -side * 0.3, -0.58);
         const tap = Math.max(0, Math.sin(t * 17 + side * 1.9 + Math.sin(t * 2.3) * 2)) * 0.07;
         blend(w.type, lerp(-1.12, -0.75, w.seat) + tap, -side * 0.14, lerp(-0.72, -0.75, w.seat) - tap * 1.6);
         blend(w.read, -0.62, -side * 0.3, -1.5);

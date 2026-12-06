@@ -759,6 +759,8 @@ export interface ChatProject {
   missing?: boolean;
   /** What every agent in this project is told, on top of the instructions for every chat. */
   instructions?: string;
+  /** When you marked the project finished. Its chats are kept; a new message reopens it. */
+  finishedAt?: string;
 }
 
 export interface ChatFolder { dir: string; name: string; added: boolean }

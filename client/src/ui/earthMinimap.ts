@@ -14,6 +14,9 @@ export interface MapMarker {
   live?: boolean;
   /** 'team' markers are listed as teammates on the map screen, not as your projects. */
   group?: 'team';
+  /** A project: its initials, drawn on a tile in its color; `busy` while work is going on there. */
+  mark?: string;
+  busy?: boolean;
 }
 
 export class EarthMinimap {
@@ -48,7 +51,7 @@ export class EarthMinimap {
   draw(lat: number, lon: number, headingDeg: number, markers: MapMarker[], waypoint: { lat: number; lon: number; name: string } | null) {
     if (!this.visible) return;
     // Skip redraws when nothing visibly moved (most frames while standing still).
-    const key = `${lat.toFixed(6)},${lon.toFixed(6)},${headingDeg.toFixed(1)},${this.zoom.toFixed(2)},${waypoint?.lat ?? ''},${markers.length}${markers.some((m) => m.live) ? markers.map((m) => (m.live ? `,${m.lat.toFixed(5)},${m.lon.toFixed(5)}` : '')).join('') : ''}`;
+    const key = `${lat.toFixed(6)},${lon.toFixed(6)},${headingDeg.toFixed(1)},${this.zoom.toFixed(2)},${waypoint?.lat ?? ''},${markers.length},${markers.reduce((n, m, i) => (m.busy ? n + i + 1 : n), 0)}${markers.some((m) => m.live) ? markers.map((m) => (m.live ? `,${m.lat.toFixed(5)},${m.lon.toFixed(5)}` : '')).join('') : ''}`;
     const g = this.canvas.getContext('2d')!;
     const W = this.canvas.width, H = this.canvas.height, d = this.dpr;
     const cx = W / 2, cy = H / 2;
@@ -75,6 +78,24 @@ export class EarthMinimap {
     for (const m of markers) {
       const p = toScreen(m.lat, m.lon);
       if (p.x < -10 || p.y < -10 || p.x > W + 10 || p.y > H + 10) continue;
+      if (m.mark) {
+        // A project: a small tile in its own color, and with work going on a larger one with its initials.
+        const half = (m.busy ? 7 : 4) * d;
+        g.beginPath();
+        g.roundRect(p.x - half, p.y - half, half * 2, half * 2, (m.busy ? 4 : 2.5) * d);
+        g.fillStyle = m.color;
+        g.fill();
+        g.lineWidth = (m.busy ? 2 : 1.25) * d;
+        g.strokeStyle = '#fff';
+        g.stroke();
+        if (m.busy) {
+          g.fillStyle = '#fff';
+          g.font = `700 ${7.5 * d}px Inter, sans-serif`;
+          g.textAlign = 'center'; g.textBaseline = 'middle';
+          g.fillText(m.mark, p.x, p.y + 0.5 * d);
+        }
+        continue;
+      }
       g.beginPath();
       g.arc(p.x, p.y, (m.big ? 5 : 3.5) * d, 0, Math.PI * 2);
       g.fillStyle = m.color;

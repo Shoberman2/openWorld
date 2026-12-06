@@ -47,6 +47,8 @@ import { officeLevel, setOffices, setWorking, showOffices, updateWorkLight, work
 import { pulse } from './pulse.ts';
 import { CityResidents, type CityWork, type ResidentInfo } from './city/residents.ts';
 import { botAccent } from './city/bot.ts';
+import { markHtml, projectColor, projectInitials } from './city/marks.ts';
+import { ProjectBoard, type BoardMember, type BoardProject, type BoardTone } from './city/board.ts';
 import { CityOverlook, type MapSpot } from './city/overlook.ts';
 import { CityRewind, CityTimeline } from './city/timeline.ts';
 import { attentionCount, openCityInbox, type InboxSource } from './city/inbox.ts';
@@ -208,7 +210,8 @@ async function start(where: CityId | GeoPlace) {
       const s = spot.site;
       if (s) {
         const n = agentsByRepo().get(s.repo.name) ?? 0;
-        return { title: s.repo.name, chat: !!dock && !!chatCity?.isWorkplace(s),
+        const own = dock ? chatCity?.projectOf(s) : null;
+        return { title: s.repo.name, mark: markHtml(s.repo), chat: !!dock && !!chatCity?.isWorkplace(s), finish: own && own.id !== 'general' ? (own.finishedAt ? 'reopen' : 'finish') : undefined,
           sub: chatCity?.doorWords(s) ?? (n ? `${n} agent${n > 1 ? 's' : ''} working` : s.repo.showcase ? visitWord(s.repo) : tierWord(s.repo)) };
       }
       const area = earth.area(spot.point.x, spot.point.z);
@@ -229,7 +232,56 @@ async function start(where: CityId | GeoPlace) {
       await dock.command(project.id, agentId, text);
     },
     openAgent: (id) => dock?.open(id),
+    finish: async (site, finished) => {
+      const project = chatCity?.projectOf(site);
+      if (!project || project.id === 'general') throw new Error('This building has no project to finish.');
+      await chat.finishProject(project.id, finished);
+      tagNews = '';
+      boardTick = 0;
+    },
   }, !!residents) : null;
+  // The projects board on the map: every project with agents, who is on it and what each is doing.
+  const board = overlook && residents ? new ProjectBoard($('hud'), {
+    open: (key) => { const s = siteByRepo.get(key); if (s) overlook.showSite(s); },
+    follow: (id) => overlook.watch(id),
+    chat: (thread) => dock?.open(thread),
+  }) : null;
+  const cssColor = (n: number) => `#${n.toString(16).padStart(6, '0')}`;
+  function boardProjects(): BoardProject[] | null {
+    if (!residents || !sitesHere()) return null;
+    const roster = residents.snapshot;
+    const counts = agentsByRepo();
+    const busy: BoardProject[] = [], quiet: BoardProject[] = [], done: BoardProject[] = [];
+    for (const s of place.sites) {
+      const works = !!chatCity?.isWorkplace(s);
+      const members: BoardMember[] = [];
+      if (works) for (const c of chatCity!.crew(s, 8)) {
+        if (c.tone === 'rest') continue;
+        const body = roster.find((r) => r.id === `chat:${c.id}`);
+        const out = body && !['At work', 'Waiting for input', 'Sleeping'].includes(body.phase);
+        members.push({ id: `chat:${c.id}`, name: c.name, doing: c.tone === 'way' && out ? body.phase : c.doing, tone: c.tone, accent: cssColor(botAccent(body?.provider ?? '', body?.model)), thread: c.id });
+      }
+      // Agents started elsewhere (coding runs) who have a body in the city and are on this project now.
+      for (const r of roster) {
+        if (r.site !== s || r.id.startsWith('chat:') || r.phase === 'Sleeping' || r.phase === 'Walking around' || r.phase.endsWith(' home')) continue;
+        const inside = r.phase === 'At work' || r.phase === 'Waiting for input';
+        const tone: BoardTone = r.phase === 'Waiting for input' || r.state === 'waiting' ? 'wait' : inside ? 'work' : 'way';
+        members.push({ id: r.id, name: r.name, doing: tone === 'wait' ? 'Waiting for you' : inside ? r.title || 'Working' : r.phase, tone, accent: cssColor(botAccent(r.provider, r.model)), thread: null });
+      }
+      const n = counts.get(s.repo.name) ?? 0;
+      if (!members.length && !works && !n) continue;
+      const progress = works ? chatCity!.progress(s) : null;
+      const lead = members.find((m) => m.tone === 'work') ?? members[0];
+      const over = works && !members.length && !n && !!chatCity!.finished(s);
+      (members.length ? busy : over ? done : quiet).push({
+        key: s.repo.name, name: s.repo.name, mark: markHtml(s.repo), members, finished: over,
+        words: progress?.words ?? (n ? `${n} working` : lead ? `${lead.name}: ${lead.doing}` : over ? 'Finished' : 'Nobody in'),
+        tone: progress?.tone ?? (n ? 'work' : lead?.tone ?? 'rest'),
+      });
+    }
+    const byName = (a: BoardProject, b: BoardProject) => a.name.localeCompare(b.name);
+    return [...busy.sort(byName), ...quiet.sort(byName), ...done.sort(byName)];
+  }
   let streetFirstPerson = false;
   cityScene.add(arrivals.group);
   if (residents) cityScene.add(residents.group);
@@ -306,9 +358,11 @@ async function start(where: CityId | GeoPlace) {
         const works = workplaces.has(s), open = works && !chatCity!.locked(s);
         const progress = works ? chatCity!.progress(s) : null;
         const live = !!progress || n > 0;
-        const words = progress ? esc(progress.words) : n ? `${n} working` : open ? 'Open' : '';
-        labels.set(`b:${s.repo.name}`, new THREE.Vector3(s.top.x, s.top.y + 6, s.top.z), `${esc(s.repo.name)}${words ? `<small>${words}</small>` : ''}`,
-          { maxDist: live || open ? 1e6 : LABEL_DIST[s.repo.tier] * (s.repo.showcase ? 2 : 3.5), cls: progress ? `agent tone-${progress.tone}` : n ? 'agent' : open ? 'workplace' : 'quiet', rank: live ? 5 : open ? 4 : works ? 2 : s.repo.showcase ? 0 : 1 });
+        const done = works && !live && !!chatCity!.finished(s);
+        const words = progress ? esc(progress.words) : n ? `${n} working` : done ? 'Finished' : open ? 'Open' : '';
+        // Every project wears its mark (its logo, or its initials on its own color: city/marks.ts), the same one its roof is banded in.
+        labels.set(`b:${s.repo.name}`, new THREE.Vector3(s.top.x, s.top.y + 6, s.top.z), `${markHtml(s.repo)}${esc(s.repo.name)}${words ? `<small>${words}</small>` : ''}`,
+          { maxDist: live || open ? 1e6 : LABEL_DIST[s.repo.tier] * (s.repo.showcase ? 2 : 3.5), cls: `project ${progress ? `agent tone-${progress.tone}` : n ? 'agent' : done ? 'quiet done' : open ? 'workplace' : 'quiet'}`, rank: live ? 5 : open ? 4 : works ? 2 : s.repo.showcase ? 0 : 1 });
         continue;
       }
       labels.set(`b:${s.repo.name}`, new THREE.Vector3(s.top.x, s.top.y + 10, s.top.z),
@@ -1025,9 +1079,19 @@ async function start(where: CityId | GeoPlace) {
   // ---- The map screen (M) ----
   // Your HQs and Home are teleport targets: click one on the map and you're inside.
   const teleportInside = async (s: Site) => { await travelTo(s); await enterBuilding(s.repo); };
+  // Which projects have work going on, for the small map (asked every frame, worked out twice a second).
+  let busyAt = -1e9, busyNames = new Set<string>();
+  const busyProjects = () => {
+    const now = performance.now();
+    if (now - busyAt < 500) return busyNames;
+    busyAt = now;
+    const counts = agentsByRepo();
+    busyNames = new Set(place.sites.filter((s) => (counts.get(s.repo.name) ?? 0) > 0 || !!chatCity?.progress(s)).map((s) => s.repo.name));
+    return busyNames;
+  };
   const markers = (): MapMarker[] => [
     ...(earth ? [{ lat: HOME.lat, lon: HOME.lon, color: '#3ddc97', label: 'Home', sub: HOME.address, big: true, teleport: () => { void goHome().then(() => enterHome()); } }] : []),
-    ...(earth && earth.atHome ? place.sites.map((s) => ({ ...earth.frame.toGeo(s.center.x, s.center.z), color: s.repo.brandColor || '#ffcc33', label: s.repo.name, sub: tierWord(s.repo), big: s.repo.tier === 'landmark' || s.repo.tier === 'tower', teleport: () => { void teleportInside(s); } })) : []),
+    ...(earth && earth.atHome ? place.sites.map((s) => ({ ...earth.frame.toGeo(s.center.x, s.center.z), color: projectColor(s.repo), mark: projectInitials(s.repo.name), busy: busyProjects().has(s.repo.name), label: s.repo.name, sub: tierWord(s.repo), big: s.repo.tier === 'landmark' || s.repo.tier === 'tower', teleport: () => { void teleportInside(s); } })) : []),
     ...team.markers(),
   ];
   const openMap = (teleport = false) => {
@@ -1251,7 +1315,7 @@ async function start(where: CityId | GeoPlace) {
   let time = 0;
   let resyncResidents = 0;
   let greeted: string | null = null;
-  let tagTick = 0, tagNews = '';
+  let tagTick = 0, tagNews = '', boardTick = 0;
   const entranceVisitors: THREE.Vector3[] = [];
   let labelsForMap = false;
   const youAt = new THREE.Vector3();
@@ -1343,11 +1407,16 @@ async function start(where: CityId | GeoPlace) {
       labels.maxVisible = isOverhead ? 30 : 7;
       refreshCityLabels();
     }
+    if (board && (boardTick -= dt) <= 0) {
+      boardTick = .5;
+      const show = isOverhead && !inReplay && !interior && !generic && !busy;
+      board.update(show ? boardProjects() : null, show);
+    }
     // The buildings' tags follow the work inside them.
     if (isOverhead && labelsForMap && chatCity && (tagTick -= dt) <= 0) {
       tagTick = .7;
       let news = '';
-      for (const s of chatCity.workplaces()) { const p = chatCity.progress(s); if (p) news += `${s.repo.name}:${p.words};`; }
+      for (const s of chatCity.workplaces()) { const p = chatCity.progress(s); if (p) news += `${s.repo.name}:${p.words};`; else if (chatCity.finished(s)) news += `${s.repo.name}:done;`; }
       if (news !== tagNews) { tagNews = news; refreshCityLabels(); }
     }
     if (isOverhead && labelsForMap) labels.set('you', youAt.copy(player.position).setY(player.position.y + 3), 'You', { cls: 'you', maxDist: 1e6, rank: 9 });

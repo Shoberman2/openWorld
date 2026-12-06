@@ -9,7 +9,7 @@ import type { ResidentInfo } from './residents.ts';
 const windowMs = 180_000;
 const frameIntervalMs = 250;
 const noteworthy = new Set([
-  'Getting a prompt', 'Driving to work', 'At work', 'Waiting for input',
+  'Getting a prompt', 'Driving to work', 'Taking a taxi to work', 'At work', 'Waiting for input',
   'Heading home', 'Walking around', 'Sleeping', 'Heading to meet', 'Meeting',
 ]);
 

@@ -151,6 +151,11 @@ function sectionPoints({ edge, from, to }: Section, mode: Mode, left = false) {
   });
 }
 
+/** The lane a car follows from one place to another, with no curb at either end (a taxi coming for its fare, and driving on after). */
+export function driveRoute(net: RoadNet, from: THREE.Vector3, to: THREE.Vector3, left: boolean): THREE.Vector3[] {
+  return networkRoute(net, from, to, 'drive', left).points;
+}
+
 /** A short out-and-back along connected sidewalks, returning to the same apartment entrance. */
 export function neighborhoodWalk(net: RoadNet, home: THREE.Vector3, seed: number,
   clear: (a: THREE.Vector3, b: THREE.Vector3) => boolean): Leg | null {

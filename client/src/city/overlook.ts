@@ -11,7 +11,13 @@ import './overlook.css';
 /** A place picked on the map: a point on the ground or a roof, and the project building there, if any. */
 export interface MapSpot { point: THREE.Vector3; site: Site | null }
 /** What the card over a picked place says, and whether it offers the project's chat. */
-export interface MapCard { title: string; sub: string; chat: boolean }
+export interface MapCard {
+  title: string; sub: string; chat: boolean;
+  /** A project's mark, as HTML (city/marks.ts). */
+  mark?: string;
+  /** The project can be marked finished from here, or opened again. */
+  finish?: 'finish' | 'reopen';
+}
 
 interface ViewActions {
   meet(resident: ResidentInfo): void;
@@ -32,6 +38,7 @@ interface ViewActions {
   command(site: Site, agentId: string | null, text: string): Promise<void>;
   /** Open one agent's chat. */
   openAgent(id: string): void;
+  finish(site: Site, finished: boolean): Promise<void>;
 }
 
 interface CrewMember { id: string; name: string; doing: string; tone: string }
@@ -223,6 +230,14 @@ export class CityOverlook {
       if (b.dataset.map === 'drop') actions.dropIn(spot);
       else if (b.dataset.map === 'chat' && spot.site) actions.chat(spot.site);
       else if (b.dataset.map === 'agent' && b.dataset.id) actions.openAgent(b.dataset.id);
+      else if ((b.dataset.map === 'finish' || b.dataset.map === 'reopen') && spot.site) {
+        const site = spot.site, finished = b.dataset.map === 'finish';
+        b.disabled = true;
+        actions.finish(site, finished).then(() => {
+          // The card is drawn again for what the project is now.
+          if (this.spot?.site === site) { this.openSpot({ point: spot.point, site }); this.note(finished ? 'Finished. Everyone is heading home.' : 'Open again.'); }
+        }, (error: unknown) => { b.disabled = false; this.note(error instanceof Error ? error.message : 'That did not work.', true); });
+      }
     });
     // Telling a building what to do, from the map: the message goes to the agent at the top of its list.
     this.card.addEventListener('submit', (event) => {
@@ -604,17 +619,40 @@ export class CityOverlook {
     }
     const spot = this.spotAt(clientX, clientY);
     if (!spot) { this.pickNothing(); return; }
+    this.openSpot(spot);
+  }
+
+  /** Bring a project's building into view and open its card, as picking it on the map does (from the list of projects). */
+  showSite(site: Site) {
+    if (!this.active) return;
+    this.focusOn(site.top, THREE.MathUtils.clamp(this.zoom, 110, 210));
+    this.lastRoster = '';
+    this.openSpot({ point: site.top.clone(), site });
+  }
+
+  /** Follow someone through the city from outside the map's own list (the projects board). */
+  watch(id: string) {
+    if (!this.active || this.rewindAt !== null || !this.roster.some((r) => r.id === id)) return;
+    this.pickNothing();
+    this.setAuto(false);
+    this.follow(id);
+    this.lastRoster = '';
+  }
+
+  /** The card over a place: what it is, and for a project's building who is in it and a box to tell them what to do. */
+  private openSpot(spot: MapSpot) {
     this.spot = spot;
     const words = this.actions.describe(spot);
     this.card.replaceChildren();
     const title = document.createElement('strong');
     title.textContent = words.title;
+    if (words.mark) title.insertAdjacentHTML('afterbegin', words.mark);
     const sub = document.createElement('span');
     sub.dataset.sub = '';
     sub.textContent = words.sub;
     const row = document.createElement('div');
     row.className = 'city-map-card-actions';
-    for (const [act, text] of [['drop', 'Drop in'], ...(spot.site && words.chat ? [['chat', 'Open chat']] : [])]) {
+    for (const [act, text] of [['drop', 'Drop in'], ...(spot.site && words.chat ? [['chat', 'Open chat']] : []), ...(spot.site && words.finish ? [[words.finish, words.finish === 'finish' ? 'Finish project' : 'Reopen project']] : [])]) {
       const b = document.createElement('button');
       b.type = 'button';
       b.dataset.map = act;
@@ -669,6 +707,12 @@ export class CityOverlook {
     const sub = this.card.querySelector<HTMLElement>('[data-sub]');
     const words = this.actions.describe(spot);
     if (sub && sub.textContent !== words.sub) sub.textContent = words.sub;
+    // A message sent to a finished project opens it again: the button follows.
+    const turn = this.card.querySelector<HTMLButtonElement>('button[data-map="finish"],button[data-map="reopen"]');
+    if (turn && words.finish && turn.dataset.map !== words.finish && !turn.disabled) {
+      turn.dataset.map = words.finish;
+      turn.textContent = words.finish === 'finish' ? 'Finish project' : 'Reopen project';
+    }
     const list = this.card.querySelector<HTMLElement>('.city-map-crew');
     if (!list || !spot.site) return;
     const crew = this.actions.crew(spot.site);
