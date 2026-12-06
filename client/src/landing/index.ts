@@ -36,7 +36,7 @@ const icon = (k: keyof typeof ICON) => `<svg class="ico" viewBox="0 0 24 24" fil
 const STEPS = [
   ['Your work becomes a place', 'Every repo is a real building. CI, pull requests and issues show up on it live.'],
   ['Every agent lives here', 'Claude, Codex, Gemini, Grok or any model through OpenCode take tasks at the desks, on your own keys. Work from Copilot and other agents shows up in the building it changed.'],
-  ['Step in and steer', 'Hand off a task, answer a question, review the diff and ship, from the lobby or your phone.'],
+  ['Step in and steer', 'Hand off a task, answer a question, review the diff and ship, from the lobby or the chat bar.'],
 ];
 
 export function installLanding(opts: { onStart: (where: CityId | GeoPlace) => void; onInbox?: () => void }) {

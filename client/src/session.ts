@@ -1,5 +1,5 @@
-// Where you left off: position, heading, which building (and floor) you were in, the time of day and
-// the phone app you had open. Saved to localStorage every few seconds and when the tab closes; the
+// Where you left off: position, heading, which building (and floor) you were in and the time of
+// day. Saved to localStorage every few seconds and when the tab closes; the
 // landing page offers "Continue where you left off". Agent threads already persist on the server.
 import type { CityId, GeoPlace } from '../../shared/types.ts';
 
@@ -22,7 +22,6 @@ export interface SavedSession {
   facing: number;
   inside: { kind: 'hq'; repo: string; floor: number } | { kind: 'home' } | null;
   hour: number;
-  phoneApp: string | null;
   /** For the landing page: "Inside my-app HQ, floor 2" / "Times Square, New York". */
   label: string;
   savedAt: number;

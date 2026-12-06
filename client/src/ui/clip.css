@@ -44,6 +44,3 @@ body.photo-mode .ow-clip-hint, body.cinema-mode .ow-clip-hint { visibility: hidd
 @media (prefers-reduced-motion: reduce) { .ow-clip-btn, .ow-clip-seg button, .ow-replay-cap { transition: none; } }
 .pj-film { display: flex; gap: 8px; margin: 0 2px 10px; }
 .pj-film .pbtn { flex: 1; min-height: 40px; }
-/* The phone docks on the left: the sheet stands beside it. */
-body.phone-docked:not(.photo-mode) .ow-clip { left: 400px; }
-@media (max-width: 820px) { body.phone-docked:not(.photo-mode) .ow-clip { left: 16px; } }

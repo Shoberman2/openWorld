@@ -1,4 +1,4 @@
-// Questions while you're away: when an agent gets blocked on a decision only you can make, your phone
+// Questions while you're away: when an agent gets blocked on a decision only you can make, a card
 // rings wherever you are (street, another city, a wingsuit). Answer inline; the agent picks back up.
 import type { AgentInfo } from '../../../shared/types.ts';
 import type { GameCtx } from '../ctx.ts';
@@ -93,10 +93,6 @@ export function installRing(ctx: GameCtx, opts: { onChange?: () => void } = {}) 
     card.querySelector('[data-open]')!.addEventListener('click', () => { const id = a.id; resolve(id); openReview(id); });
     if (ring) {
       ringtone();
-      const tab = document.getElementById('phone-tab');
-      tab?.classList.remove('ringing');
-      void tab?.offsetWidth;
-      tab?.classList.add('ringing');
       navigator.vibrate?.([180, 120, 180]);
     }
   }

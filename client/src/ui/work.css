@@ -60,7 +60,6 @@
 .agent-call { position: fixed; left: 76px; top: 172px; z-index: 60; width: min(380px, calc(100vw - 96px)); padding: 14px 16px 12px; border-radius: 20px;
   background: rgba(16, 20, 30, .94); border: 1px solid rgba(255, 255, 255, .12); box-shadow: 0 18px 50px rgba(0, 0, 0, .45); color: var(--text);
   backdrop-filter: blur(18px); animation: call-in .35s cubic-bezier(.2, 1.3, .4, 1); pointer-events: auto; }
-body.phone-docked .agent-call { left: 400px; }
 @keyframes call-in { from { transform: translateY(-24px) scale(.96); opacity: 0; } }
 .agent-call.ringing { animation: call-in .35s cubic-bezier(.2, 1.3, .4, 1), call-shake 1.6s .4s ease-in-out 3; }
 @keyframes call-shake { 0%, 30%, 100% { transform: none; } 4%, 12%, 20% { transform: translateX(-3px) rotate(-.6deg); } 8%, 16%, 24% { transform: translateX(3px) rotate(.6deg); } }
@@ -77,18 +76,8 @@ body.phone-docked .agent-call { left: 400px; }
 .agent-call .ac-foot { display: flex; gap: 14px; margin-top: 8px; font-size: 12px; }
 .agent-call .ac-foot button { background: none; border: 0; padding: 0; color: var(--accent-2); font: inherit; cursor: pointer; }
 .agent-call .ac-more { color: var(--muted); }
-#phone-tab.ringing { animation: tab-buzz .5s ease-in-out 6; }
-@keyframes tab-buzz { 0%, 100% { transform: translateY(-50%); } 25% { transform: translateY(-50%) translateX(3px) rotate(4deg); } 75% { transform: translateY(-50%) translateX(-2px) rotate(-4deg); } }
 body:has(#hud.hidden) .agent-call { display: none; }
 
-/* Phone: questions and the Review inbox (ui/phone.ts) */
-.phone .ac-ask { margin: 6px 0; padding: 8px 10px; border-radius: 10px; background: rgba(255, 204, 51, .14); color: #ffe7a0; font-size: 12.5px; line-height: 1.4; }
-.phone .ac-ask b { color: #ffcc33; }
-.phone .chip.needs_input { background: rgba(255, 204, 51, .2); color: #ffcc33; }
-.phone .ar-av.needs_input { background: linear-gradient(180deg, #ffd66b, #f0a818); color: #2a1b00; }
-.phone .agent-card.needs_input { border-color: rgba(255, 204, 51, .45); }
-.phone .hw-review { cursor: pointer; border-radius: 10px; }
-.phone .hw-review:hover { background: rgba(255, 255, 255, .06); }
 
 /* ---- visiting a showcase building (a famous public project): no hand-off, just why ---- */
 .visiting-strip { background: rgba(255, 255, 255, .05); border-color: rgba(255, 255, 255, .16); }

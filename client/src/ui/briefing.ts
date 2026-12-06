@@ -112,7 +112,7 @@ export function briefingHtml(b: Briefing) {
   html += `<h5 class="bf-h">Coming up</h5>`;
   html += b.scheduled.length
     ? `<ul class="bf-list">${b.scheduled.slice(0, 5).map((s) => `<li class="bf-row"><span class="bf-dot sched"></span><div><b>${esc(s.repo)}</b><small>${esc(firstLine(s.task).slice(0, 110))}</small><em>${esc(when(s.nextRunAt!))} · ${s.cadence}</em></div></li>`).join('')}</ul>`
-    : `<p class="bf-empty">No scheduled work. Switch some on from a project's page on your phone (<b>Projects</b>).</p>`;
+    : `<p class="bf-empty">No scheduled work.</p>`;
   return html;
 }
 
@@ -135,7 +135,7 @@ export function bindBriefing(el: HTMLElement, hooks: BriefingHooks, after?: () =
       void loadBriefing().catch(() => {});
     } catch (err) {
       btn.disabled = false;
-      toast(`Couldn't send that: ${esc((err as Error).message)}. Opening the agent on your phone.`, 4000);
+      toast(`Couldn't send that: ${esc((err as Error).message)}. Opening the agent.`, 4000);
       after?.();
       hooks.openAgent(id);
     }
@@ -239,6 +239,6 @@ export function drawBriefingMonitor(x: CanvasRenderingContext2D, b: Briefing | n
   y += 330;
   const next = b.scheduled[0];
   x.fillStyle = '#8a95a3'; x.font = `22px ${F}`;
-  x.fillText(next ? `Next scheduled: ${next.repo} · ${when(next.nextRunAt!)}` : 'No scheduled work · switch some on from a project on your phone', 40, Math.min(y + 10, H - 30));
+  x.fillText(next ? `Next scheduled: ${next.repo} · ${when(next.nextRunAt!)}` : 'No scheduled work', 40, Math.min(y + 10, H - 30));
   x.fillStyle = '#e8a33d'; x.textAlign = 'right'; x.fillText(`Press ${keymap.label('interact')} at the desk to read it`, W - 40, Math.min(y + 10, H - 30)); x.textAlign = 'left';
 }

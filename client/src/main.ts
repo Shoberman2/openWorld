@@ -30,7 +30,7 @@ import { installHud, lookLabels, type Hud } from './ui/hud.ts';
 import { openDirectory } from './ui/directory.ts';
 import { bindPanelInput, closePanel, openPanel, panelOpen, toast } from './ui/panel.ts';
 import { buildInterior, type Interior } from './interior.ts';
-import { installPhone } from './ui/phone.ts';
+import { installRing } from './ui/ring.ts';
 import { PhotoMode } from './ui/photo.ts';
 import { installClipStudio } from './clip.ts';
 import type { VehicleId } from './vehicles/index.ts';
@@ -55,6 +55,7 @@ import { keymap } from './keymap.ts';
 import { installTeam } from './team/index.ts';
 import { loadShowcase, visitWord } from './showcase.ts';
 import { installChatDock } from './chat/dock.ts';
+import { installDemoDock } from './chat/demoDock.ts';
 import { chat } from './chat/store.ts';
 import { ChatCity, buildingName, chatRepo, threadOf } from './chat/city.ts';
 
@@ -191,14 +192,11 @@ async function start(where: CityId | GeoPlace) {
   }) : null;
   // The city as a map: wherever there is a real map under it, with or without agents living in it.
   const overlook = earth ? new CityOverlook(engine.camera, $('game') as HTMLCanvasElement, input, place.world, timeline, {
-    toggle: () => { void toggleCityView(); },
-    perspective: () => { streetFirstPerson = !streetFirstPerson; },
     meet: (resident) => { void meetResident(resident); },
     walk: (resident) => {
       if (!residents?.startWalk(resident.id)) toast(`No clear walk is available for <b>${esc(resident.name)}</b> right now.`);
     },
     details: (resident) => inspectResident(resident.id),
-    inbox: DEMO ? undefined : () => { openCityInbox(readCityInbox); },
     meetup: (resident, kind) => {
       if (!residents?.planMeetup(resident.id, kind)) toast('No coworker or reachable meetup spot is available for this project right now.');
     },
@@ -227,7 +225,7 @@ async function start(where: CityId | GeoPlace) {
   if (residents) cityScene.add(residents.group);
   if (rewind) cityScene.add(rewind.group);
   function readCityInbox(): InboxSource {
-    return { ssh: activity, native: ctx.agents.values(), openNative: (id) => phone.openAgent(id), refresh: () => { void refreshSshcode(); } };
+    return { ssh: activity, native: ctx.agents.values(), openNative: (id) => openReview(id), refresh: () => { void refreshSshcode(); } };
   }
   const activityKeys = new Map<string, string>();
   let activityCounts = new Map<string, number>();
@@ -631,6 +629,12 @@ async function start(where: CityId | GeoPlace) {
       streetFirstPerson = true;
       waypoint = null;
       track('map_drop_in', { kind: spot.site ? 'project' : 'street' });
+      // The way back is a key now: say so the first few times.
+      const told = Number(localStorage.getItem('ow.map.back')) || 0;
+      if (told < 3) {
+        localStorage.setItem('ow.map.back', String(told + 1));
+        toast(`You are on the street. Press <b>${keymap.label('city-view')}</b> for the city map.`, 7000);
+      }
     } catch (e) {
       toast(`Couldn't land there: ${esc((e as Error).message)}`);
     }
@@ -825,6 +829,14 @@ async function start(where: CityId | GeoPlace) {
     }
   }
 
+  /** The residents list lives on the map: go there if need be, then bring it out. */
+  async function showResidents() {
+    if (!overlook) return;
+    if (!overlook.active) await toggleCityView();
+    if (!overlook.showResidents()) { toast('The residents list opens on the city map.'); return; }
+    // On a narrow screen the chat covers the map: step aside so the list can be seen.
+    if (matchMedia('(max-width: 700px)').matches) dock?.close();
+  }
   async function toggleCityView() {
     if (!overlook || !earth || busy || photo.active || studio.busy || engine.renderer.xr.isPresenting || panelOpen()) return;
     if (overlook.active) {
@@ -842,7 +854,6 @@ async function start(where: CityId | GeoPlace) {
     const own = place.sites.filter((site) => !site.repo.showcase);
     let reach = 150;
     for (const site of own.length ? own : place.sites) reach = Math.max(reach, Math.hypot(site.center.x - origin.x, site.center.z - origin.z) + 50);
-    if (phone.isOpen()) phone.close();
     overlook.open(origin, reach);
     track('map_open', { projects: own.length });
   }
@@ -897,7 +908,7 @@ async function start(where: CityId | GeoPlace) {
     await enterGeneric(hit, 'apartments', () => buildHomeInterior({
       renderer: engine.renderer, city: cityScene, dayNight, robot, hit, floor: r.floor, view: r.view,
       agents: () => [...ctx.agents.values()].sort((a, b) => Number(b.status === 'running') - Number(a.status === 'running') || b.startedAt.localeCompare(a.startedAt)),
-      openAgents: () => phone.open('agents'),
+      openAgents: () => { openCityInbox(readCityInbox); },
       briefing: currentBriefing,
       openBriefing: () => openBriefingPanel(briefingHooks, 'desk'),
     }));
@@ -957,22 +968,11 @@ async function start(where: CityId | GeoPlace) {
     wave: () => { if (player.mode === 'walk') robot.play('wave'); },
   });
 
-  // ---- Phone (P): text or email HQ, the office agent that runs every other agent ----
-  const phone = installPhone(ctx, {
-    // The phone is for your own work: showcase buildings are reached from the map and the directory.
-    sites: () => (guestSites.length ? place.sites.filter((s) => !s.repo.showcase) : place.sites),
-    setWaypoint: (name) => { const s = siteByRepo.get(name); if (s) setWaypoint(s); },
-    travelTo: async (name) => { const s = siteByRepo.get(name); if (s) await travelTo(s); },
-    enter: async (name) => { const s = siteByRepo.get(name); if (!s) return; await travelTo(s); await enterBuilding(s.repo); },
-    placeName: () => `${place.title}${place.subtitle ? `, ${place.subtitle}` : ''}`,
-    home: { address: HOME.address, go: goHome, pin: waypointHome, enter: earth ? async () => { await goHome(); await enterHome(); } : undefined },
-    currentRepo: () => interior?.repo.name ?? lastDoor?.repo.name ?? null,
-    openSettings: () => toggleSettings(),
-    team: team.phone,
-  });
+  // Agents with a question raise a card, wherever you are.
+  installRing(ctx);
   const briefingHooks: BriefingHooks = {
     travelTo: (repo) => { const s = siteByRepo.get(repo); if (s) void travelTo(s); },
-    openAgent: (id) => phone.openAgent(id),
+    openAgent: (id) => openReview(id),
     goHome: earth ? () => { void goHome().then(() => enterHome()); } : undefined,
   };
 
@@ -1097,10 +1097,16 @@ async function start(where: CityId | GeoPlace) {
   });
   installSettings({ location: () => hud?.location ?? null });
   // ---- Chat (Enter): any model, in any project, from the corner of the city ----
+  // On the web demo the same bar says what the chat does in the app, and where to get it.
+  if (DEMO) installDemoDock({ freeCursor: () => input.free() });
   const dock = DEMO ? null : installChatDock({
     freeCursor: () => input.free(),
     keyLabel: () => keymap.label('chat'),
-    openSettings: () => toggleSettings('agents'),
+    openSettings: (page) => toggleSettings(page),
+    openInbox: () => { openCityInbox(readCityInbox); },
+    inboxCount: () => attentionCount(readCityInbox()),
+    showResidents: residents ? () => { void showResidents(); } : undefined,
+    panelOpen: () => panelOpen(),
     phase: (id) => residents?.snapshot.find((r) => r.id === `chat:${id}`)?.phase ?? null,
     watch: (id) => {
       const body = residents?.snapshot.find((r) => r.id === `chat:${id}`);
@@ -1152,6 +1158,8 @@ async function start(where: CityId | GeoPlace) {
   setTimeout(() => { void placeChatProjects(); }, 4000);
   input.onPress('Enter', () => { if (dock && !photo.active && !studio.busy && !panelOpen() && !worldMapOpen()) dock.summon(); });
   input.onPress('KeyV', () => { void toggleCityView(); });
+  // On the street: through the robot's eyes, or from behind it.
+  input.onPress('KeyB', () => { if (!overlook?.active && !busy && !photo.active) streetFirstPerson = !streetFirstPerson; });
   input.onPress('KeyK', () => { if (!busy && !photo.active) toggleSettings(); });
   window.addEventListener('pointerdown', () => ambience.start(), { once: true });
 
@@ -1173,7 +1181,7 @@ async function start(where: CityId | GeoPlace) {
   let wxTimer = 0;
   const headingDeg = () => ((Math.atan2(Math.sin(player.yaw), -Math.cos(player.yaw)) * 180) / Math.PI + 360) % 360;
 
-  (window as unknown as { __ow: unknown }).__ow = { THREE, player, robot, dayNight, place, earth, ctx, enterBuilding, exitBuilding, engine, phone, dropAt, photo, ride, residents, overlook, timeline, get generic() { return generic; }, get interior() { return interior; }, enterGeneric, exitGeneric, get waypoint() { return waypoint; }, setWaypointAt: (lat: number, lon: number, name: string) => { waypoint = { lat, lon, name }; }, autopilot, goHome, pulse: cityPulse.debug, openReview, studio, team };
+  (window as unknown as { __ow: unknown }).__ow = { THREE, player, robot, dayNight, place, earth, ctx, enterBuilding, exitBuilding, engine, dropAt, photo, ride, residents, overlook, timeline, get generic() { return generic; }, get interior() { return interior; }, enterGeneric, exitGeneric, get waypoint() { return waypoint; }, setWaypointAt: (lat: number, lon: number, name: string) => { waypoint = { lat, lon, name }; }, autopilot, goHome, pulse: cityPulse.debug, openReview, studio, team };
 
   // ---- VR (Meta Quest, WebXR): Enter VR button, controllers, wrist phone ----
   const xr = installXR({
@@ -1229,13 +1237,11 @@ async function start(where: CityId | GeoPlace) {
     xr.afterPlayer(dt);
     if (overlook?.active) overlook.update(dt, () => residents?.snapshot ?? []);
     const inReplay = overlook?.restoringPast ?? false;
-    overlook?.setAvailable(canLook, streetFirstPerson);
     if (residents) {
       resyncResidents -= dt;
       if (resyncResidents <= 0) {
         resyncResidents = 1.4;
         syncResidents();
-        overlook?.setAttention(attentionCount(readCityInbox()));
       }
       const center = isOverhead ? overlook!.center : player.position;
       const outside = !interior && !generic && sitesHere();
@@ -1256,6 +1262,10 @@ async function start(where: CityId | GeoPlace) {
     } else {
       if (!isOverhead) updateGenericDoor(dt);
       const center = isOverhead ? overlook!.center : player.position;
+      // From the map the whole view has to stay readable: fog never closes in nearer than the camera is
+      // far, and the camera stays under the clouds.
+      dayNight.clearTo = isOverhead ? overlook!.distance : 0;
+      if (overlook) overlook.ceiling = engine.atmo.clouds.base - 90;
       dayNight.update(dt, center);
       place.update(dt, time, center);
       // From above, the sun's shadows cover everything in view: towers shade their neighbors, and the city has depth.
@@ -1384,7 +1394,6 @@ async function start(where: CityId | GeoPlace) {
       facing: generic && !inside ? Math.atan2(generic.hit.out.x, generic.hit.out.z) : player.facing,
       inside,
       hour: dayNight.hour,
-      phoneApp: phone.app(),
       label: hq ? `Inside ${hq.repo.name} HQ${floor ? `, floor ${floor + 1}` : ''}` : inside?.kind === 'home' ? `Home, ${HOME.address}` : outside || place.title,
     });
   };
@@ -1432,7 +1441,6 @@ async function start(where: CityId | GeoPlace) {
       await goHome();
       await enterHome();
     }
-    if (s.phoneApp) phone.open(s.phoneApp as Parameters<typeof phone.open>[0]);
     track('session_resumed', { inside: s.inside?.kind ?? 'outside', hoursAway: away });
     toast(`Welcome back. You're where you left off: <b>${esc(s.label)}</b>.`, 6000);
   }

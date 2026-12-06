@@ -6,6 +6,7 @@ import type { ChatAccess, ChatFolder, ChatMessage, ChatMode, ChatModelOption, Ch
 import { chat, type ChatEvent, type SendWith } from './store.ts';
 import { renderMarkdown } from './markdown.ts';
 import { onPrefs, prefs } from '../prefs.ts';
+import { away } from '../background.ts';
 
 export interface DockHooks {
   /** Let the mouse go, so the cursor can reach the chat. */
@@ -16,8 +17,15 @@ export interface DockHooks {
   phase?(threadId: string): string | null;
   /** Go and stand next to the agent. */
   watch?(threadId: string): void;
-  /** Settings, on the page where models are connected. */
-  openSettings?(): void;
+  /** Settings: the page where models are connected, or the first page. */
+  openSettings?(page?: 'agents'): void;
+  /** Work elsewhere that needs you (approvals, questions), and how many items it holds. */
+  openInbox?(): void;
+  inboxCount?(): number;
+  /** The list of agents living in the city, on the map. */
+  showResidents?(): void;
+  /** A panel (Inbox, Settings) is open on top of the chat. */
+  panelOpen?(): boolean;
 }
 
 export interface ChatDock {
@@ -262,14 +270,23 @@ export function installChatDock(hooks: DockHooks): ChatDock {
         for (const t of mine) section.append(rowFor(t));
         wrap.append(section);
       }
-      const more = el('div', 'owc-more');
-      for (const [text, act] of [['Add a project folder', 'folders'], [chat.instructions || chat.project(projectId).instructions ? 'Instructions' : 'Add instructions', 'rules'], [wide ? 'Narrower panel' : 'Wider panel', 'wide']]) {
-        const b = el('button', 'owc-link', text);
-        b.type = 'button';
-        b.dataset.act = act;
-        more.append(b);
+      // The chat is the one thing on screen: what used to be buttons around the city lives here.
+      const waiting = hooks.inboxCount?.() ?? 0;
+      const rows: [string, string][][] = [
+        [['Add a project folder', 'folders'], [chat.instructions || chat.project(projectId).instructions ? 'Instructions' : 'Add instructions', 'rules'], [wide ? 'Narrower panel' : 'Wider panel', 'wide']],
+        [['Connect a model', 'settings'], ...(hooks.openInbox ? [[waiting ? `Inbox (${waiting})` : 'Inbox', 'inbox'] as [string, string]] : []),
+          ...(hooks.showResidents ? [['Residents', 'residents'] as [string, string]] : []), ['Settings', 'all-settings']],
+      ];
+      for (const row of rows) {
+        const more = el('div', 'owc-more');
+        for (const [text, act] of row) {
+          const b = el('button', 'owc-link', text);
+          b.type = 'button';
+          b.dataset.act = act;
+          more.append(b);
+        }
+        wrap.append(more);
       }
-      wrap.append(more);
     }
     body.append(wrap);
   }
@@ -814,7 +831,10 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       case 'close': setOpen(false); break;
       case 'home': show('home'); break;
       case 'reload': void chat.refresh(); break;
-      case 'settings': hooks.openSettings?.(); break;
+      case 'settings': hooks.openSettings?.('agents'); break;
+      case 'all-settings': hooks.openSettings?.(); break;
+      case 'inbox': hooks.openInbox?.(); break;
+      case 'residents': hooks.showResidents?.(); break;
       case 'thread': show('thread', hit.dataset.id!); break;
       case 'new': projectId = hit.dataset.pid!; show('home'); break;
       case 'starter': input.value = hit.textContent ?? ''; grow(); input.focus(); break;
@@ -953,6 +973,8 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       return;
     }
     if (ev.key !== 'Escape') return;
+    // A panel opened from here (Inbox, Settings) sits on top: Escape is its to take.
+    if (hooks.panelOpen?.()) return;
     ev.stopPropagation();
     if (pop) setPop(null);
     else if (view === 'rules') show('home');
@@ -963,6 +985,15 @@ export function installChatDock(hooks: DockHooks): ChatDock {
   });
   // The wheel belongs to the chat while the cursor is over it (the world zooms otherwise).
   root.addEventListener('wheel', (ev) => ev.stopPropagation(), { passive: true });
+
+  // Back in front of an open chat: what landed while you were away is read now.
+  const backInFront = () => {
+    if (away() || !open || view !== 'thread') return;
+    const t = current();
+    if (t?.unread && t.status !== 'running') void chat.patch(t.id, { read: true }).catch(() => null);
+  };
+  window.addEventListener('focus', backInFront);
+  document.addEventListener('visibilitychange', backInFront);
 
   // ---------- staying in step with the server ----------
   chat.on((e: ChatEvent) => {
@@ -985,8 +1016,9 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       if (waited(e.was) !== waited(t)) { const stick = nearEnd(), y = body.scrollTop; renderThread(); if (!stick) body.scrollTop = y; }
       else if (msgs?.length && e.was?.status !== t?.status) refreshMessage(msgs[msgs.length - 1].id);
       else { const live = body.querySelector('.owc-live-text'); if (live && t) live.textContent = t.lastAction || 'Working'; }
-      // Read as it arrives: a reply that lands while you're looking at it is not "new".
-      if (t?.unread && t.status !== 'running') void chat.patch(t.id, { read: true }).catch(() => null);
+      // Read as it arrives: a reply that lands while you're looking at it is not "new". One that lands while
+      // OpenWorld is in the background is: it stays new until you are back in front of it.
+      if (t?.unread && t.status !== 'running' && !away()) void chat.patch(t.id, { read: true }).catch(() => null);
       return;
     }
     if (view !== 'thread' || e.threadId !== threadId) return;

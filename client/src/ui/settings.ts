@@ -25,19 +25,9 @@ const applyLocationPref = () => document.body.classList.toggle('show-location', 
 applyLocationPref();
 onPrefs(applyLocationPref);
 
-/** In-game: a gear button on the HUD and live location data. */
+/** In-game: live location data. Settings open from the chat panel or the Settings key. */
 export function installSettings(src: SettingsSource) {
   source = src;
-  const hud = document.getElementById('hud');
-  if (hud && !hud.querySelector('.ow-gear')) {
-    const b = document.createElement('button');
-    b.className = 'ow-gear';
-    b.title = 'Settings';
-    b.setAttribute('aria-label', 'Settings');
-    b.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>`;
-    b.addEventListener('click', () => toggleSettings());
-    hud.appendChild(b);
-  }
 }
 
 export function toggleSettings(tab?: Tab) {
@@ -216,7 +206,7 @@ function display(page: HTMLElement) {
       <section class="st-group">
         <h4>Sound</h4>
         <div class="st-row">
-          <div class="st-act"><b>Volume</b><span>Wind, thrusters, the city and the phone.</span></div>
+          <div class="st-act"><b>Volume</b><span>Wind, thrusters and the city.</span></div>
           <div class="st-vol"><input type="range" min="0" max="100" step="1" value="${Math.round(prefs.volume * 100)}" aria-label="Volume"><output>${Math.round(prefs.volume * 100)}%</output></div>
         </div>
         ${toggle('mute', 'Mute', 'Silence everything.', prefs.muted)}
