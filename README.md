@@ -4,7 +4,9 @@ Your GitHub, as a living open world. Start anywhere on Earth, walk the real stre
 
 You play a robot with a white shell head and a visor face, in a navy suit and rocket shoes.
 
-**Try it in your browser: [openworld-phi.vercel.app](https://openworld-phi.vercel.app)** (the real planet and a city of famous open-source projects, no install). For your own repos and agents, run it on your computer with one command:
+**Try it in your browser: [openworld-phi.vercel.app](https://openworld-phi.vercel.app)** (the real planet and a city of famous open-source projects, no install). **Download the Mac app: [latest release](https://github.com/Shoberman2/openWorld/releases/latest)** (the city, the chat and your own models in one window, with nothing else to install).
+
+Or run it on your computer with one command:
 
 ```bash
 npx openworld-hq
@@ -12,15 +14,30 @@ npx openworld-hq
 
 Free and open source under the [MIT License](LICENSE). Everything runs on your own computer, with your own GitHub account and your own AI keys or logins.
 
+- [Download the app](#download-the-app): OpenWorld for Mac, in a window of its own
 - [Quick start](#quick-start)
 - [Connect your AI](#connect-your-ai): Claude, ChatGPT, Gemini, Grok, local models, OpenRouter and more
 - [Connect GitHub](#connect-github)
 - [Chat in the city](#chat-in-the-city): talk to any model from the chat bar and watch it go to work
 - [What's in the world](#whats-in-the-world)
-- [Teammates](#teammates): see your team in the world, chat, and jump to each other
+- [Teammates](#teammates): see your team in the world and jump to each other
 - [Controls](#controls)
 - [VR on Quest](#vr-on-quest)
 - [Configuration](#configuration) · [Troubleshooting](#troubleshooting) · [How it's built](#how-its-built) · [Credits](#credits)
+
+## Download the app
+
+OpenWorld for Mac is one download: the city, the chat and the server that runs your agents, in a window of its own. You don't need Node.js or a terminal.
+
+- **Get it**: from the [latest release](https://github.com/Shoberman2/openWorld/releases/latest), take `OpenWorld-…-mac-arm64.dmg` for a Mac with Apple silicon or `OpenWorld-…-mac-x64.dmg` for an Intel Mac (macOS 13 or newer). Open it and drag **OpenWorld** to **Applications**.
+- **The first time you open it**: this build is not notarized by Apple yet, so macOS says it can't check the app. Open **System Settings → Privacy & Security**, find the line about OpenWorld and choose **Open Anyway**. Or run `xattr -dr com.apple.quarantine /Applications/OpenWorld.app` in Terminal. Either one is needed once.
+- **Connect a model**: click the chat bar in the upper-right corner and choose **Connect a model**. A signed-in Claude Code, Codex or Grok on this Mac is found on its own; an API key or a local model (Ollama, LM Studio) works too. See [Connect your AI](#connect-your-ai).
+- **It keeps working in the background**: closing the window leaves OpenWorld running. Agents keep going, a reply can raise a notification, and the Dock icon counts the replies that wait. Click the Dock icon to bring the city back. **Quit** (⌘Q) stops OpenWorld and its agents.
+- **Same data as the command line**: chats, keys and settings live in `~/.openworld`. The app uses port 4317, and if an OpenWorld is already running there (say from `npm start`) the window shows that one.
+
+There is no Windows or Linux download yet, and the app does not update itself: get a newer release the same way. On those systems, or to work on the code, use the quick start below.
+
+To build the app yourself: `cd desktop && npm install && npm run dist` puts the disk images in `desktop/release`, and `npm start` in the same folder runs it without packaging. `desktop/main.cjs` is the whole app: it starts the server (bundled into one file by `desktop/build.mjs`) and shows it in a window.
 
 ## Quick start
 
@@ -52,7 +69,7 @@ The world works straight away with no accounts at all: until you connect GitHub,
 
 ## Connect your AI
 
-Open **Settings** (the gear, or **K**) → **Agents & keys**. There are two kinds of AI in OpenWorld, and you can use different providers for each:
+Open **Settings** (**K**, or **Settings** in the chat panel) → **Agents & keys**. There are two kinds of AI in OpenWorld, and you can use different providers for each:
 
 - **Conversations**: the receptionist, the people at the desks, each project's lead, HQ and the boardroom. Any chat model works.
 - **Coding agents**: the agents you hire in the Agent Lab, who edit code in an isolated copy of your repo. These run through a coding CLI.
@@ -129,7 +146,8 @@ OpenWorld is a place to work with your models, with the city as the screen. The 
 - **Instructions**: choose **Instructions** in the chat panel to write what your agents should always know or do, for every chat and for one project. They go along with every message, to any model, and a chat already under way hears the change on its next message.
 - **Keep typing while it works**: a message sent while the agent is busy waits in line (up to five) and goes out when the turn before it ends. **Remove** takes it back out. **Stop** ends the turn and drops what was waiting.
 - **Every chat is an agent** with a name, an apartment and a workplace. Send a message and the agent leaves home, walks or drives to the project's building and takes a desk. The windows are lit while it works. It waits at the desk for a couple of minutes after it answers, then goes home to sleep, the lights go out and the doors lock.
-- **See it for yourself**: choose **Watch in the city** on a chat to follow its agent, press **V** for City view, or walk to the building in first person. The sign over the door says who is in, or that it is locked. Inside, the agent sits at a desk with its task over its head; press **E** beside it to open its chat.
+- **See it for yourself**: choose **Watch in the city** on a chat to follow its agent, press **V** for the city map, or walk to the building in first person. The sign over the door says who is in, or that it is locked. Inside, the agent sits at a desk with its task over its head; press **E** beside it to open its chat.
+- **The chat bar is the only thing on the screen**: **Connect a model**, **Inbox**, **Residents** (the agents who live in the city) and **Settings** are links under the list of chats.
 
 Chats are saved in `~/.openworld/chat` and stay on this computer. **Settings → Display & sound** has a light or dark chat, and **Wider panel** in the chat gives long replies a reading column.
 
@@ -137,13 +155,13 @@ Chats are saved in `~/.openworld/chat` and stay on this computer. **Settings →
 
 A city opens on the map: the whole city from above, with every project named, a green dot where someone is working and a tag that follows each agent on the move. You are the black **You** tag in the middle.
 
-- **Drag** to move the map, **scroll** or pinch to zoom toward the pointer, and drag with the right button (or hold **Shift**) to turn and tilt. **WASD** pans too. **Whole city** brings the full view back.
+- **Drag** to move the map, **scroll** or pinch to zoom toward the pointer, and drag with the right button (or hold **Shift**) to turn and tilt. **WASD** pans too. Zoom all the way out to see the whole city; the view stops below the clouds, so the city is never hidden behind them.
 - **Click a place** for a card: a project shows who is in and offers **Open chat**, and any spot offers **Drop in**, which dives to the street and stands you there in first person. A double click drops in at once.
-- **Street view** or **V** goes back to where you stand. **Settings → Display & sound → A city opens on** picks the map or the street, and `?view=map` or `?view=street` in the URL picks it for one visit.
+- **V** goes back to where you stand, and **V** again brings the map back. On the street, **B** switches between first and third person. **Settings → Display & sound → A city opens on** picks the map or the street, and `?view=map` or `?view=street` in the URL picks it for one visit.
 
 ### Leave it open
 
-OpenWorld is made to sit open while you work somewhere else. The tab's title shows what is going on, for example `(1) Nova replied · 3 working · OpenWorld`. **Settings → Display & sound → Reply notifications** adds a desktop notification when a reply lands while OpenWorld is not the window in front; clicking it opens that chat. While another window has the keyboard the city is drawn at 30 frames a second to save power, and when you come back to a hidden tab the agents are where the time away took them.
+OpenWorld is made to sit open while you work somewhere else. The tab's title shows what is going on, for example `(1) Nova replied · 3 working · OpenWorld`. **Settings → Display & sound → Reply notifications** adds a desktop notification when a reply lands while OpenWorld is not the window in front; clicking it opens that chat. While another window has the keyboard the city is drawn at 30 frames a second to save power, and when you come back to a hidden tab the agents are where the time away took them. A reply that lands while OpenWorld is in the background stays new until you are back in front of it, even when its chat is the one open. In the [Mac app](#download-the-app), closing the window leaves all of this running and the Dock icon counts the replies that wait.
 
 ## What's in the world
 
@@ -160,7 +178,7 @@ OpenWorld is made to sit open while you work somewhere else. The tab's title sho
 - **Getting around**: walk and run; hold **Space** in the air to light the rocket shoes, **Shift** for the afterburner, **C** to cut them. Vehicles on **1–8**: on foot, skateboard, bike, jeep, prop plane, kayak, motorboat and a space shuttle. **Q** opens a wingsuit in the air. **O** is autopilot to your waypoint (New York to London in about five minutes).
 - **The map** (**M**): search the world, drop anywhere, set a waypoint, or zoom out to a live globe with real clouds and storms.
 - **Photo mode** (**F**): free camera, depth of field, time of day; **Space** saves the picture to `~/.openworld/photos`.
-- **Record a clip** (**R** in photo mode or at one of your buildings' doors, or **Record clip** on its phone page): a 10 second orbit or flyover of the building, wide or tall, with the repo's name and numbers on it, saved to `~/.openworld/clips`. **Replay history** shows the building going up commit by commit from the repo's real history. A building with open pull requests has a crane on its roof.
+- **Record a clip** (**R** in photo mode or at one of your buildings' doors): a 10 second orbit or flyover of the building, wide or tall, with the repo's name and numbers on it, saved to `~/.openworld/clips`. **Replay history** shows the building going up commit by commit from the repo's real history. A building with open pull requests has a crane on its roof.
 - **Light and reflections**: after rain the streets mirror the city (lit windows, headlights, the people walking by); glass towers reflect the buildings across the avenue, water reflects the shore, and polished lobby floors reflect the room. After dark every street lamp and headlight really lights the street, walls, cars and people around it. Clouds are a real layer you can fly up through, lit by the sun and thickening with the weather; on a day of broken cloud their shadows drift across the city and the sun's beams come down through the gaps. The camera's exposure adjusts as you walk from a shaded street into the sun.
 - **Quality**: Settings → Display offers Auto, Ultra, High and Performance. Ultra renders at up to 4K internally with sharper shadows and a wider detailed city. To hold 60 fps the game first draws the scene with fewer pixels and rebuilds a full-resolution picture from the last several frames (temporal upscaling; `?taa=0` turns it off), and only then lowers the output resolution. Add `?q=low` to the URL on a slow GPU.
 
@@ -177,9 +195,9 @@ Inside each building:
 
 ### See your SSHCode agents in OpenWorld
 
-Enter a real place in your local OpenWorld. Choose **City view** or press **V** to watch the city from above. Drag or use WASD to pan, scroll to zoom, and drag with the right button to orbit. Open **City Residents** and select a resident to follow them, see their work details, or meet them at street level in first person. Press **E** near an agent, an apartment entrance, or a project door to interact.
+Enter a real place in your local OpenWorld. Press **V** to watch the city from above. Drag or use WASD to pan, scroll to zoom, and drag with the right button to orbit. Choose **Residents** in the chat panel and select a resident to follow them, see their work details, or meet them at street level in first person. Press **E** near an agent, an apartment entrance, or a project door to interact.
 
-An agent gets an assignment when its run starts. It can walk or drive along the mapped streets, enter its office, and wait there if the run needs input. When work ends, it heads back to its apartment. Off-duty agents alternate between resting and short neighborhood walks. Select a sleeping resident in City view and choose **Start a walk** to follow one on demand. These movements visualize run events at the game's pace. Jobs keep running in their own apps while the city animates them.
+An agent gets an assignment when its run starts. It can walk or drive along the mapped streets, enter its office, and wait there if the run needs input. When work ends, it heads back to its apartment. Off-duty agents alternate between resting and short neighborhood walks. Select a sleeping resident on the city map and choose **Start a walk** to follow one on demand. These movements visualize run events at the game's pace. Jobs keep running in their own apps while the city animates them.
 
 On a Mac running SSHCode, choose **SSHCode activity** in the city directory to see live and recent runs for a project. Choose **Watch arrival** on a run to replay the walk to that building. You can see SSHCode residents at available desks in a connected project's Agent Lab too.
 
@@ -187,7 +205,7 @@ OpenWorld reads the local SSHCode activity database in read-only mode. It groups
 
 ### Run your agents through the city
 
-Open **Agent control** on the title screen to work without loading the 3D world, or open **Inbox** in City view. The inbox shows requests from SSHCode and OpenWorld. Search by thread or project, read recent messages, send a follow-up, answer a question, respond to a visible approval, stop a run, or delegate a task. **New task** starts a real SSHCode thread using a recent local model and the approval-required runtime. Use the project checkout or start in a new worktree. You can also open the exact thread in SSHCode.
+Open **Agent control** on the title screen to work without loading the 3D world, or choose **Inbox** in the chat panel. The inbox shows requests from SSHCode and OpenWorld. Search by thread or project, read recent messages, send a follow-up, answer a question, respond to a visible approval, stop a run, or delegate a task. **New task** starts a real SSHCode thread using a recent local model and the approval-required runtime. Use the project checkout or start in a new worktree. You can also open the exact thread in SSHCode.
 
 **Auto camera** cuts between meaningful events, and the **Timeline** replays the positions of residents recorded during the last three minutes of this visit. Rewinding the city leaves live tasks running. Agents working on the same project, or connected by a recorded delegation, can meet in office meeting rooms and at cafés or park paths available on the map. These meetups visualize shared work and leave the actual discussion in the thread.
 
@@ -195,21 +213,11 @@ The local control bridge uses the host's SSHCode CLI and requests a short-lived 
 
 ### The web demo
 
-`npm run build:web` builds a public, read-only version for Vercel (every push to `main` deploys it, through `vercel.json`; or by hand with `vercel deploy --prebuilt --prod`): the real planet and the city of famous open-source projects, with no GitHub, agents, keys or saved data on the server (`server/demo.ts`). `npm run demo` runs the same thing locally on port 4400. Set `OPENWORLD_SHOWCASE_TOKEN` (a GitHub token with no scopes) on the host so the showcase's live numbers don't hit GitHub's 60-requests-an-hour limit.
+`npm run build:web` builds a public, read-only version for Vercel (every push to `main` deploys it, through `vercel.json`; or by hand with `vercel deploy --prebuilt --prod`): the real planet and the city of famous open-source projects, with no GitHub, agents, keys or saved data on the server (`server/demo.ts`). `npm run demo` runs the same thing locally on port 4400. No model can be connected to a web page, so the chat bar there opens a short note with the download. Set `OPENWORLD_SHOWCASE_TOKEN` (a GitHub token with no scopes) on the host so the showcase's live numbers don't hit GitHub's 60-requests-an-hour limit.
 
 ### Straight to the boardroom
 
 From inside any of your repos, `node /path/to/openWorld/bin/boardroom.mjs "Should we ship this week?"` starts the game if it isn't running and opens it at the head of that project's board table, with the question typed in. The link it opens works on its own too: `http://localhost:4317/?repo=my-api&room=boardroom&ask=…` (leave out `room` to land in the lobby). In Claude Code, save the same line as a `/boardroom` command.
-
-### The phone
-
-Press **P** (or click the PHONE tab) anywhere, inside or out. It stays open while you play; **Minimize** tucks it away. While the mouse is steering the camera, press **P** or hold **Option/Alt** to get your cursor onto the phone.
-
-- **Home**: your briefing, a box to give any agent a task, and one-tap **Teleport to work** chips.
-- **Projects**: every project, with a lead you can text about it.
-- **Chat**: text HQ, the agent that runs all the others ("can someone add tests to my-api?"); HQ hires agents in the right buildings and texts you back when they finish. Mail for bigger asks and finished-agent reports, and your threads with each project lead.
-- **Team**: your teammates, the team chat and the invite (see [Teammates](#teammates)).
-- **Travel**: teleport to the front door of any of your buildings or home, or straight inside.
 
 ### Teleport
 
@@ -221,7 +229,7 @@ People on the same team see each other in the world: every teammate is a robot i
 
 **Start a team.** Either:
 
-- **Host it from the game**: **Settings → Team → Host a team** (or the phone's **Team** app). The relay runs inside your OpenWorld on port 4319 for as long as it's open. Teammates must be able to reach your computer: the same Wi-Fi, [Tailscale](https://tailscale.com), or a forwarded port.
+- **Host it from the game**: **Settings → Team → Host a team**. The relay runs inside your OpenWorld on port 4319 for as long as it's open. Teammates must be able to reach your computer: the same Wi-Fi, [Tailscale](https://tailscale.com), or a forwarded port.
 - **Run it on its own**: `npm run team-relay` on any machine that stays up (a small VPS, a box on your Tailscale network). It prints an invite. Good for a team that's spread out.
 
 **Join.** Copy the invite (it looks like `ws://host:4319/#code`), send it to a teammate, and they paste it into **Settings → Team → Join a team**. The invite holds the relay's address and the team code. Anyone with it can join, so send it like a password. OpenWorld reconnects on its own after a restart or a dropped connection.
@@ -229,9 +237,7 @@ People on the same team see each other in the world: every teammate is a robot i
 Once you're together:
 
 - **In the world**: teammates walk, run, fly, drive and wave where they really are on Earth. Walk into the same project's building and you see each other inside. Wave with **G**.
-- **Roster** (phone → **Team** → People): who is online, where ("Midtown, New York" or "In my-api · Work floor"), the branch and file they're on, their running agents, and when someone who left was last seen. **Teleport** jumps to them; **Waypoint** points the way.
-- **Chat** (phone → **Team** → Chat): team messages with an unread badge, and a speech bubble over the speaker's robot.
-- **Call everyone here**: drops a marker where you stand that the whole team sees for a minute and a half.
+- **Messages**: a message from a teammate shows as a note on screen and a speech bubble over their robot. The list of teammates, the box to write to the team and **Call everyone here** were on the phone, which has been removed, so they are not available at the moment.
 - **Map**: teammates are on the minimap and the map (**M**); click one to teleport to them.
 
 **What teammates see about you**, each with its own switch in **Settings → Team**:
@@ -262,12 +268,12 @@ The relay never sees your GitHub token, your AI keys, your code or your agents, 
 | O | Autopilot to the waypoint (shuttle or plane) |
 | **E** | Enter a building, talk to someone, use a kiosk |
 | **Enter** or **/** | Chat with any model, see your agents |
-| **P** | Phone (or free the cursor for it while looking around) |
 | Option / Alt (hold) | Free the cursor while looking around |
 | **M** | Map, and teleport to your buildings |
 | Tab | City directory: waypoint or fast travel to any project |
 | K | Settings (rebind any key there) |
-| V | Switch between City view and street level |
+| V | The city map, or back to the street |
+| B | First or third person (on the street) |
 | F | Photo mode |
 | L | Time-lapse |
 | T | Skip ahead 3 hours |
@@ -332,7 +338,8 @@ OpenWorld keeps its state in `~/.openworld/`: settings and keys, the map tile ca
 - **No buildings for my repos**: connect GitHub (see above), then reload.
 - **The city is slow**: choose **High** or **Performance** in Settings → Display, or add `?q=low` to the URL.
 - **Port already in use**: something else is on 4317 or 5317. Stop it, or set `PORT`.
-- **Can't click the phone**: while the mouse steers the camera, press **P** or hold **Option/Alt** first.
+- **Can't click the chat or a panel**: while the mouse steers the camera, hold **Option/Alt** first, or press **Enter** for the chat.
+- **The Mac app won't open ("Apple could not verify")**: see [Download the app](#download-the-app). If it opens to an error, the server's last lines are in `~/Library/Logs/OpenWorld/server.log`.
 
 ## How it's built
 
@@ -341,10 +348,11 @@ OpenWorld keeps its state in `~/.openworld/`: settings and keys, the map tile ca
   - `src/robot.ts` (the player), `player.ts` (movement, rocket shoes, collisions), `characters.ts` (people indoors and agents), `engine.ts` + `sky.ts` (rendering, quality tiers, sky and light).
   - `src/atmosphere.ts` + `src/post/`: the post chain. The scene is drawn once into a multisampled HDR target; `reflect.ts` (screen-space reflections, driven by a mask materials write into the alpha channel), `lights.ts` (hundreds of lamps and headlights as one deferred pass), `clouds.ts` (ray-marched volumetric clouds), `exposure.ts` (eye adaptation), `bloom.ts` and `final.ts` (tone mapping and grade) add the rest. Low quality and VR skip it and use simpler stand-ins.
   - `src/interior.ts` (project HQs) and `src/rooms/` (interiors for any building, `stores.ts` for shops).
-  - `src/ui/`: HUD, minimap and world map, the phone, settings, panels. `src/xr/`: VR.
+  - `src/ui/`: HUD, minimap and world map, settings, panels. `src/chat/`: the chat bar and panel. `src/xr/`: VR.
 - `server/`: Express + WebSocket. Map tiles proxied and cached (`tiles.ts`), place search (`geo.ts`), GitHub (`github.ts`), conversations through your chosen provider (`llm.ts`), agent runs in git worktrees (`agents.ts`, one adapter per coding CLI in `providers/`, plus `providers/compat.ts` for OpenAI-compatible servers), HQ (`office.ts`), the boardroom (`boardroom.ts`), HTTPS for headsets (`https.ts`).
 - `server/team/` and `client/src/team/`: teammates. `relay.ts` is the relay (also `npm run team-relay`), `protocol.ts` the few messages it passes and the cleaners both ends run, `index.ts` this player's connection to it and the `/api/team` routes; on the client, `avatars.ts` draws teammates, `phoneApp.ts` and `settingsTab.ts` are the UI.
 - `shared/types.ts`: the contract between them.
+- `desktop/`: the Mac app (Electron). `main.cjs` starts the server and shows it in a window; `build.mjs` stages the built client and bundles the server into one file.
 
 Want to help? See [CONTRIBUTING.md](CONTRIBUTING.md). Product experiments and local analytics are described in [docs/experiments.md](docs/experiments.md).
 

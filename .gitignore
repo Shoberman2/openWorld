@@ -12,3 +12,8 @@ vite.log
 client/public/models/*.glb
 .vercel/
 client/dist-demo
+
+# The desktop app: its own packages, the staged city and server, and the built downloads
+desktop/node_modules
+desktop/app
+desktop/release
