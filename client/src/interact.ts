@@ -49,20 +49,23 @@ export class Interactions {
 /** HTML labels pinned to world positions (building names, NPC tags, speech bubbles). */
 export class Labels {
   private root = document.getElementById('labels')!;
-  private items = new Map<string, { el: HTMLDivElement; pos: THREE.Vector3; maxDist: number; minDist: number; hidden: boolean; rank: number }>();
+  private items = new Map<string, { el: HTMLDivElement; pos: THREE.Vector3; maxDist: number; minDist: number; hidden: boolean; rank: number; always: boolean }>();
   private v = new THREE.Vector3();
   /** Optional line-of-sight test; labels behind buildings are hidden. Re-checked a few at a time. */
   occluder: ((from: THREE.Vector3, to: THREE.Vector3) => boolean) | null = null;
   maxVisible = 7;
   private cursor = 0;
 
-  /** `rank`: when labels crowd each other, the higher rank is the one that stays (then the nearer one). */
-  set(id: string, pos: THREE.Vector3, html: string, opts: { cls?: string; maxDist?: number; minDist?: number; rank?: number } = {}) {
+  /**
+   * `rank`: when labels crowd each other, the higher rank is the one that stays (then the nearer one).
+   * `always`: shown even with a building in the way (someone you are following across the city from above).
+   */
+  set(id: string, pos: THREE.Vector3, html: string, opts: { cls?: string; maxDist?: number; minDist?: number; rank?: number; always?: boolean } = {}) {
     let it = this.items.get(id);
     if (!it) {
       const el = document.createElement('div');
       this.root.appendChild(el);
-      it = { el, pos: pos.clone(), maxDist: 80, minDist: 0, hidden: false, rank: 0 };
+      it = { el, pos: pos.clone(), maxDist: 80, minDist: 0, hidden: false, rank: 0, always: false };
       this.items.set(id, it);
     }
     it.el.className = `wlabel ${opts.cls ?? ''}`;
@@ -71,6 +74,8 @@ export class Labels {
     it.maxDist = opts.maxDist ?? 80;
     it.minDist = opts.minDist ?? 0;
     it.rank = opts.rank ?? 0;
+    it.always = opts.always ?? false;
+    if (it.always) it.hidden = false;
   }
 
   move(id: string, pos: THREE.Vector3) { this.items.get(id)?.pos.copy(pos); }
@@ -88,7 +93,7 @@ export class Labels {
     if (this.occluder && all.length) {
       for (let k = 0; k < 12; k++) {
         const it = all[this.cursor++ % all.length];
-        it.hidden = camera.position.distanceTo(it.pos) < it.maxDist && this.occluder(camera.position, it.pos);
+        it.hidden = !it.always && camera.position.distanceTo(it.pos) < it.maxDist && this.occluder(camera.position, it.pos);
       }
     } else for (const it of all) it.hidden = false;
     // Highest rank, then nearest first; at most `maxVisible`, and never two on top of each other.
@@ -105,9 +110,9 @@ export class Labels {
     let n = 0;
     for (const s of shown) {
       const half = Math.min(150, (s.it.el.textContent?.length ?? 10) * 3.8 + 14);
-      // A label that matters (rank 4 and up: work is going on there) moves a row up or down before it gives way to a neighbor.
+      // A label that matters (rank 3 and up: work is going on there, or someone is on the way to it) moves a row up or down before it gives way to a neighbor.
       let r: { x0: number; x1: number; y0: number; y1: number } | null = null, y = s.y;
-      if (n < this.maxVisible) for (const shift of s.it.rank >= 4 ? [0, -34, 34] : [0]) {
+      if (n < this.maxVisible) for (const shift of s.it.rank >= 3 ? [0, -34, 34] : [0]) {
         const box = { x0: s.x - half, x1: s.x + half, y0: s.y + shift - 30, y1: s.y + shift + 4 };
         if (placed.some((p) => box.x0 < p.x1 && p.x0 < box.x1 && box.y0 < p.y1 && p.y0 < box.y1)) continue;
         r = box; y = s.y + shift;

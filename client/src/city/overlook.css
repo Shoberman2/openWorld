@@ -108,6 +108,32 @@ body.overlooking-city #game:active { cursor: grabbing; }
 }
 .city-map-card button[data-map="drop"] { background: #1a1a18; color: #fff; }
 .city-map-card button:hover { transform: translateY(-1px); }
+/* A building you can command from here: its agents, and a box to tell them what to do. Send is the one solid button. */
+.city-map-card.commands { width: min(340px, calc(100vw - 24px)); }
+.city-map-card.commands button[data-map="drop"] { background: #f4f4f2; color: #1a1a18; }
+.city-map-crew { display: grid; gap: 2px; margin: 10px -8px 0; }
+.city-map-crew[hidden] { display: none; }
+.city-map-card .city-map-crew button {
+  display: grid; gap: 0; justify-items: start; text-align: left; min-height: 48px; padding: 5px 8px; border-radius: 12px;
+  background: none; font-weight: 400;
+}
+.city-map-card .city-map-crew button:hover { background: #f4f4f2; transform: none; }
+.city-map-crew b { font-weight: 600; }
+.city-map-crew i { font-style: normal; color: #5a574f; overflow-wrap: anywhere; }
+.city-map-crew button[data-tone="work"] i { color: #1f7a4d; }
+.city-map-crew button[data-tone="wait"] i { color: #b45309; }
+.city-map-crew button[data-tone="error"] i { color: #b4372f; }
+.city-map-command { display: flex; margin-top: 10px; border-radius: 999px; background: #f4f4f2; overflow: hidden; }
+.city-map-command:focus-within { outline: 2px solid #1a1a18; outline-offset: 2px; }
+.city-map-command input {
+  flex: 1; min-width: 0; min-height: 48px; padding: 0 6px 0 18px; border: 0; background: none; color: #1a1a18; font: inherit; outline: none;
+}
+.city-map-command input::placeholder { color: #6d6b63; }
+.city-map-card .city-map-command button { align-self: stretch; min-height: 48px; background: #1a1a18; color: #fff; }
+.city-map-card .city-map-command button:hover { transform: none; background: #000; }
+.city-map-note { margin: 8px 0 0; color: #5a574f; }
+.city-map-note.bad { color: #b4372f; }
+.city-map-note[hidden] { display: none; }
 .city-map-card button:focus-visible { outline: 2px solid #1a1a18; outline-offset: 2px; }
 
 .city-map-hint {
@@ -139,11 +165,26 @@ body.overlooking-city .wlabel.agent::before, body.overlooking-city .wlabel.workp
   content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 7px; border-radius: 50%; background: #8c8a84; vertical-align: 1px;
 }
 body.overlooking-city .wlabel.agent::before { background: #1f7a4d; animation: city-map-pulse 1.6s ease-in-out infinite; }
+/* A building's tag in the tone of its news: someone on the way, someone waiting for you, something gone wrong. */
+body.overlooking-city .wlabel.tone-way small { color: #5a574f; }
+body.overlooking-city .wlabel.tone-way::before { background: #8c8a84; }
+body.overlooking-city .wlabel.tone-wait small { color: #b45309; }
+body.overlooking-city .wlabel.tone-wait::before { background: #b45309; }
+body.overlooking-city .wlabel.tone-error small { color: #b4372f; }
+body.overlooking-city .wlabel.tone-error::before { background: #b4372f; animation: none; }
 body.overlooking-city .wlabel.resident-label::before { display: none; }
-body.overlooking-city .wlabel.resident-label::after, body.overlooking-city .wlabel.you::after {
+body.overlooking-city .wlabel.you::after, body.overlooking-city .bot-pin {
   content: ''; position: absolute; left: 50%; bottom: -13px; width: 9px; height: 9px; margin-left: -6px; border-radius: 50%;
   background: #1f7a4d; border: 2px solid #fff; box-shadow: 0 1px 4px rgba(20, 20, 15, .4);
 }
+/* An agent's tag wears its face: a dark visor with two eyes, ringed in its own color (the color of its body and of its route). */
+.bot-chip, .bot-pin { display: none; }
+body.overlooking-city .bot-chip {
+  display: inline-block; position: relative; width: 19px; height: 14px; margin: 0 9px 0 -1px; vertical-align: -2px; border-radius: 5px;
+  background: radial-gradient(circle at 32% 52%, #fff 0 1.7px, transparent 2.2px), radial-gradient(circle at 68% 52%, #fff 0 1.7px, transparent 2.2px), #1a1a18;
+  box-shadow: 0 0 0 2.5px var(--bot, #7d8a99);
+}
+body.overlooking-city .bot-pin { display: block; }
 body.overlooking-city .wlabel.you { background: #1a1a18; color: #fff; }
 body.overlooking-city .wlabel.you::after { background: #1a1a18; }
 body.overlooking-city .wlabel.resident-home { background: rgba(255, 255, 255, .8); font-weight: 500; }

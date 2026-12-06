@@ -1,8 +1,9 @@
 import * as THREE from 'three';
-import { disposeNpc, makeNpc, type Character } from '../characters.ts';
 import { esc, type Labels } from '../interact.ts';
-import { jeepModel } from '../vehicles/models.ts';
+import type { Model } from '../vehicles/models.ts';
+import { botAccent, makeBot, type Bot } from './bot.ts';
 import { hashStr } from './layout.ts';
+import { podCarModel, POD_SEAT } from './podcar.ts';
 import type { ResidentInfo } from './residents.ts';
 
 const windowMs = 180_000;
@@ -75,7 +76,7 @@ export class CityTimeline {
   }
 }
 
-interface ReplayActor { npc: Character; car?: ReturnType<typeof jeepModel>; old: THREE.Vector3; heading: number }
+interface ReplayActor { bot: Bot; accent: number; car?: Model; old: THREE.Vector3; heading: number }
 
 export class CityRewind {
   readonly group = new THREE.Group();
@@ -93,32 +94,43 @@ export class CityRewind {
       visible.add(id);
       let actor = this.actors.get(id);
       if (!actor) {
-        const npc = makeNpc(0x4f5b61, 0x88654f, { role: 'agent', seed: hashStr(id) });
-        if (npc.life) npc.life.away = true;
-        actor = { npc, old: position.clone(), heading: 0 };
-        this.group.add(npc.root);
+        const accent = botAccent(resident.provider, resident.model);
+        const bot = makeBot({ accent, seed: hashStr(id), name: resident.name });
+        actor = { bot, accent, old: position.clone(), heading: resident.heading ?? 0 };
+        this.group.add(bot.root);
         this.actors.set(id, actor);
       }
+      const { bot } = actor;
       const dx = position.x - actor.old.x, dz = position.z - actor.old.z;
-      const moving = dx * dx + dz * dz > .0001;
+      const moved = Math.hypot(dx, dz);
+      const moving = moved > .01;
       if (moving) actor.heading = Math.atan2(dx, dz);
       actor.old.copy(position);
       const driving = resident.driving;
       if (driving && !actor.car) {
-        actor.car = jeepModel(0x526173);
+        actor.car = podCarModel(actor.accent);
         this.group.add(actor.car.group);
       }
       if (actor.car) {
         actor.car.group.visible = driving;
         actor.car.group.position.copy(position);
         actor.car.group.rotation.y = actor.heading;
+        if (driving && moving) for (const wheel of actor.car.wheels) wheel.obj.rotateX(moved / wheel.r);
       }
-      actor.npc.root.visible = !driving;
-      actor.npc.root.position.copy(position);
-      actor.npc.root.rotation.y = actor.heading;
-      actor.npc.play(playing && moving ? 'walk' : 'idle');
-      actor.npc.mixer.update(dt);
-      this.labelPoint.copy(position).y += driving ? 2.6 : 2.1;
+      // In the car they sit at the wheel; on foot they walk as fast as the recording moves them.
+      const seat = driving ? actor.car!.group : this.group;
+      if (bot.root.parent !== seat) seat.add(bot.root);
+      bot.root.visible = true;
+      if (driving) { bot.root.position.copy(POD_SEAT); bot.root.rotation.y = 0; }
+      else { bot.root.position.copy(position); bot.root.rotation.y = actor.heading; }
+      bot.seated = driving;
+      bot.speed = playing && moving && dt > 0 ? Math.min(driving ? 9 : 2.2, moved / dt) : 0;
+      bot.hurry = phase === 'Walking to work';
+      bot.carry = phase.endsWith('to work') || phase.endsWith(' home');
+      bot.reading = phase === 'Getting a prompt';
+      bot.signal = bot.reading ? 'prompt' : resident.state === 'running' ? 'work' : resident.state === 'waiting' ? 'wait' : 'off';
+      bot.update(playing ? dt : 0);
+      this.labelPoint.copy(position).y += driving ? 1.95 : 1.8;
       this.labels.set(`rewind:${id}`, this.labelPoint, `${esc(resident.name)}<small>${esc(phase)}</small>`, { cls: 'agent resident-label', maxDist: 390 });
       this.tags.add(id);
     }
@@ -128,11 +140,10 @@ export class CityRewind {
     }
     for (const [id, actor] of this.actors) {
       if (visible.has(id)) continue;
-      actor.npc.root.visible = false;
+      actor.bot.root.visible = false;
       if (actor.car) actor.car.group.visible = false;
       if (frame && this.actors.size <= 26) continue;
-      actor.npc.root.removeFromParent();
-      disposeNpc(actor.npc);
+      actor.bot.dispose();
       if (actor.car) { actor.car.group.removeFromParent(); actor.car.dispose(); }
       this.actors.delete(id);
     }

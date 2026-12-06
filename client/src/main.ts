@@ -46,6 +46,7 @@ import { installCityPulse, towerParts } from './city/signals.ts';
 import { officeLevel, setOffices, setWorking, showOffices, updateWorkLight, workLight } from './city/worklight.ts';
 import { pulse } from './pulse.ts';
 import { CityResidents, type CityWork, type ResidentInfo } from './city/residents.ts';
+import { botAccent } from './city/bot.ts';
 import { CityOverlook, type MapSpot } from './city/overlook.ts';
 import { CityRewind, CityTimeline } from './city/timeline.ts';
 import { attentionCount, openCityInbox, type InboxSource } from './city/inbox.ts';
@@ -177,7 +178,7 @@ async function start(where: CityId | GeoPlace) {
     agents: new Map(agents.map((a) => [a.id, a])),
     residentOffice: (name) => (residents?.snapshot ?? []).filter((r) => (r.id.startsWith('sshcode:') || r.id.startsWith('chat:'))
       && r.site.repo.name === name && (r.phase === 'At work' || r.phase === 'Waiting for input')).map((r) => ({
-        id: r.id, name: r.name, title: r.title, waiting: r.phase === 'Waiting for input', seed: hashStr(r.id), open: () => inspectResident(r.id),
+        id: r.id, name: r.name, title: r.title, waiting: r.phase === 'Waiting for input', seed: hashStr(r.id), accent: botAccent(r.provider, r.model), open: () => inspectResident(r.id),
         status: r.id.startsWith('chat:') ? (r.state === 'running' ? r.title : 'At the desk, in case you write back') : undefined,
       })),
     enterBuilding: (r) => enterBuilding(r),
@@ -221,6 +222,13 @@ async function start(where: CityId | GeoPlace) {
       const latest = chat.threads.find((t) => t.projectId === project.id);
       if (latest) dock.open(latest.id); else dock.openProject(project.id);
     },
+    crew: (site) => chatCity?.crew(site) ?? [],
+    command: async (site, agentId, text) => {
+      const project = chat.projects.find((p) => chatCity?.site(p.id) === site && buildingName(p, siteByRepo.keys()) === site.repo.name);
+      if (!project || !dock) throw new Error('This building has no chat project yet.');
+      await dock.command(project.id, agentId, text);
+    },
+    openAgent: (id) => dock?.open(id),
   }, !!residents) : null;
   let streetFirstPerson = false;
   cityScene.add(arrivals.group);
@@ -294,10 +302,13 @@ async function start(where: CityId | GeoPlace) {
         // From above: a building with work in it gets a tag you can read from any height, and so does a chat
         // project's office while someone is at the desk. The rest are named quietly as you come closer, so
         // the buildings and their windows stay in view. The door signs belong to the street.
+        // A chat project's tag carries the news from inside: what is being done, who is on the way, who is waiting for you.
         const works = workplaces.has(s), open = works && !chatCity!.locked(s);
-        const words = n ? `${n} working` : open ? 'Open' : '';
+        const progress = works ? chatCity!.progress(s) : null;
+        const live = !!progress || n > 0;
+        const words = progress ? esc(progress.words) : n ? `${n} working` : open ? 'Open' : '';
         labels.set(`b:${s.repo.name}`, new THREE.Vector3(s.top.x, s.top.y + 6, s.top.z), `${esc(s.repo.name)}${words ? `<small>${words}</small>` : ''}`,
-          { maxDist: n || open ? 1e6 : LABEL_DIST[s.repo.tier] * (s.repo.showcase ? 2 : 3.5), cls: n ? 'agent' : open ? 'workplace' : 'quiet', rank: n ? 5 : open ? 4 : works ? 2 : s.repo.showcase ? 0 : 1 });
+          { maxDist: live || open ? 1e6 : LABEL_DIST[s.repo.tier] * (s.repo.showcase ? 2 : 3.5), cls: progress ? `agent tone-${progress.tone}` : n ? 'agent' : open ? 'workplace' : 'quiet', rank: live ? 5 : open ? 4 : works ? 2 : s.repo.showcase ? 0 : 1 });
         continue;
       }
       labels.set(`b:${s.repo.name}`, new THREE.Vector3(s.top.x, s.top.y + 10, s.top.z),
@@ -699,6 +710,7 @@ async function start(where: CityId | GeoPlace) {
   }
   const asRoomOccupant = (r: ResidentInfo) => ({
     id: r.id, name: r.name, seed: hashStr(r.id), action: () => inspectResident(r.id), task: r.title,
+    accent: botAccent(r.provider, r.model), waiting: r.phase === 'Waiting for input',
   });
   function showActivity(site: Site) {
     openProjectActivity(site.repo.name, () => {
@@ -1238,6 +1250,8 @@ async function start(where: CityId | GeoPlace) {
   const timer = new THREE.Timer();
   let time = 0;
   let resyncResidents = 0;
+  let greeted: string | null = null;
+  let tagTick = 0, tagNews = '';
   const entranceVisitors: THREE.Vector3[] = [];
   let labelsForMap = false;
   const youAt = new THREE.Vector3();
@@ -1284,7 +1298,13 @@ async function start(where: CityId | GeoPlace) {
         syncResidents();
         for (let left = Math.min(gap, 120); left > 0; left -= 0.05) residents.update(0.05, center, false, isOverhead);
       }
-      residents.update(dt, center, outside && !inReplay, isOverhead, isOverhead ? Math.max(350, overlook!.reach) : 350);
+      // From high above they are drawn larger than life, so the city reads as busy from the starting view.
+      residents.update(dt, center, outside && !inReplay, isOverhead, isOverhead ? Math.max(350, overlook!.reach) : 350,
+        isOverhead ? THREE.MathUtils.clamp(overlook!.distance / 130, 1, 2.6) : 1,
+        isOverhead ? THREE.MathUtils.smoothstep(overlook!.distance, 45, 110) : 0);
+      // Picked out on the map: they look up at you and wave.
+      const picked = isOverhead ? overlook!.selected : null;
+      if (picked !== greeted) { greeted = picked; if (picked) residents.notice(picked, engine.camera.position); }
       if (sitesHere() && timeline.end + 250 <= Date.now()) timeline.record(residents.snapshot);
       rewind?.show(overlook?.replayFrame ?? null, center, dt, overlook?.playing ?? false);
     }
@@ -1322,6 +1342,13 @@ async function start(where: CityId | GeoPlace) {
       labelsForMap = isOverhead;
       labels.maxVisible = isOverhead ? 30 : 7;
       refreshCityLabels();
+    }
+    // The buildings' tags follow the work inside them.
+    if (isOverhead && labelsForMap && chatCity && (tagTick -= dt) <= 0) {
+      tagTick = .7;
+      let news = '';
+      for (const s of chatCity.workplaces()) { const p = chatCity.progress(s); if (p) news += `${s.repo.name}:${p.words};`; }
+      if (news !== tagNews) { tagNews = news; refreshCityLabels(); }
     }
     if (isOverhead && labelsForMap) labels.set('you', youAt.copy(player.position).setY(player.position.y + 3), 'You', { cls: 'you', maxDist: 1e6, rank: 9 });
     else labels.remove('you');

@@ -37,6 +37,8 @@ export function chatRepo(project: ChatProject): Repo {
 export const threadOf = (residentId: string) => (residentId.startsWith('chat:') ? residentId.slice(5) : null);
 const onDuty = (t: ChatThreadInfo, now: number) => t.status === 'running' || (!!t.finishedAt && now - Date.parse(t.finishedAt) < STAY_MS);
 const INSIDE = new Set(['At work', 'Waiting for input']);
+/** One agent of a building: who, on what, and what they are doing this moment. */
+export interface CrewMember { id: string; name: string; title: string; doing: string; tone: 'work' | 'way' | 'wait' | 'error' | 'rest' }
 
 function inRing(p: number[], x: number, z: number) {
   let inside = false;
@@ -139,7 +141,7 @@ export class ChatCity {
       const label = model ? `${model.group} ${model.label}`.replace(/^(\w+) \1/, '$1') : 'Agent';
       jobs.push({
         id: `chat:${t.id}`, name: t.agent, provider: label, model: label, title: t.title, site, assignmentId: t.id,
-        state: t.status === 'running' ? 'running' : duty ? 'waiting' : 'idle',
+        state: t.status === 'running' ? 'running' : duty ? 'waiting' : 'idle', failed: t.status === 'error',
       });
     }
     return jobs;
@@ -165,6 +167,34 @@ export class ChatCity {
   }
 
   isWorkplace(site: Site) { return this.workplaces().includes(site); }
+
+  /** Everyone who belongs to this building right now and what each is doing, the busiest first (the card you get by picking it on the map). */
+  crew(site: Site): CrewMember[] {
+    const now = Date.now();
+    const here = this.inside(site);
+    const rank = (t: ChatThreadInfo) => (t.status === 'running' ? 0 : t.status === 'error' ? 1 : onDuty(t, now) ? 2 : 3);
+    return this.threadsAt(site).sort((a, b) => rank(a) - rank(b)).slice(0, 4).map((t) => {
+      const inside = here.some((x) => x.thread === t);
+      const [doing, tone]: [string, CrewMember['tone']] = t.status === 'running' ? (inside ? [t.lastAction || 'Working', 'work'] : ['On the way', 'way'])
+        : t.status === 'error' ? ['Hit a problem', 'error']
+        : onDuty(t, now) ? (inside ? [t.unread ? 'Done, waiting for you' : 'At the desk', 'wait'] : ['On the way to the desk', 'way']) : ['At home', 'rest'];
+      return { id: t.id, name: t.agent, title: t.title, doing, tone };
+    });
+  }
+
+  /** The line a building's tag carries on the map: what is being done in there, who is coming, who is waiting for you. */
+  progress(site: Site): { words: string; tone: CrewMember['tone'] } | null {
+    if (!this.isWorkplace(site)) return null;
+    const crew = this.crew(site).filter((c) => c.tone !== 'rest');
+    const working = crew.filter((c) => c.tone === 'work');
+    const first = working[0] ?? crew.find((c) => c.tone === 'error') ?? crew.find((c) => c.tone === 'way') ?? crew[0];
+    if (!first) return null;
+    const clip = (s: string) => (s.length > 34 ? `${s.slice(0, 33).trimEnd()}…` : s);
+    if (first.tone === 'work') return { tone: 'work', words: `${working.length > 1 ? `${working.length} working · ` : ''}${first.name}: ${clip(first.doing)}` };
+    if (first.tone === 'error') return { tone: 'error', words: `${first.name} hit a problem` };
+    if (first.tone === 'way') return { tone: 'way', words: `${first.name} is on the way` };
+    return { tone: 'wait', words: first.doing === 'At the desk' ? `${first.name} is at the desk` : `${first.name} is done, waiting for you` };
+  }
   locked(site: Site) { return this.isWorkplace(site) && !this.inside(site).length && !this.o.otherWork(site); }
 
   /** What the door says: who is in, or who has the key. */

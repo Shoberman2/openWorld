@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { Repo, SshcodeActivity, SshcodeProject, SshcodeRun } from '../../../shared/types.ts';
 import type { Site } from '../place.ts';
 import type { PlayerWorld } from '../player.ts';
-import { disposeNpc, makeNpc, type Character } from '../characters.ts';
+import { botAccent, makeBot, type Bot } from './bot.ts';
 import { esc, type Labels } from '../interact.ts';
 import { openPanel } from '../ui/panel.ts';
 import { DEMO } from '../demo.ts';
@@ -86,7 +86,7 @@ export function openProjectActivity(name: string, current: () => { active: Sshco
 }
 
 interface Arrival {
-  npc: Character;
+  npc: Bot;
   path: THREE.Vector3[];
   label: string;
   step: number;
@@ -141,11 +141,12 @@ export class ProjectArrivals {
     if (this.motion.matches || this.arrivals.has(id) || this.arrivals.size >= 16) return;
     const seed = hashStr(id);
     const path = approachRoute(site, this.world, seed % 2 ? -1 : 1);
-    const npc = makeNpc(0x5a5a50, 0x88654f, { role: 'agent', seed });
-    if (npc.life) npc.life.away = true;
+    const npc = makeBot({ accent: botAccent(name), seed, name });
     npc.root.position.copy(path[0]);
     npc.root.visible = false;
-    npc.play('walk', 0);
+    npc.speed = 1.48;
+    npc.carry = true;
+    npc.signal = 'work';
     this.group.add(npc.root);
     this.arrivals.set(id, { npc, path, step: 1, delay, label: esc(name) });
   }
@@ -154,8 +155,7 @@ export class ProjectArrivals {
     const actor = this.arrivals.get(id);
     if (!actor) return;
     this.labels.remove(`arrival:${id}`);
-    actor.npc.root.removeFromParent();
-    disposeNpc(actor.npc);
+    actor.npc.dispose();
     this.arrivals.delete(id);
   }
 
@@ -190,8 +190,8 @@ export class ProjectArrivals {
       npc.root.visible = position.distanceToSquared(player) < 180 ** 2;
       if (!npc.root.visible) { this.labels.remove(k); continue; }
       this.visitors.push(position);
-      npc.mixer.update(dt);
-      this.labelPosition.copy(position).y += 2.1;
+      npc.update(dt);
+      this.labelPosition.copy(position).y += 1.8;
       this.labels.set(k, this.labelPosition, actor.label, { cls: 'agent', maxDist: 38 });
     }
   }

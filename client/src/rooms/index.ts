@@ -8,9 +8,9 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { FloorViews, type CityViewPlacement } from './cityView.ts';
 import { planarUV, plasterDetail, surfaceMaterial, type SurfaceName } from './surfaces.ts';
 import { quality } from '../engine.ts';
-import { disposeNpc, makeNpc, type Character } from '../characters.ts';
+import { botAccent, makeBot, type Bot } from '../city/bot.ts';
 
-export interface RoomOccupant { id: string; name: string; seed: number; action: () => void; /** What they're working on, shown over their head. */ task?: string }
+export interface RoomOccupant { id: string; name: string; seed: number; action: () => void; /** What they're working on, shown over their head. */ task?: string; /** The color of the model family they run on. */ accent?: number; /** At the desk with nothing to do until you write back. */ waiting?: boolean }
 interface OccupantSlot { position: THREE.Vector3; yaw: number }
 interface RoomFloor { group: THREE.Group; inter: RoomInteraction[]; slots: OccupantSlot[] }
 import { furnishStore, storeType, STORE_LOOK, type Poi, type StoreKit } from './stores.ts';
@@ -272,14 +272,12 @@ export function buildGenericInterior(info: BuildingInfo): GenericInterior {
 
   const colliders = new Colliders(8);
   const floorsLoaded = new Map<number, RoomFloor>();
-  const people = new Map<string, { npc: Character; inter: RoomInteraction }>();
+  const people = new Map<string, { npc: Bot; inter: RoomInteraction; waiting: () => boolean }>();
+  let roomClock = 0;
   let occupantsSignature = '';
   let occupantTick = 0;
   function clearOccupants() {
-    for (const { npc } of people.values()) {
-      npc.root.removeFromParent();
-      disposeNpc(npc);
-    }
+    for (const { npc } of people.values()) npc.dispose();
     people.clear();
   }
   function syncOccupants() {
@@ -295,17 +293,23 @@ export function buildGenericInterior(info: BuildingInfo): GenericInterior {
     clearOccupants();
     for (const [index, person] of visible.entries()) {
       const slot = slots[index];
-      const npc = makeNpc(0x4f5b61, 0x88654f, { role: 'agent', seed: person.seed });
+      // The agents are small bots: asleep on the bed, or up on a chair (near its front edge, to reach the desk).
+      const npc = makeBot({ accent: person.accent ?? botAccent(person.name), seed: person.seed, name: person.name });
       npc.root.position.copy(slot.position);
       npc.root.rotation.y = slot.yaw;
       if (occupants.kind === 'sleeping') {
-        if (npc.life) npc.life.away = true;
+        npc.asleep = true;
+        npc.root.position.y += .08;
         npc.root.rotateX(-Math.PI / 2);
-        npc.mixer.update(.02);
+      } else {
+        const lean = occupants.kind === 'working' ? .3 : .2;
+        npc.seated = true;
+        npc.root.position.x += Math.sin(slot.yaw) * lean;
+        npc.root.position.z += Math.cos(slot.yaw) * lean;
+        npc.root.position.y += .61;
       }
-      if (occupants.kind === 'meeting') npc.gesture('agree');
       scene.add(npc.root);
-      people.set(person.id, { npc, inter: {
+      people.set(person.id, { npc, waiting: () => !!occupants.list().find((o) => o.id === person.id)?.waiting, inter: {
         id: `room-agent:${person.id}`, position: slot.position, radius: 3.2, weight: 0.55,
         label: occupants.kind === 'sleeping' ? `Check on ${person.name}` : `Talk to ${person.name}`,
         sub: occupants.kind === 'sleeping' ? 'Sleeping' : occupants.kind === 'meeting' ? 'Project meetup' : person.task ?? 'At work', action: person.action,
@@ -1059,9 +1063,24 @@ export function buildGenericInterior(info: BuildingInfo): GenericInterior {
       const f = Math.max(0, Math.min(floors - 1, Math.floor((p.position.y + 0.8) / H)));
       if (f !== cur) setFloor(f);
       if (info.occupants) {
-        if (info.occupants.kind !== 'sleeping') for (const { npc } of people.values()) npc.mixer.update(dt);
+        roomClock += dt;
+        const speaker = Math.floor(roomClock / 3.2) % Math.max(1, people.size);
+        let seat = 0;
+        for (const { npc } of people.values()) {
+          if (info.occupants.kind === 'meeting') { npc.talking = seat === speaker; npc.listening = !npc.talking; }
+          seat++;
+          npc.update(dt);
+        }
         occupantTick -= dt;
-        if (occupantTick <= 0) { occupantTick = .5; syncOccupants(); }
+        if (occupantTick <= 0) {
+          occupantTick = .5;
+          syncOccupants();
+          if (info.occupants.kind === 'working') for (const person of people.values()) {
+            const waiting = person.waiting();
+            person.npc.typing = !waiting;
+            person.npc.signal = waiting ? 'wait' : 'work';
+          }
+        }
       }
     },
     interactions() { return [...(floorsLoaded.get(cur)?.inter ?? []), ...Array.from(people.values(), (person) => person.inter)]; },
