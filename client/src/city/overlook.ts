@@ -14,13 +14,9 @@ export interface MapSpot { point: THREE.Vector3; site: Site | null }
 export interface MapCard { title: string; sub: string; chat: boolean }
 
 interface ViewActions {
-  toggle(): void;
-  perspective(): void;
   meet(resident: ResidentInfo): void;
   walk(resident: ResidentInfo): void;
   details(resident: ResidentInfo): void;
-  /** The inbox of work that needs you. Left out where there is none (the web demo). */
-  inbox?(): void;
   meetup(resident: ResidentInfo, kind: MeetupKind): void;
   /** Project buildings that can be picked on the map. */
   sites(): Iterable<Site>;
@@ -36,7 +32,7 @@ interface ViewActions {
 const NEAR = 33, FAR = 1900;
 /** The resting camera: looking north-west, tilted so every building shows two walls and its roof. */
 const TURN = -0.55, TILT = 0.9;
-const HINT_KEY = 'ow.map.hint', ROSTER_KEY = 'ow.map.roster';
+const HINT_KEY = 'ow.map.hint';
 
 export class CityOverlook {
   active = false;
@@ -65,8 +61,6 @@ export class CityOverlook {
   private autoIndex = 0;
   private rewindAt: number | null = null;
   playing = false;
-  private readonly inbox: HTMLButtonElement;
-  private readonly whole: HTMLButtonElement;
   private readonly director: HTMLButtonElement;
   private readonly history: HTMLElement;
   private readonly range: HTMLInputElement;
@@ -75,8 +69,6 @@ export class CityOverlook {
   private eventsSignature = '';
   private readonly section: HTMLElement;
   private readonly fold: HTMLButtonElement;
-  private readonly launch: HTMLButtonElement;
-  private readonly eye: HTMLButtonElement;
   private readonly list: HTMLElement;
   private readonly selectedCard: HTMLElement;
   private readonly mode: HTMLElement;
@@ -97,34 +89,14 @@ export class CityOverlook {
   constructor(private camera: THREE.PerspectiveCamera, private canvas: HTMLCanvasElement, private input: Input,
     private world: PlayerWorld, private timeline: CityTimeline, actions: ViewActions, private hasResidents = true) {
     const host = document.getElementById('hud')!;
-    const controls = document.createElement('div');
-    controls.className = 'city-view-switch';
-    const button = (text: string, act: () => void) => {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'city-view-button';
-      b.textContent = text;
-      b.addEventListener('click', act);
-      return b;
-    };
-    this.launch = button('City view', actions.toggle);
-    this.launch.setAttribute('aria-pressed', 'false');
-    this.eye = button('First person', actions.perspective);
-    this.eye.hidden = true;
-    this.whole = button('Whole city', () => this.home());
-    this.whole.hidden = true;
-    this.inbox = button('Inbox', () => actions.inbox?.());
-    this.inbox.hidden = !actions.inbox;
-    controls.append(this.eye, this.whole, this.launch, this.inbox);
-    host.append(controls);
 
     this.section = document.createElement('aside');
     this.section.className = 'city-view-roster';
     this.section.setAttribute('aria-label', 'City residents');
     this.section.hidden = true;
     this.section.innerHTML = `
-      <header><div><h2>City Residents</h2><p class="city-view-mode"></p></div><button type="button" class="city-view-fold" aria-expanded="false">Show</button></header>
-      <div class="city-view-body" hidden>
+      <header><div><h2>City Residents</h2><p class="city-view-mode"></p></div><button type="button" class="city-view-fold">Close</button></header>
+      <div class="city-view-body">
       <div class="city-view-tools" aria-label="Camera controls">
         <button type="button" aria-label="Zoom in" data-camera="in">+</button>
         <button type="button" aria-label="Zoom out" data-camera="out">−</button>
@@ -157,8 +129,7 @@ export class CityOverlook {
     this.playback = this.history.querySelector('[data-play]')!;
     this.recentEvents = this.history.querySelector('.city-view-events')!;
     this.fold = this.section.querySelector('.city-view-fold')!;
-    this.fold.addEventListener('click', () => this.setFolded(this.fold.getAttribute('aria-expanded') === 'true'));
-    this.setFolded(localStorage.getItem(ROSTER_KEY) !== 'open', false);
+    this.fold.addEventListener('click', () => this.setFolded(true));
     this.director.addEventListener('click', () => {
       this.setAuto(!this.auto);
       if (this.auto) this.live();
@@ -289,23 +260,32 @@ export class CityOverlook {
   }
   private readonly actions: ViewActions;
 
-  setAttention(count: number) {
-    const label = count ? `Inbox (${count})` : 'Inbox';
-    if (this.inbox.textContent !== label) this.inbox.textContent = label;
-  }
-
   /** The way the map camera faces, as a walking direction (for landing the way you were looking). */
   get heading() { return this.azimuth + Math.PI; }
   /** How far from the center there is something to see, in meters. */
   get reach() { return this.distance * 1.15; }
 
-  private setFolded(folded: boolean, remember = true) {
-    this.fold.setAttribute('aria-expanded', String(!folded));
-    this.fold.textContent = folded ? 'Show' : 'Hide';
-    this.section.querySelector<HTMLElement>('.city-view-body')!.hidden = folded;
-    this.section.classList.toggle('folded', folded);
-    if (remember) localStorage.setItem(ROSTER_KEY, folded ? 'folded' : 'open');
+  /** The residents list is put away until asked for (from the chat, or by picking someone on the map). */
+  private folded = true;
+  private setFolded(folded: boolean) {
+    this.folded = folded;
+    this.section.hidden = folded || !this.active || !this.hasResidents;
   }
+  /** Who lives here, what they are doing, the camera that follows them and the city's timeline. */
+  showResidents() {
+    if (!this.active || !this.hasResidents) return false;
+    this.setFolded(false);
+    this.lastRoster = '';
+    return true;
+  }
+  get hasRoster() { return this.hasResidents; }
+
+  /**
+   * How far out the camera may pull. It stays under `ceiling` (the cloud base, less a margin): from inside
+   * the cloud layer the city is a white page.
+   */
+  ceiling = 860;
+  private get far() { return Math.min(FAR, this.ceiling / Math.max(.3, Math.sin(this.incline))); }
 
   private setAuto(on: boolean) {
     this.auto = on;
@@ -347,16 +327,6 @@ export class CityOverlook {
     this.recentEvents.replaceChildren(...rows);
   }
 
-  setAvailable(enabled: boolean, firstPerson: boolean) {
-    this.launch.hidden = !enabled && !this.active;
-    this.eye.hidden = this.active || !enabled;
-    const label = firstPerson ? 'Third person' : 'First person';
-    if (this.eye.textContent !== label) {
-      this.eye.textContent = label;
-      this.eye.setAttribute('aria-pressed', String(firstPerson));
-    }
-  }
-
   /**
    * Open the map on `home` (you, in the middle), far enough out to see everything within `reach` meters.
    * The camera rises out of the street you were standing in.
@@ -370,7 +340,7 @@ export class CityOverlook {
     this.center.copy(home);
     this.goal.copy(home);
     this.selected = null;
-    this.fit = THREE.MathUtils.clamp(reach * 1.5, 240, FAR);
+    this.fit = THREE.MathUtils.clamp(reach * 1.5, 240, this.far);
     this.limit = THREE.MathUtils.clamp(reach * 1.6, 900, 4000);
     this.azimuth = TURN;
     this.incline = TILT;
@@ -381,10 +351,7 @@ export class CityOverlook {
     this.pointers.clear();
     this.press = null;
     this.pickNothing();
-    this.launch.textContent = 'Street view';
-    this.launch.setAttribute('aria-pressed', 'true');
-    this.launch.focus({ preventScroll: true });
-    this.section.hidden = !this.hasResidents;
+    this.setFolded(true);
     this.updateTimer = 0;
     this.lastRoster = '';
     this.canvas.style.touchAction = 'none';
@@ -402,10 +369,7 @@ export class CityOverlook {
     this.active = false;
     this.input.allowPointerLock = true;
     this.input.consumeMouse();
-    this.launch.textContent = 'City view';
-    this.launch.setAttribute('aria-pressed', 'false');
     this.section.hidden = true;
-    this.whole.hidden = true;
     this.hint.hidden = true;
     this.pickNothing();
     this.pointers.clear();
@@ -455,7 +419,7 @@ export class CityOverlook {
 
   /** Zoom by a factor, keeping the ground under the cursor (when given) where it is on screen. */
   private zoomBy(multiplier: number, clientX?: number, clientY?: number) {
-    const next = THREE.MathUtils.clamp(this.zoom * multiplier, NEAR, FAR);
+    const next = THREE.MathUtils.clamp(this.zoom * multiplier, NEAR, this.far);
     const factor = next / this.zoom;
     this.zoom = next;
     this.rate = 7;
@@ -648,6 +612,8 @@ export class CityOverlook {
       this.center.z += (this.goal.z - this.center.z) * tau;
       this.center.y = this.world.groundY(this.center.x, this.center.z) + 8;
     }
+    // Tilting toward straight down raises the camera: it gives way before it reaches the clouds.
+    if (this.zoom > this.far) this.zoom = this.far;
     this.distance = THREE.MathUtils.lerp(this.distance, this.zoom, tau);
     // Once a rise or a glide has settled, the camera answers the hand directly again.
     if (!this.diving && Math.abs(this.distance - this.zoom) < this.zoom * .03) this.rate = 7;
@@ -666,9 +632,6 @@ export class CityOverlook {
     this.camera.lookAt(this.cameraLook);
     this.camera.updateMatrixWorld();
     this.placeCard();
-    const away = Math.hypot(this.goal.x - this.origin.x, this.goal.z - this.origin.z) > this.fit * .12
-      || Math.abs(this.zoom - this.fit) > this.fit * .12 || !!this.selected;
-    if (this.whole.hidden === away) this.whole.hidden = !away;
     this.updateTimer -= dt;
     if (this.updateTimer <= 0) {
       this.updateTimer = .3;
@@ -694,7 +657,7 @@ export class CityOverlook {
     this.selectedCard.replaceChildren();
     if (selected && this.rewindAt === null) {
       // Someone picked on the map shows up here too, so their actions are in reach.
-      if (this.section.classList.contains('folded')) this.setFolded(false, false);
+      if (this.folded) this.setFolded(false);
       const title = document.createElement('p');
       title.textContent = selected.title;
       this.selectedCard.append(title);

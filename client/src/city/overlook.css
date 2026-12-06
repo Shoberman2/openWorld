@@ -1,13 +1,4 @@
-.city-view-switch {
-  position: absolute;
-  top: 17px;
-  right: 17px;
-  display: flex;
-  gap: 7px;
-  z-index: 2;
-  pointer-events: auto;
-}
-.city-view-button, .city-view-tools button, .city-view-feature button {
+.city-view-tools button, .city-view-feature button {
   border: 0;
   border-radius: 999px;
   background: #faf9f4;
@@ -20,8 +11,8 @@
   min-height: 44px;
   cursor: pointer;
 }
-.city-view-button:hover, .city-view-tools button:hover, .city-view-feature button:hover { background: #e9e7df; }
-.city-view-button:focus-visible, .city-view-roster button:focus-visible { outline: 2px solid #d2925f; outline-offset: 2px; }
+.city-view-tools button:hover, .city-view-feature button:hover { background: #e9e7df; }
+.city-view-roster button:focus-visible { outline: 2px solid #d2925f; outline-offset: 2px; }
 .city-view-roster {
   position: absolute;
   top: 76px;
@@ -60,13 +51,12 @@
 }
 .city-view-list > button[aria-pressed="true"] { background: #46513e; }
 .city-view-list small { display: block; margin-top: 3px; color: #d0d2c7; }
-.city-view-roster [hidden], .city-view-roster[hidden], .city-view-switch [hidden] { display: none; }
+.city-view-roster [hidden], .city-view-roster[hidden] { display: none; }
 body.overlooking-city #click-to-look, body.overlooking-city #prompt { visibility: hidden; }
 body.overlooking-city #hud .ow-tp-btn, body.overlooking-city .ow-look { display: none; }
 .resident-label small, .resident-home small { color: #ddddd0; }
 @media (max-width: 660px) {
   .city-view-roster { top: auto; bottom: 115px; max-height: 36dvh; padding: 12px; }
-  .city-view-switch { top: 69px; }
 }
 .city-director button[aria-pressed="true"], .city-view-events button:hover { background: #cddac6; color: #171c16; }
 .city-view-history { display: grid; gap: 7px; }
@@ -94,8 +84,6 @@ body.overlooking-city #hud .ow-tp-btn, body.overlooking-city .ow-look { display:
 body.overlooking-city #game { cursor: grab; }
 body.overlooking-city #game:active { cursor: grabbing; }
 .city-view-roster header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
-.city-view-roster.folded { padding: 13px 13px 13px 17px; gap: 0; }
-.city-view-roster.folded h2 { font-size: 17px; margin: 0 0 1px; }
 .city-view-body { display: flex; flex-direction: column; gap: 12px; }
 .city-view-fold {
   flex: none; border: 0; border-radius: 999px; min-height: 44px; padding: 0 16px; background: #252d25; color: #f5f3ec;

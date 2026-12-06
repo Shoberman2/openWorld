@@ -1,0 +1,59 @@
+{
+  "name": "openworld-desktop",
+  "productName": "OpenWorld",
+  "version": "1.0.0",
+  "private": true,
+  "description": "OpenWorld as a desktop app: the city, the chat and your own models in one window.",
+  "author": "OpenWorld contributors",
+  "license": "MIT",
+  "homepage": "https://github.com/Shoberman2/openWorld",
+  "main": "main.cjs",
+  "scripts": {
+    "stage": "node build.mjs",
+    "start": "node build.mjs && electron .",
+    "dist": "node build.mjs && electron-builder --mac --publish never"
+  },
+  "devDependencies": {
+    "electron": "44.9.3",
+    "electron-builder": "26.15.6",
+    "esbuild": "0.28.2"
+  },
+  "build": {
+    "appId": "io.github.shoberman2.openworld",
+    "productName": "OpenWorld",
+    "directories": {
+      "output": "release",
+      "buildResources": "resources"
+    },
+    "files": [
+      "main.cjs",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "app",
+        "to": "openworld"
+      }
+    ],
+    "mac": {
+      "category": "public.app-category.developer-tools",
+      "icon": "resources/icon.icns",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "OpenWorld-${version}-mac-${arch}.${ext}"
+    },
+    "dmg": {
+      "sign": false
+    }
+  }
+}

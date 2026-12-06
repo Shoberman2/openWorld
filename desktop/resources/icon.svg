@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs><filter id="s" x="-10%" y="-10%" width="120%" height="124%"><feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#14140F" flood-opacity=".22"/></filter>
+  <clipPath id="c"><rect x="100" y="100" width="824" height="824" rx="186"/></clipPath></defs>
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="#FFFFFF" filter="url(#s)"/>
+  <g clip-path="url(#c)">
+    <polygon points="512,560 960,784 512,1008 64,784" fill="#F1F0EC"/>
+    <polygon points="272,268 404,334.0 404,706.0 272,640" fill="#1A1A18"/><polygon points="536,268 404,334.0 404,706.0 536,640" fill="#45433E"/><polygon points="404,202.0 536,268 404,334.0 272,268" fill="#DCDBD5"/><polygon points="536,386 648,442.0 648,656.0 536,600" fill="#1A1A18"/><polygon points="760,386 648,442.0 648,656.0 760,600" fill="#45433E"/><polygon points="648,330.0 760,386 648,442.0 536,386" fill="#DCDBD5"/><polygon points="426,644 552,707.0 552,835.0 426,772" fill="#1A1A18"/><polygon points="678,644 552,707.0 552,835.0 678,772" fill="#45433E"/><polygon points="552,581.0 678,644 552,707.0 426,644" fill="#DCDBD5"/>
+    <circle cx="404" cy="268" r="30" fill="#FFFFFF"/><circle cx="404" cy="268" r="20" fill="#1F9D5B"/>
+  </g>
+</svg>

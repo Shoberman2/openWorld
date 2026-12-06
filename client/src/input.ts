@@ -34,7 +34,7 @@ export class Input {
       }
       if (isTyping(e)) return;
       if (e.code === 'Tab' && !this.allowPointerLock && e.target instanceof Element
-        && e.target.closest('.city-view-switch, .city-view-roster, .panel')) return;
+        && e.target.closest('.city-view-roster, .panel')) return;
       const code = keymap.translate(e.code);
       if (e.code === 'Tab' || code === 'Tab') e.preventDefault();
       if (!code) return;

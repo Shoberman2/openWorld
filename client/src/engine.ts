@@ -462,6 +462,8 @@ export class DayNight {
     this.apply(true);
   }
 
+  /** Meters the view must stay readable across (the city map, seen from above). 0: the weather as it is. */
+  clearTo = 0;
   get night() { return shared.uNight.value; }
 
   /** The skyline profile changed (you moved): rebake the reflections soon. */
@@ -526,13 +528,16 @@ export class DayNight {
     const thick = 1 + w.fog / (1 + Math.max(0, cam.position.y) / 300);
     // From a shuttle at 9 km the haze thins out a lot more (you see the coast 50 km off), not just a bit.
     const up = Math.max(0, cam.position.y);
-    (this.scene.fog as THREE.FogExp2).density = this.look.fogDensity * FOG_K * thick / (1 + up / 1400 + (up / 2500) ** 2);
+    let density = this.look.fogDensity * FOG_K * thick / (1 + up / 1400 + (up / 2500) ** 2);
+    // Someone is looking across `clearTo` meters on purpose (the city map): the air stays clear that far.
+    if (this.clearTo > 0) density = Math.min(density, 0.4 / this.clearTo);
+    (this.scene.fog as THREE.FogExp2).density = density;
     // Ground fog: mist lying in the streets on calm mornings (the towers rise out of it), and real fog.
     const at = this.engine.atmo, hr = this.hour;
     const morning = THREE.MathUtils.smoothstep(hr, 4.5, 6.2) * (1 - THREE.MathUtils.smoothstep(hr, 8.3, 10.5));
     const calm = THREE.MathUtils.clamp(1 - (w.windSpeed - 10) / 25, 0, 1);
     const foggy = Math.min(1, w.fog / 110);
-    at.ground = (0.006 * morning * calm * this.mist + foggy * 0.01) * (1 - w.dust * 0.5);
+    at.ground = (0.006 * morning * calm * this.mist + foggy * 0.01) * (1 - w.dust * 0.5) * (this.clearTo > 0 ? 0.3 : 1);
     at.groundH = 20 + foggy * 45;
     at.fogDensity = (this.scene.fog as THREE.FogExp2).density;
     this.dome.mesh.position.copy(cam.position);

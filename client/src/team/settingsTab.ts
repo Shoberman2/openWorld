@@ -100,7 +100,7 @@ export function teamTab(page: HTMLElement) {
     if (t.dataset.host !== undefined) void run(async () => { adopt(await teamApi.host(field('name') || undefined)); track('team_hosted', {}); note = { ok: true, text: 'Your team is up. Copy an invite and send it to a teammate.' }; });
     else if (t.dataset.copy !== undefined) {
       const i = Number(t.dataset.copy), v = st?.invites[i];
-      if (v) void copyText(v.url).then((ok) => { copied = ok ? i : -1; note = ok ? null : { ok: false, text: "Couldn't copy. Select the invite on the phone's Team app instead." }; render(); setTimeout(() => { copied = -1; render(); }, 2000); });
+      if (v) void copyText(v.url).then((ok) => { copied = ok ? i : -1; note = ok ? null : { ok: false, text: "Couldn't copy the invite. Click this window once and try again." }; render(); setTimeout(() => { copied = -1; render(); }, 2000); });
     } else if (t.dataset.share) {
       const k = t.dataset.share as 'shareLocation' | 'shareWork' | 'sharePrivate';
       void run(async () => { adopt(await teamApi.settings({ [k]: t.getAttribute('aria-checked') !== 'true' })); });

@@ -99,6 +99,7 @@ body.photo-mode .ow-chat, body.settings-open .ow-chat { visibility: hidden; }
 .owc-row.unread .owc-row-main { font-weight: 700; }
 .owc-row-sub { grid-column: 2; color: var(--c-ink-2); font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .owc-more { display: flex; flex-wrap: wrap; gap: 0 6px; margin: 20px 0 0 -10px; }
+.owc-more + .owc-more { margin-top: 0; }
 .owc-setup { margin-top: 8px; padding: 14px 16px; border-radius: 16px; background: var(--c-dim); }
 .owc-setup p { margin: 0 0 6px; }
 .owc-setup .owc-link { margin-left: -10px; text-decoration: underline; text-underline-offset: 3px; }
@@ -251,27 +252,25 @@ body.has-chat { --ow-chat-w: 350px; }
 body.chat-open { --ow-chat-w: 470px; }
 body.chat-open.chat-wide { --ow-chat-w: min(770px, calc(100vw - 22px)); }
 /* The view buttons sit under the chat bar (beside it they would cover the compass), and step left of the open panel. */
-body.has-chat .city-view-switch { top: 78px; }
-body.chat-open .city-view-switch, body.chat-open .city-view-roster { right: calc(17px + var(--ow-chat-w)); }
+body.chat-open .city-view-roster { right: calc(17px + var(--ow-chat-w)); }
 @media (min-width: 661px) {
-  body.has-chat .city-view-roster { top: 134px; max-height: min(520px, calc(100vh - 213px)); }
+  body.has-chat .city-view-roster { top: 78px; max-height: min(520px, calc(100vh - 157px)); }
 }
-body.has-chat #hud.ow-earth-hud #toasts { top: 132px; }
+body.has-chat #hud.ow-earth-hud #toasts { top: 78px; }
 body.chat-open #hud.ow-earth-hud #toasts { right: calc(16px + var(--ow-chat-w)); }
 /* With the panel open, the compass and the caption under it center on the part of the city still showing, and
    the view buttons take the row below so a long building name never runs under them. */
 @media (min-width: 701px) {
   body.chat-open .ow-cwrap, body.chat-open .ow-look, body.chat-open #click-to-look { left: calc((100% - var(--ow-chat-w) - 16px) / 2); }
-  body.chat-open .city-view-switch { top: 126px; }
-  body.chat-open .city-view-roster { top: 182px; max-height: min(520px, calc(100vh - 261px)); }
-  body.chat-open #hud.ow-earth-hud #toasts { top: 180px; }
+  body.chat-open .city-view-roster { top: 16px; max-height: min(520px, calc(100vh - 95px)); }
+  body.chat-open #hud.ow-earth-hud #toasts { top: 16px; }
 }
 /* Too narrow for the buttons beside the panel: they come back when it closes. */
 @media (min-width: 701px) and (max-width: 960px) {
-  body.chat-open .city-view-switch, body.chat-open .city-view-roster { visibility: hidden; }
+  body.chat-open .city-view-roster { visibility: hidden; }
 }
 /* The wide panel is for reading: what sits beside it waits until it narrows again. */
-body.chat-open.chat-wide .city-view-switch, body.chat-open.chat-wide .city-view-roster { visibility: hidden; }
+body.chat-open.chat-wide .city-view-roster { visibility: hidden; }
 /* On the map the roster has that corner: notes go bottom left. */
 body.overlooking-city #hud.ow-earth-hud #toasts { top: auto; right: auto; bottom: 16px; left: 16px; align-items: flex-start; }
 @media (max-width: 660px) { body.overlooking-city #hud.ow-earth-hud #toasts { top: 128px; bottom: auto; right: 16px; } }
@@ -286,7 +285,7 @@ body.chat-open:not(.earth-mode) #minimap:not(.big) { visibility: hidden; }
   .ow-chat, .ow-chat.open { top: 8px; right: 8px; left: 8px; width: auto; }
   .ow-chat:not(.open) { left: auto; width: min(280px, calc(100vw - 16px)); }
   .owc-panel { height: calc(100vh - 16px); height: calc(100dvh - 16px); }
-  body.chat-open .city-view-switch, body.chat-open .city-view-roster { visibility: hidden; }
+  body.chat-open .city-view-roster { visibility: hidden; }
   body.chat-open #hud.ow-earth-hud #toasts { visibility: hidden; }
   /* The chat is the whole screen here: the phone tab on the left edge would sit on top of it. */
   body.chat-open #phone-tab, body.chat-open .phone-notif { visibility: hidden; }
@@ -296,3 +295,11 @@ body.chat-open:not(.earth-mode) #minimap:not(.big) { visibility: hidden; }
   .owc-dot, .owc-step.run::before, .owc-panel, .owc-pop { animation: none !important; }
   .owc-send { transition: none; }
 }
+
+/* The web demo: the bar opens a note about the app, not a chat (chat/demoDock.ts). */
+.owc-demo { height: auto; }
+.owc-demo .owc-body { padding-bottom: 26px; }
+.owc-demo .owc-empty { margin-top: 4px; }
+.owc-demo .owc-get { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 20px; }
+.owc-demo a.owc-send, .owc-demo a.owc-link { display: inline-flex; align-items: center; margin-left: 0; text-decoration: none; }
+.owc-demo a.owc-link { font-size: 16px !important; }
