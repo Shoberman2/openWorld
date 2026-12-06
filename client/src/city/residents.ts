@@ -4,8 +4,9 @@ import type { Interactions, Labels } from '../interact.ts';
 import { esc } from '../interact.ts';
 import type { Site } from '../place.ts';
 import type { PlayerWorld } from '../player.ts';
-import { disposeNpc, makeNpc, type Character } from '../characters.ts';
-import { jeepModel } from '../vehicles/models.ts';
+import type { Model } from '../vehicles/models.ts';
+import { botAccent, makeBot, type Bot } from './bot.ts';
+import { podCarModel, POD_SEAT } from './podcar.ts';
 import { commute, neighborhoodWalk, type Leg } from './commute.ts';
 import { hashStr } from './layout.ts';
 import { driveLeft } from '../earth/build/chunk.ts';
@@ -21,6 +22,8 @@ export interface CityWork {
   model?: string | null;
   assignmentId?: string;
   parentId?: string;
+  /** The last turn ended in an error: they walk home with their head down. */
+  failed?: boolean;
 }
 
 export type Phase = 'Sleeping' | 'Getting a prompt' | 'Driving to work' | 'Walking to work'
@@ -28,11 +31,14 @@ export type Phase = 'Sleeping' | 'Getting a prompt' | 'Driving to work' | 'Walki
 
 export type MeetupKind = 'cafe' | 'park' | 'office';
 interface Meetup { kind: MeetupKind; name: string; position: THREE.Vector3; handoff: boolean; project?: string }
-interface Meeting { a: Resident; b: Resident; venue: Meetup; time: number; greeting: number }
+interface Meeting { a: Resident; b: Resident; venue: Meetup; time: number; greeting: number; speaker: number }
+/** Over the door and into the seat, or back out onto the curb. */
+interface Hop { t: number; from: THREE.Vector3; to: THREE.Vector3; into: boolean; yaw0: number; yaw1: number }
 interface Resident {
   work: CityWork;
   home: AgentApartment;
-  npc: Character;
+  bot: Bot;
+  accent: number;
   position: THREE.Vector3;
   heading: number;
   phase: Phase;
@@ -44,7 +50,28 @@ interface Resident {
   rest: number;
   walks: number;
   meeting: Meeting | null;
-  car: ReturnType<typeof jeepModel> | null;
+  car: Model | null;
+  /** The car is out for this trip (parked where they'll get in, driving, or parked where they got out). */
+  carOut: boolean;
+  carPosition: THREE.Vector3;
+  carHeading: number;
+  riding: boolean;
+  hop: Hop | null;
+  speed: number;
+  steer: number;
+  roll: number;
+  pitch: number;
+  /** The way still ahead of them, drawn on the ground for the view from above, and where each leg starts in it. */
+  trail: THREE.Mesh | null;
+  trailLegs: number[];
+  /** The route's middle line (x, y, z) and which way is sideways (x, z), per point; and half the width it is drawn at now. */
+  trailLine: Float32Array | null;
+  trailWide: number;
+  /** Something that caught their eye (you, another agent passing), and for how many more seconds. */
+  look: THREE.Vector3;
+  notice: number;
+  /** Seconds until they greet anyone again. */
+  hello: number;
 }
 
 export interface ResidentInfo {
@@ -62,11 +89,18 @@ export interface ResidentInfo {
   home: AgentApartment;
   site: Site;
   position: THREE.Vector3;
+  /** Which way they face (radians from +Z toward +X). */
+  heading?: number;
 }
 
 const horizontal = (a: THREE.Vector3, b: THREE.Vector3) => Math.hypot(a.x - b.x, a.z - b.z);
 const phases = new Set<Phase>(['Getting a prompt', 'At work', 'Waiting for input', 'Sleeping', 'Meeting']);
-const carColors = [0x665f56, 0x8b5143, 0x274e61, 0x687750];
+const turnTo = (from: number, to: number) => Math.atan2(Math.sin(to - from), Math.cos(to - from));
+const SIGNAL = { prompted: 'prompt', running: 'work', waiting: 'wait', idle: 'off' } as const;
+/** How fast they go: a trot to work when there's a prompt waiting, a walk home, an amble around the block, and the car. */
+const TROT = 2.05, WALK = 1.4, AMBLE = 1, DRIVE = 8.6;
+/** A route's dashes: meters from one dash to the next, and how fast they run ahead (m/s). */
+const DASH = 7, FLOW = 3.2;
 
 export class CityResidents {
   readonly group = new THREE.Group();
@@ -93,7 +127,7 @@ export class CityResidents {
       indoors: r.phase === 'Meeting' && r.meeting?.venue.kind === 'office',
       driving: r.phase.startsWith('Driving') || (r.phase === 'Heading to meet' && r.trip[r.leg]?.mode === 'drive'),
       meetup: r.meeting?.venue,
-      home: r.home, site: r.work.site, position: r.position,
+      home: r.home, site: r.work.site, position: r.position, heading: r.heading,
     }));
   }
 
@@ -121,14 +155,16 @@ export class CityResidents {
     const nearby = ranked.filter((h) => route(h) >= 65 && route(h) < 390);
     const homes = nearby.length ? nearby : ranked;
     const home = homes[seed % Math.min(3, homes.length)];
-    const npc = makeNpc(0x4f5b61, 0x88654f, { role: 'agent', seed });
-    if (npc.life) npc.life.away = true;
-    npc.root.visible = false;
+    const accent = botAccent(work.provider, work.model);
+    const bot = makeBot({ accent, seed, name: work.name });
+    bot.root.visible = false;
     const resident: Resident = {
-      work, home, npc, destination: 'home', phase: 'Sleeping', position: home.door.clone(), heading: 0,
+      work, home, bot, accent, destination: 'home', phase: 'Sleeping', position: home.door.clone(), heading: 0,
       trip: [], leg: 0, point: 0, timer: 0, rest: 1 + seed % 28, walks: 0, meeting: null, car: null,
+      carOut: false, carPosition: new THREE.Vector3(), carHeading: 0, riding: false, hop: null, speed: 0, steer: 0, roll: 0, pitch: 0,
+      trail: null, trailLegs: [], trailLine: null, trailWide: 0, look: new THREE.Vector3(), notice: 0, hello: 0,
     };
-    this.group.add(npc.root);
+    this.group.add(bot.root);
     this.residents.set(work.id, resident);
     if (work.state !== 'idle') this.plan(resident, 'work', true);
   }
@@ -136,6 +172,9 @@ export class CityResidents {
   private updateWork(resident: Resident, work: CityWork) {
     const old = resident.work;
     resident.work = work;
+    // Switched to another model family (or renamed): a new shell in that family's color.
+    const accent = botAccent(work.provider, work.model);
+    if (accent !== resident.accent || work.name !== old.name) this.reshell(resident, accent);
     if (resident.meeting && (work.state !== 'running' || work.site !== old.site || work.assignmentId !== old.assignmentId)) {
       this.endMeeting(resident.meeting, resident);
       this.plan(resident, work.state === 'idle' ? 'home' : 'work', work.assignmentId !== old.assignmentId, old.site);
@@ -169,6 +208,13 @@ export class CityResidents {
       : r.phase === 'At work' || r.phase === 'Waiting for input' ? previousSite.approach.clone() : r.position.clone();
     const target = destination === 'work' ? r.work.site : r.home;
     const arrival = target.door.clone().lerp(target.approach, .18);
+    // Stepping out of a door: facing the street. Leaving work, the day shows: a cheer if it went well, a droop if it didn't.
+    const leaving = r.phase === 'Sleeping' ? r.home : r.phase === 'At work' || r.phase === 'Waiting for input' ? previousSite : null;
+    const done = destination === 'home' && (r.phase === 'At work' || r.phase === 'Waiting for input');
+    if (leaving) r.heading = Math.atan2(leaving.approach.x - leaving.door.x, leaving.approach.z - leaving.door.z);
+    this.unseat(r);
+    r.hop = null;
+    r.speed = 0;
     r.position.copy(from);
     r.destination = destination;
     r.trip = commute(this.earth.roadNetwork(), from, target.approach.clone(), driveLeft(this.earth.country),
@@ -176,10 +222,206 @@ export class CityResidents {
     r.trip.push({ mode: 'walk', points: [target.approach, arrival] });
     r.leg = 0;
     r.point = 0;
-    r.timer = prompted ? 1.7 + (hashStr(r.work.id) % 7) / 4 : .6;
+    r.timer = prompted ? 1.7 + (hashStr(r.work.id) % 7) / 4 : done ? 1 : .6;
     r.phase = prompted ? 'Getting a prompt' : destination === 'home' ? 'Heading home' : 'Walking to work';
-    r.npc.play('idle');
+    r.bot.reading = prompted;
+    r.bot.feeling = destination === 'home' ? (r.work.failed ? 'down' : done ? 'glad' : 'calm') : 'calm';
+    if (done && !r.work.failed) r.bot.cheer();
+    this.parkFor(r);
+    this.drawTrail(r);
     if (this.motion.matches) this.finish(r);
+  }
+
+  private trailMats = new Map<number, THREE.MeshBasicMaterial>();
+  private behindMats = new Map<number, THREE.MeshBasicMaterial>();
+  /** Every route is drawn with the same dashes, which run toward where the agent is headed. From far off they close up into a line. */
+  private dashes = (() => {
+    const texture = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 0]), 4, 1, THREE.RGBAFormat);
+    texture.wrapS = THREE.RepeatWrapping;
+    texture.magFilter = THREE.LinearFilter;
+    texture.minFilter = THREE.LinearMipmapLinearFilter;
+    texture.generateMipmaps = true;
+    texture.needsUpdate = true;
+    return texture;
+  })();
+
+  /** The route's two materials in an agent's color: the line itself, and the same line where a building hides it. */
+  private trailMat(accent: number, behind: boolean) {
+    const mats = behind ? this.behindMats : this.trailMats;
+    let material = mats.get(accent);
+    if (!material) {
+      // Bright enough to read on asphalt, whatever the color (graphite would vanish).
+      const color = new THREE.Color(accent), hsl = { h: 0, s: 0, l: 0 };
+      color.getHSL(hsl);
+      color.setHSL(hsl.h, Math.min(1, hsl.s * 1.15), Math.max(hsl.l, .58));
+      material = new THREE.MeshBasicMaterial({ color, map: this.dashes, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide,
+        depthFunc: behind ? THREE.GreaterDepth : THREE.LessEqualDepth });
+      mats.set(accent, material);
+    }
+    return material;
+  }
+
+  private dropTrail(r: Resident) {
+    if (!r.trail) return;
+    r.trail.removeFromParent();
+    r.trail.geometry.dispose();
+    r.trail = null;
+    r.trailLine = null;
+  }
+
+  /** A line of dashes in their color along the streets they are about to take: from above you can see who is headed where. */
+  private drawTrail(r: Resident) {
+    this.dropTrail(r);
+    const points: THREE.Vector3[] = [];
+    r.trailLegs = r.trip.map((leg) => { const at = points.length; points.push(...leg.points); return at; });
+    if (points.length < 2) return;
+    const line = new Float32Array(points.length * 5), uv = new Float32Array(points.length * 4), index: number[] = [];
+    let sx = 1, sz = 0, along = 0;
+    for (const [i, p] of points.entries()) {
+      const a = points[Math.max(0, i - 1)], b = points[Math.min(points.length - 1, i + 1)];
+      const dx = b.x - a.x, dz = b.z - a.z, d = Math.hypot(dx, dz);
+      if (d > .05) { sx = dz / d; sz = -dx / d; }
+      if (i) along += Math.hypot(p.x - points[i - 1].x, p.z - points[i - 1].z);
+      line.set([p.x, Math.max(p.y, this.world.groundY(p.x, p.z)) + .32, p.z, sx, sz], i * 5);
+      uv.set([along / DASH, 0, along / DASH, 1], i * 4);
+      if (i) index.push(i * 2 - 2, i * 2, i * 2 - 1, i * 2 - 1, i * 2, i * 2 + 1);
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(points.length * 6), 3));
+    geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    geometry.setIndex(index);
+    r.trailLine = line;
+    r.trailWide = 0;
+    r.trail = new THREE.Mesh(geometry, this.trailMat(r.accent, false));
+    r.trail.visible = false;
+    r.trail.frustumCulled = false;
+    r.trail.renderOrder = 1;
+    // The same line again where a building hides it, faint: the way reads from above even between towers.
+    const behind = new THREE.Mesh(geometry, this.trailMat(r.accent, true));
+    behind.frustumCulled = false;
+    behind.renderOrder = 1;
+    r.trail.add(behind);
+    this.group.add(r.trail);
+  }
+
+  /** The line is as wide as the view needs: a lane's width up close, wider from high above so it does not thin out to nothing. */
+  private widenTrail(r: Resident, wide: number) {
+    if (!r.trail || !r.trailLine || Math.abs(wide - r.trailWide) < .06) return;
+    r.trailWide = wide;
+    const line = r.trailLine, position = r.trail.geometry.getAttribute('position') as THREE.BufferAttribute, out = position.array as Float32Array;
+    for (let i = 0, n = line.length / 5; i < n; i++) {
+      const x = line[i * 5], y = line[i * 5 + 1], z = line[i * 5 + 2], sx = line[i * 5 + 3] * wide, sz = line[i * 5 + 4] * wide;
+      out[i * 6] = x - sx; out[i * 6 + 1] = y; out[i * 6 + 2] = z - sz;
+      out[i * 6 + 3] = x + sx; out[i * 6 + 4] = y; out[i * 6 + 5] = z + sz;
+    }
+    position.needsUpdate = true;
+  }
+
+  /** The car for this trip waits at the curb where they will get in (no car when the whole way is on foot). */
+  private parkFor(r: Resident) {
+    const drive = r.trip.find((leg, i) => i >= r.leg && leg.mode === 'drive' && leg.points.length > 1);
+    r.carOut = !!drive;
+    r.roll = r.pitch = r.steer = 0;
+    if (!drive) return;
+    const [a, b] = drive.points;
+    r.carPosition.copy(a);
+    r.carHeading = Math.atan2(b.x - a.x, b.z - a.z);
+    if (!r.car) {
+      r.car = podCarModel(new THREE.Color(r.accent).offsetHSL(0, 0, ((hashStr(r.work.id) >>> 4) % 5 - 2) * .03).getHex(), !driveLeft(this.earth.country));
+      r.car.group.visible = false;
+      this.group.add(r.car.group);
+    }
+  }
+
+  private seat() {
+    return new THREE.Vector3(driveLeft(this.earth.country) ? -POD_SEAT.x : POD_SEAT.x, POD_SEAT.y, POD_SEAT.z);
+  }
+
+  private placeCar(r: Resident, big = 1) {
+    if (!r.car) return;
+    r.car.group.position.copy(r.carPosition);
+    r.car.group.rotation.set(r.pitch, r.carHeading, r.roll, 'YXZ');
+    r.car.group.scale.setScalar(big);
+  }
+
+  /** A hop over the door and into the seat. */
+  private hopIn(r: Resident) {
+    if (!r.carOut || !r.car) { r.carOut = true; r.carPosition.copy(r.trip[r.leg].points[0]); this.parkFor(r); }
+    this.placeCar(r);
+    r.car!.group.updateMatrixWorld(true);
+    r.hop = { t: 0, from: r.position.clone(), to: r.car!.group.localToWorld(this.seat()), into: true, yaw0: r.heading, yaw1: r.carHeading };
+    r.riding = true;
+    r.speed = 0;
+  }
+
+  /** And back out onto the curb, leaving the car where it stopped. */
+  private hopOut(r: Resident, to: THREE.Vector3) {
+    const from = r.bot.root.getWorldPosition(new THREE.Vector3());
+    this.unseat(r);
+    r.carPosition.copy(r.position);
+    r.carHeading = r.heading;
+    const land = to.clone();
+    land.y = this.world.support?.(land.x, land.z, this.world.groundY(land.x, land.z) + .3) ?? this.world.groundY(land.x, land.z);
+    r.hop = { t: 0, from, to: land, into: false, yaw0: r.heading, yaw1: Math.atan2(land.x - from.x, land.z - from.z) };
+    r.speed = 0;
+  }
+
+  private unseat(r: Resident) {
+    r.riding = false;
+    r.bot.seated = false;
+    r.bot.steer = 0;
+    if (r.bot.root.parent !== this.group) {
+      this.group.add(r.bot.root);
+      r.bot.root.position.copy(r.position);
+      r.bot.root.rotation.set(0, r.heading, 0);
+    }
+  }
+
+  private hopStep(r: Resident, dt: number) {
+    const h = r.hop!, root = r.bot.root;
+    h.t = Math.min(1, h.t + dt / .5);
+    const e = h.t * h.t * (3 - 2 * h.t);
+    root.position.lerpVectors(h.from, h.to, e);
+    root.position.y += Math.sin(Math.PI * h.t) * .3;
+    root.rotation.y = h.yaw0 + turnTo(h.yaw0, h.yaw1) * e;
+    r.speed = 0;
+    // Legs tuck halfway over.
+    if (h.into) r.bot.seated = h.t > .45;
+    else r.position.copy(root.position).setY(h.to.y);
+    if (h.t < 1) return;
+    r.hop = null;
+    if (h.into) {
+      r.heading = r.carHeading;
+      r.car!.group.add(root);
+      root.position.copy(this.seat());
+      root.rotation.set(0, 0, 0);
+      root.scale.setScalar(1);
+    } else r.heading = h.yaw1;
+  }
+
+  private reshell(r: Resident, accent: number) {
+    const old = r.bot, parent = old.root.parent ?? this.group;
+    const bot = makeBot({ accent, seed: hashStr(r.work.id), name: r.work.name });
+    bot.root.position.copy(old.root.position);
+    bot.root.rotation.copy(old.root.rotation);
+    bot.root.visible = old.root.visible;
+    bot.seated = old.seated;
+    bot.feeling = old.feeling;
+    parent.add(bot.root);
+    old.dispose();
+    r.bot = bot;
+    r.accent = accent;
+    if (r.car) { r.car.group.removeFromParent(); r.car.dispose(); r.car = null; if (r.riding) { this.unseat(r); r.hop = null; } if (r.carOut) this.parkFor(r); }
+  }
+
+  /** You picked them out (on the map, say): they look up at where you are watching from and wave. */
+  notice(id: string, eye: THREE.Vector3) {
+    const r = this.residents.get(id);
+    if (!r || !r.bot.root.visible) return;
+    r.look.copy(eye);
+    r.notice = 2.6;
+    r.hello = 12;
+    r.bot.wave(1.7);
   }
 
   startWalk(id: string) {
@@ -206,6 +448,11 @@ export class CityResidents {
     }
     r.destination = 'stroll';
     r.phase = 'Walking around';
+    r.bot.feeling = 'calm';
+    r.carOut = false;
+    r.speed = 0;
+    this.dropTrail(r);
+    r.heading = Math.atan2(r.home.approach.x - r.home.door.x, r.home.approach.z - r.home.door.z);
     r.position.copy(door);
     r.trip = [{ mode: 'walk', points: [door, ...loop.points, door] }];
     r.leg = 0;
@@ -248,7 +495,7 @@ export class CityResidents {
         return commute(this.earth.roadNetwork(), from, to, driveLeft(this.earth.country), this.clearBetween(from, to));
       });
       if (trips.some((trip) => !trip.length)) continue;
-      const meeting: Meeting = { a, b, venue, time: 12, greeting: 0 };
+      const meeting: Meeting = { a, b, venue, time: 12, greeting: 0, speaker: 0 };
       this.meetings.add(meeting);
       for (const [i, r] of [a, b].entries()) {
         r.meeting = meeting;
@@ -258,7 +505,12 @@ export class CityResidents {
         r.leg = 0;
         r.point = 0;
         r.timer = i * .55;
+        r.speed = 0;
+        r.bot.feeling = 'calm';
         r.position.copy(trips[i][0].points[0]);
+        r.heading = Math.atan2(r.work.site.approach.x - r.work.site.door.x, r.work.site.approach.z - r.work.site.door.z);
+        this.parkFor(r);
+        this.drawTrail(r);
       }
       return true;
     }
@@ -269,6 +521,7 @@ export class CityResidents {
     this.meetings.delete(meeting);
     for (const r of [meeting.a, meeting.b]) {
       r.meeting = null;
+      r.bot.talking = r.bot.listening = false;
       if (r !== excluding && this.residents.has(r.work.id)) this.plan(r, r.work.state === 'idle' ? 'home' : 'work');
     }
   }
@@ -278,10 +531,15 @@ export class CityResidents {
       if (meeting.a.phase !== 'Meeting' || meeting.b.phase !== 'Meeting') continue;
       meeting.time -= dt;
       meeting.greeting -= dt;
+      // They take turns: one talks with their hands, the other listens and nods.
       if (meeting.greeting <= 0 && meeting.venue.kind !== 'office' && visible) {
         meeting.greeting = 3.2;
-        meeting.a.npc.gesture('agree');
-        meeting.b.npc.gesture('agree');
+        meeting.speaker = 1 - meeting.speaker;
+        (meeting.speaker ? meeting.a : meeting.b).bot.nod();
+      }
+      for (const [i, r] of [meeting.a, meeting.b].entries()) {
+        r.bot.talking = meeting.speaker === i;
+        r.bot.listening = !r.bot.talking;
       }
       if (meeting.time <= 0) this.endMeeting(meeting);
     }
@@ -306,24 +564,29 @@ export class CityResidents {
   }
 
   private finish(r: Resident) {
+    this.unseat(r);
+    this.dropTrail(r);
+    r.hop = null;
+    r.speed = 0;
+    r.bot.reading = false;
     if (r.destination === 'meetup' && r.meeting) {
       r.phase = 'Meeting';
-      r.npc.play('idle');
-      if (r.car) r.car.group.visible = false;
       return;
     }
     r.phase = r.destination !== 'work' ? 'Sleeping' : r.work.state === 'waiting' ? 'Waiting for input' : 'At work';
     r.position.copy(r.destination === 'work' ? r.work.site.door : r.home.door);
     if (r.phase === 'Sleeping') r.rest = 80 + (hashStr(r.work.id) + r.walks * 19) % 92;
-    r.npc.root.visible = false;
+    r.bot.root.visible = false;
+    r.bot.feeling = 'calm';
+    r.carOut = false;
     if (r.car) r.car.group.visible = false;
   }
 
   private remove(id: string, r: Resident) {
     this.labels.remove(`resident:${id}`);
     this.interactions.remove(`resident:${id}`);
-    r.npc.root.removeFromParent();
-    disposeNpc(r.npc);
+    r.bot.dispose();
+    this.dropTrail(r);
     if (r.car) { r.car.group.removeFromParent(); r.car.dispose(); }
     if (r.meeting) this.endMeeting(r.meeting, r);
     this.residents.delete(id);
@@ -333,7 +596,7 @@ export class CityResidents {
     return this.snapshot.filter((r) => r.home.id === home && r.phase === 'Sleeping');
   }
 
-  private move(r: Resident, dt: number, near: boolean) {
+  private move(r: Resident, dt: number) {
     const leg = r.trip[r.leg];
     if (!leg) { this.finish(r); return; }
     const driving = leg.mode === 'drive';
@@ -341,23 +604,38 @@ export class CityResidents {
       : (r.destination === 'home' ? 'Walking home' : 'Walking to work');
     // Align once when a leg starts, such as when an agent boards a car or steps out onto the curb.
     if (r.point === 0) {
+      if (driving && !r.riding) { this.hopIn(r); return; }
       r.position.copy(leg.points[0]);
       r.point = 1;
     }
     const target = leg.points[r.point];
     if (!target) {
+      const next = r.trip[r.leg + 1];
+      if (driving && r.riding && next) this.hopOut(r, next.points[0]);
       r.leg++;
       r.point = 0;
       return;
     }
     const dx = target.x - r.position.x, dz = target.z - r.position.z;
     const dist = Math.hypot(dx, dz);
-    const speed = driving ? 8.6 : r.destination === 'stroll' ? 1.52 : 2.05;
-    const length = Math.min(dist, dt * speed);
+    // Ease away from a stop, ease into the end of the leg, and (driving) slow for the corner ahead.
+    let ahead = dist;
+    for (let i = r.point; i < leg.points.length - 1; i++) ahead += horizontal(leg.points[i], leg.points[i + 1]);
+    const top = driving ? DRIVE : r.destination === 'stroll' ? AMBLE : r.destination === 'work' ? TROT : WALK;
+    let want = Math.min(top, Math.sqrt((driving ? 6.4 : 9) * ahead + (driving ? .5 : .3)));
+    const after = leg.points[r.point + 1];
+    if (driving && after) {
+      const turn = Math.abs(turnTo(Math.atan2(dx, dz), Math.atan2(after.x - target.x, after.z - target.z)));
+      const corner = THREE.MathUtils.lerp(DRIVE, 3, THREE.MathUtils.smoothstep(turn, .25, 1.2));
+      want = Math.min(want, Math.sqrt(corner * corner + 6.4 * dist));
+    }
+    const before = r.speed;
+    r.speed = want > r.speed ? Math.min(want, r.speed + dt * (driving ? 2.7 : 4.5)) : Math.max(want, r.speed - dt * (driving ? 5.5 : 8));
+    const length = Math.min(dist, dt * r.speed);
+    let angle = 0;
     if (dist > .01) {
-      const heading = Math.atan2(dx, dz);
-      const angle = heading - r.heading;
-      r.heading += Math.atan2(Math.sin(angle), Math.cos(angle)) * Math.min(1, dt * (driving ? 5 : 10));
+      angle = turnTo(r.heading, Math.atan2(dx, dz));
+      r.heading += angle * Math.min(1, dt * (driving ? 4.2 : 8));
       r.position.x += dx * length / dist;
       r.position.z += dz * length / dist;
       if (driving) r.position.y = THREE.MathUtils.lerp(r.position.y, target.y, length / dist);
@@ -370,37 +648,37 @@ export class CityResidents {
       const { x, z } = r.position;
       const y = this.world.groundY(x, z);
       r.position.y = this.world.support?.(x, z, y + .3) ?? y;
+      return;
     }
-    if (driving && near && !r.car) {
-      r.car = jeepModel(carColors[hashStr(r.work.id) % carColors.length]);
-      this.group.add(r.car.group);
-    }
+    // The car: wheels roll and steer, the body leans out of a corner, lifts its nose pulling away and dips it braking.
+    r.steer = THREE.MathUtils.damp(r.steer, THREE.MathUtils.clamp(angle * 1.9, -1, 1), 7, dt);
+    r.roll = THREE.MathUtils.damp(r.roll, r.steer * r.speed * .011, 5, dt);
+    r.pitch = THREE.MathUtils.damp(r.pitch, THREE.MathUtils.clamp(-(r.speed - before) / Math.max(dt, .001) * .011, -.05, .07), 5, dt);
+    r.carPosition.copy(r.position);
+    r.carHeading = r.heading;
     if (r.car) {
-      r.car.group.visible = driving && near;
-      if (driving) {
-        r.car.group.position.copy(r.position);
-        r.car.group.rotation.y = r.heading;
-        for (const wheel of r.car.wheels) wheel.obj.rotateX(length / wheel.r);
-      }
-    }
-    r.npc.root.visible = !driving && near;
-    if (r.npc.root.visible) {
-      r.npc.root.position.copy(r.position);
-      r.npc.root.rotation.y = r.heading;
-      r.npc.play('walk');
-      if (r.npc.actions.walk) r.npc.actions.walk.timeScale = r.destination === 'stroll' ? .94 : 1.22;
-      r.npc.mixer.update(dt);
+      for (const wheel of r.car.wheels) wheel.obj.rotateX(length / wheel.r);
+      r.car.parts.steerL.rotation.y = r.car.parts.steerR.rotation.y = r.steer * .5;
+      r.car.parts.wheel.rotation.z = -r.steer * 1.5;
     }
   }
 
-  /** `reach`: how far from `center` agents are drawn and named (the whole city, when the map is zoomed out). */
-  update(dt: number, center: THREE.Vector3, visible: boolean, overhead: boolean, reach = 350) {
+  /**
+   * `reach`: how far from `center` agents are drawn and named (the whole city, when the map is zoomed out).
+   * `big`: how much larger than life they are drawn, so they can be followed from high above.
+   * `trails`: how strongly the way ahead of each one is drawn on the ground (0: not at all, on the street).
+   */
+  update(dt: number, center: THREE.Vector3, visible: boolean, overhead: boolean, reach = 350, big = 1, trails = 0) {
     this.group.visible = visible;
+    for (const material of this.trailMats.values()) material.opacity = trails * .9;
+    for (const material of this.behindMats.values()) material.opacity = trails * .34;
+    if (trails > .02) this.dashes.offset.x -= dt * FLOW / DASH;
     this.visitors.length = 0;
     this.apartmentCount.clear();
     if (this.earth.atHome) this.updateMeetings(dt, visible);
     let strolls = 0;
     for (const resident of this.residents.values()) if (resident.phase === 'Walking around') strolls++;
+    const out: Resident[] = [];
     for (const [id, r] of this.residents) {
       const key = `resident:${id}`;
       const near = visible && horizontal(r.position, center) < reach;
@@ -408,32 +686,60 @@ export class CityResidents {
         r.rest = Math.max(0, r.rest - dt);
         if (r.rest === 0 && strolls < 3 && this.startWalk(id)) strolls++;
       }
+      r.hello = Math.max(0, r.hello - dt);
+      r.notice = Math.max(0, r.notice - dt);
       const isStill = phases.has(r.phase) && r.phase !== 'Getting a prompt';
       if (!isStill && this.earth.atHome) {
-        r.timer -= dt;
         if (this.motion.matches) this.finish(r);
-        else if (r.timer <= 0) this.move(r, dt, near);
-        else if (near) {
-          r.npc.root.visible = true;
-          r.npc.root.position.copy(r.position);
-          r.npc.mixer.update(dt);
+        else if (r.hop) this.hopStep(r, dt);
+        else {
+          r.timer -= dt;
+          if (r.timer <= 0) { r.bot.reading = false; this.move(r, dt); }
+          else r.speed = 0;
         }
       }
       if (r.phase === 'Sleeping') this.apartmentCount.set(r.home.id, (this.apartmentCount.get(r.home.id) ?? 0) + 1);
       const isMoving = r.phase !== 'Sleeping' && r.phase !== 'At work' && r.phase !== 'Waiting for input';
-      if (near && isMoving && !(r.phase === 'Meeting' && r.meeting?.venue.kind === 'office')) {
-        const drivingMeeting = r.phase === 'Heading to meet' && r.trip[r.leg]?.mode === 'drive';
-        const inCar = r.phase.startsWith('Driving') || drivingMeeting;
-        if (r.phase === 'Meeting' && r.meeting) {
-          const other = r.meeting.a === r ? r.meeting.b : r.meeting.a;
-          r.npc.root.position.copy(r.position);
-          r.npc.root.rotation.y = Math.atan2(other.position.x - r.position.x, other.position.z - r.position.z);
-          r.npc.root.visible = true;
-          r.npc.mixer.update(dt);
+      if (r.trail) {
+        r.trail.visible = near && trails > .02 && r.phase !== 'Meeting';
+        // What is behind them is gone from the line.
+        if (r.trail.visible) {
+          r.trail.geometry.setDrawRange(((r.trailLegs[r.leg] ?? 0) + Math.max(0, r.point - 1)) * 6, Infinity);
+          this.widenTrail(r, .75 * big);
         }
-        if (!inCar) this.visitors.push(r.position);
-        this.labelPosition.copy(r.position).y += inCar ? 2.6 : 2.1;
-        this.labels.set(key, this.labelPosition, `${esc(r.work.name)}<small>${r.phase === 'Meeting' && r.meeting ? esc(r.meeting.venue.handoff ? 'Delegation meetup' : r.meeting.venue.name) : r.phase}</small>`, { cls: 'agent resident-label', maxDist: overhead ? Math.max(380, reach * 2.2) : 36, rank: overhead ? 2 : 0 });
+      }
+      if (near && isMoving && !(r.phase === 'Meeting' && r.meeting?.venue.kind === 'office')) {
+        const inCar = r.riding && !r.hop;
+        const bot = r.bot, root = bot.root;
+        const other = r.phase === 'Meeting' && r.meeting ? (r.meeting.a === r ? r.meeting.b : r.meeting.a) : null;
+        if (other) r.heading += turnTo(r.heading, Math.atan2(other.position.x - r.position.x, other.position.z - r.position.z)) * Math.min(1, dt * 6);
+        if (r.car) {
+          r.car.group.visible = r.carOut;
+          if (r.carOut) this.placeCar(r, Math.min(big, 1.7));
+        }
+        root.visible = true;
+        if (!r.riding && !r.hop) {
+          root.position.copy(r.position);
+          root.rotation.y = r.heading;
+        }
+        if (!inCar) root.scale.setScalar(big);
+        bot.seated = r.hop ? bot.seated : inCar;
+        bot.speed = r.speed;
+        bot.steer = r.steer;
+        bot.hurry = r.destination === 'work';
+        bot.carry = r.destination === 'work' || r.destination === 'home';
+        bot.signal = r.phase === 'Getting a prompt' ? 'prompt' : SIGNAL[r.work.state];
+        if (r.notice > 0) bot.gaze = r.look;
+        else if (other) bot.gaze = r.look.copy(other.position).setY(other.position.y + 1.25 * big);
+        else bot.gaze = null;
+        bot.update(dt);
+        if (!inCar) { this.visitors.push(r.position); out.push(r); }
+        this.labelPosition.copy(r.position).y += (inCar ? 2.1 : 2) * (inCar ? Math.min(big, 1.7) : big);
+        // From above, someone on the way to work or back is named even with a tower in the way: their tag is how you follow them.
+        const going = overhead && (r.destination === 'work' || r.destination === 'home' || r.phase === 'Getting a prompt');
+        const tint = `#${r.accent.toString(16).padStart(6, '0')}`;
+        this.labels.set(key, this.labelPosition, `<i class="bot-chip" style="--bot:${tint}"></i>${esc(r.work.name)}<small>${r.phase === 'Meeting' && r.meeting ? esc(r.meeting.venue.handoff ? 'Delegation meetup' : r.meeting.venue.name) : r.phase}</small><i class="bot-pin" style="background:${tint}"></i>`,
+          { cls: 'agent resident-label', maxDist: overhead ? Math.max(380, reach * 2.2) : 36, rank: overhead ? (going ? 3 : 2) : 0, always: going });
         if (!overhead && !inCar) this.interactions.add({
           id: key, position: r.position, radius: 3.8, label: `Talk to ${r.work.name}`, sub: r.phase, action: () => this.inspect(id),
         });
@@ -441,8 +747,27 @@ export class CityResidents {
       } else {
         this.labels.remove(key);
         this.interactions.remove(key);
-        r.npc.root.visible = false;
+        r.bot.root.visible = false;
         if (r.car) r.car.group.visible = false;
+      }
+    }
+    // Out on the street they notice you when you walk up, and each other when they pass.
+    for (const [i, a] of out.entries()) {
+      if (a.hello > 0 || a.meeting || a.phase === 'Getting a prompt') continue;
+      if (!overhead && horizontal(a.position, center) < 5) {
+        a.look.copy(center).y += 1.5;
+        a.notice = 2.4; a.hello = 25;
+        a.bot.wave(1.5);
+        continue;
+      }
+      for (const b of out.slice(i + 1)) {
+        if (b.hello > 0 || b.meeting || b.phase === 'Getting a prompt' || horizontal(a.position, b.position) > 3.6) continue;
+        a.look.copy(b.position).y += 1.25 * big; b.look.copy(a.position).y += 1.25 * big;
+        a.notice = b.notice = 1.9;
+        a.hello = b.hello = 30;
+        a.bot.wave(1.3);
+        b.bot.nod();
+        break;
       }
     }
 

@@ -7,6 +7,7 @@ import type { GameCtx, Scene3D } from './ctx.ts';
 import { api, onLive, track } from './api.ts';
 import { shared } from './engine.ts';
 import { CLOTHES, disposeNpc, makeNpc, type Character } from './characters.ts';
+import { botAccent, makeBot, type Bot } from './city/bot.ts';
 import { Colliders, type PlayerWorld } from './player.ts';
 import { Lift } from './rooms/lift.ts';
 import { FloorViews, type CityViewPlacement } from './rooms/cityView.ts';
@@ -1209,13 +1210,17 @@ export async function buildInterior(ctx: GameCtx, repo: Repo, view?: CityViewPla
     else if (msg.type === 'agent:event') onAgentEvent(msg.agentId, msg.event);
   });
 
-  const residentDesks = new Map<string, { slot: (typeof labSlots)[number]; npc: Character; waiting: boolean }>();
+  // The city's agents are small bots: at a desk built for people each stands on a step, so its hands reach the keys.
+  const STEP = 0.24;
+  const residentDesks = new Map<string, { slot: (typeof labSlots)[number]; npc: Bot; step: THREE.Mesh; waiting: boolean }>();
   let residentTick = 0;
   function removeResidentDesk(id: string) {
     const entry = residentDesks.get(id);
     if (!entry) return;
-    entry.npc.root.removeFromParent();
-    disposeNpc(entry.npc);
+    entry.npc.dispose();
+    entry.step.removeFromParent();
+    entry.step.geometry.dispose();
+    (entry.step.material as THREE.Material).dispose();
     removeLabel(`resident-desk:${id}`);
     ctx.interactions.remove(`resident-desk:${id}`);
     if (!entry.slot.agentId) {
@@ -1234,14 +1239,19 @@ export async function buildInterior(ctx: GameCtx, repo: Repo, view?: CityViewPla
       if (!entry) {
         const slot = labSlots.find((s) => !s.agentId && ![...residentDesks.values()].some((r) => r.slot === s));
         if (!slot) break;
-        const npc = makeNpc(0xe2e8ef, 0x34e0c8, { role: 'agent', seed: resident.seed });
-        npc.root.position.set(slot.x, 0, slot.z - .78);
-        floorGroups[LAB_F].add(npc.root);
-        entry = { slot, npc, waiting: !resident.waiting };
+        const npc = makeBot({ accent: resident.accent ?? botAccent(resident.name), seed: resident.seed, name: resident.name });
+        npc.root.position.set(slot.x, STEP, slot.z - .7);
+        const step = new THREE.Mesh(new THREE.BoxGeometry(.5, STEP, .42), new THREE.MeshStandardMaterial({ color: 0x8a8f96, roughness: .7 }));
+        step.position.set(slot.x, STEP / 2, slot.z - .7);
+        step.castShadow = step.receiveShadow = true;
+        floorGroups[LAB_F].add(npc.root, step);
+        entry = { slot, npc, step, waiting: !resident.waiting };
         residentDesks.set(resident.id, entry);
       }
       if (entry.waiting === resident.waiting) continue;
       entry.waiting = resident.waiting;
+      entry.npc.typing = !resident.waiting;
+      entry.npc.signal = resident.waiting ? 'wait' : 'work';
       const { slot } = entry;
       const key = `resident-desk:${resident.id}`;
       const status = resident.status ?? (resident.waiting ? 'Waiting for input' : 'Working in SSHCode');
@@ -1703,7 +1713,7 @@ export async function buildInterior(ctx: GameCtx, repo: Repo, view?: CityViewPla
         tickRounds(dt);
         residentTick -= dt;
         if (residentTick <= 0) { residentTick = .45; refreshResidentDesks(); }
-        for (const { npc } of residentDesks.values()) npc.mixer.update(dt);
+        for (const { npc } of residentDesks.values()) npc.update(dt);
       }
       // Walkers: along their path at an office pace, turning into each leg.
       for (let k = walks.length - 1; k >= 0; k--) {

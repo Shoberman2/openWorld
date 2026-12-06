@@ -26,10 +26,22 @@ interface ViewActions {
   dropIn(spot: MapSpot): void;
   /** Open the chat of the project in that building. */
   chat(site: Site): void;
+  /** The agents of the project in that building and what each is doing, the busiest first. */
+  crew(site: Site): CrewMember[];
+  /** Tell one of them what to do (or, with nobody there yet, a new agent). Rejects with words for the card when it can't. */
+  command(site: Site, agentId: string | null, text: string): Promise<void>;
+  /** Open one agent's chat. */
+  openAgent(id: string): void;
 }
+
+interface CrewMember { id: string; name: string; doing: string; tone: string }
 
 /** How close and how far the map camera goes, in meters from the spot it looks at. */
 const NEAR = 33, FAR = 1900;
+/** Riding along with a picked agent: how close the camera comes, where it starts, and the zoom past which it is the map again. */
+const RIDE_NEAR = 3.5, RIDE = 6, RIDE_FAR = 60;
+/** Where the ride-along camera tries to sit, as an angle from the way they face: ahead to one side first, so you see their face. */
+const RIDE_SIDES = [.55, -.55, Math.PI - .6, Math.PI + .6, 0, Math.PI, Math.PI / 2, -Math.PI / 2];
 /** The resting camera: looking north-west, low enough that the walls and their windows face you. */
 const TURN = -0.55, TILT = 0.66;
 /** The resting zoom is close enough to follow the streets and the windows; no closer than SNUG, no farther than WATCH. */
@@ -59,6 +71,16 @@ export class CityOverlook {
   private limit = 900;
   /** How fast the camera settles (slower while it rises out of the street or dives back in). */
   private rate = 7;
+  /** 0: the map. 1: down in the street beside the agent you picked. */
+  private ride = 0;
+  private rideSide = RIDE_SIDES[0];
+  private rideCheck = 0;
+  /** Seconds since the view was turned by hand (the ride-along camera leaves it alone for a while). */
+  private turned = 99;
+  /** They were out on the street last frame, and the zoom to come back to when they come out again. */
+  private wasOut = false;
+  private rideZoom = RIDE;
+  private probe = new THREE.Vector3();
   private diving: { resolve: () => void; left: number } | null = null;
   private updateTimer = 0;
   private lastRoster = '';
@@ -163,8 +185,8 @@ export class CityOverlook {
     for (const b of this.section.querySelectorAll<HTMLButtonElement>('[data-camera]')) {
       b.addEventListener('click', () => {
         if (b.dataset.camera === 'reset') { this.home(); this.render(actions); }
-        else if (b.dataset.camera === 'left') this.azimuth -= Math.PI / 5;
-        else if (b.dataset.camera === 'right') this.azimuth += Math.PI / 5;
+        else if (b.dataset.camera === 'left') { this.azimuth -= Math.PI / 5; this.turned = 0; }
+        else if (b.dataset.camera === 'right') { this.azimuth += Math.PI / 5; this.turned = 0; }
         else this.zoomBy(b.dataset.camera === 'in' ? .73 : 1.37);
       });
     }
@@ -174,7 +196,7 @@ export class CityOverlook {
       if (b.dataset.resident) {
         this.setAuto(false);
         this.selected = this.selected === b.dataset.resident ? null : b.dataset.resident;
-        if (this.selected) this.zoom = 76;
+        if (this.selected) this.follow(this.selected);
         this.render(actions);
         this.list.querySelector<HTMLButtonElement>(`[data-resident="${CSS.escape(b.dataset.resident)}"]`)?.focus();
         return;
@@ -200,7 +222,24 @@ export class CityOverlook {
       if (!b || !spot || this.diving) return;
       if (b.dataset.map === 'drop') actions.dropIn(spot);
       else if (b.dataset.map === 'chat' && spot.site) actions.chat(spot.site);
+      else if (b.dataset.map === 'agent' && b.dataset.id) actions.openAgent(b.dataset.id);
     });
+    // Telling a building what to do, from the map: the message goes to the agent at the top of its list.
+    this.card.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const site = this.spot?.site;
+      const input = this.card.querySelector<HTMLInputElement>('.city-map-command input');
+      const text = input?.value.trim();
+      if (!site || !input || !text || this.sending) return;
+      const to = actions.crew(site)[0];
+      this.sending = true;
+      this.note(to ? `Sending to ${to.name}` : 'Sending');
+      actions.command(site, to?.id ?? null, text).then(() => {
+        if (this.spot?.site === site) { input.value = ''; this.note(to ? `Sent to ${to.name}` : 'An agent is on the way'); }
+      }, (error: Error) => { if (this.spot?.site === site) this.note(error.message, true); }).finally(() => { this.sending = false; });
+    });
+    // Typing in the card is not driving the map.
+    for (const type of ['keydown', 'keyup', 'keypress', 'wheel', 'pointerdown'] as const) this.card.addEventListener(type, (event) => { this.idle = 0; event.stopPropagation(); });
     this.hint = document.createElement('p');
     this.hint.className = 'city-map-hint';
     this.hint.hidden = true;
@@ -250,6 +289,7 @@ export class CityOverlook {
       press.moved = true;
       if (press.orbit) {
         this.azimuth -= dx * .006;
+        this.turned = 0;
         this.incline = THREE.MathUtils.clamp(this.incline + dy * .004, .5, 1.45);
       } else this.drag(dx, dy);
     });
@@ -433,9 +473,37 @@ export class CityOverlook {
     return new Promise<void>((resolve) => { this.diving = { resolve, left: 1.5 }; });
   }
 
+  /** Out on the street, where the camera can ride along with them. */
+  private outdoors(r: ResidentInfo | undefined) {
+    return !!r && this.rewindAt === null && !r.indoors && r.phase !== 'Sleeping' && r.phase !== 'At work' && r.phase !== 'Waiting for input';
+  }
+
+  /** Pick an agent to watch: down beside them when they are out on the street, over their building when they are inside. */
+  private follow(id: string) {
+    this.selected = id;
+    const out = this.outdoors(this.roster.find((r) => r.id === id));
+    this.zoom = out ? RIDE : 110;
+    this.rideZoom = RIDE;
+    this.wasOut = out;
+    this.turned = 99;
+    this.rideCheck = 0;
+    this.rate = 3.2;
+  }
+
+  /** Nothing between them and a camera that far out on that side. */
+  private clearSide(from: THREE.Vector3, azimuth: number, radius: number, height: number) {
+    for (const k of [.3, .65, 1]) {
+      const x = from.x + Math.sin(azimuth) * radius * k, z = from.z + Math.cos(azimuth) * radius * k;
+      this.probe.set(x, from.y + 1.1 + (height - 1.1) * k, z);
+      this.world.colliders.resolve(this.probe, .7);
+      if (Math.hypot(this.probe.x - x, this.probe.z - z) > .05) return false;
+    }
+    return true;
+  }
+
   /** Zoom by a factor, keeping the ground under the cursor (when given) where it is on screen. */
   private zoomBy(multiplier: number, clientX?: number, clientY?: number) {
-    const next = THREE.MathUtils.clamp(this.zoom * multiplier, NEAR, this.far);
+    const next = THREE.MathUtils.clamp(this.zoom * multiplier, this.selected && this.wasOut ? RIDE_NEAR : NEAR, this.far);
     const factor = next / this.zoom;
     this.zoom = next;
     this.rate = 7;
@@ -529,8 +597,7 @@ export class CityOverlook {
       if (Math.hypot(clientX - x, clientY - y - 8) < 22) {
         this.pickNothing();
         this.setAuto(false);
-        this.selected = r.id;
-        this.zoom = Math.min(this.zoom, 76);
+        this.follow(r.id);
         this.lastRoster = '';
         return;
       }
@@ -543,6 +610,7 @@ export class CityOverlook {
     const title = document.createElement('strong');
     title.textContent = words.title;
     const sub = document.createElement('span');
+    sub.dataset.sub = '';
     sub.textContent = words.sub;
     const row = document.createElement('div');
     row.className = 'city-map-card-actions';
@@ -553,9 +621,79 @@ export class CityOverlook {
       b.textContent = text;
       row.append(b);
     }
-    this.card.append(title, sub, row);
+    this.card.append(title, sub);
+    const commands = !!spot.site && words.chat;
+    this.card.classList.toggle('commands', commands);
+    this.crewShown = '';
+    if (commands) {
+      // Who is in there and what each is doing, and a box to tell them what to do without leaving the map.
+      const crew = document.createElement('div');
+      crew.className = 'city-map-crew';
+      const form = document.createElement('form');
+      form.className = 'city-map-command';
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.autocomplete = 'off';
+      input.enterKeyHint = 'send';
+      const send = document.createElement('button');
+      send.type = 'submit';
+      send.textContent = 'Send';
+      form.append(input, send);
+      const note = document.createElement('p');
+      note.className = 'city-map-note';
+      note.setAttribute('aria-live', 'polite');
+      note.hidden = true;
+      this.card.append(crew, form, note);
+    }
+    this.card.append(row);
     this.card.hidden = false;
+    this.refreshCard();
     this.placeCard();
+  }
+
+  private sending = false;
+  private crewShown = '';
+
+  private note(text: string, bad = false) {
+    const note = this.card.querySelector<HTMLElement>('.city-map-note');
+    if (!note) return;
+    note.textContent = text;
+    note.hidden = !text;
+    note.classList.toggle('bad', bad);
+  }
+
+  /** The card keeps up with the building it is about: who is in there, and what they are doing now. */
+  private refreshCard() {
+    const spot = this.spot;
+    if (!spot || this.card.hidden) return;
+    const sub = this.card.querySelector<HTMLElement>('[data-sub]');
+    const words = this.actions.describe(spot);
+    if (sub && sub.textContent !== words.sub) sub.textContent = words.sub;
+    const list = this.card.querySelector<HTMLElement>('.city-map-crew');
+    if (!list || !spot.site) return;
+    const crew = this.actions.crew(spot.site);
+    const shown = crew.map((c) => `${c.id}|${c.name}|${c.doing}|${c.tone}`).join(';');
+    if (shown === this.crewShown && list.childElementCount === crew.length) return;
+    this.crewShown = shown;
+    const focused = (document.activeElement as HTMLElement | null)?.dataset?.id;
+    list.replaceChildren(...crew.map((c) => {
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.dataset.map = 'agent';
+      row.dataset.id = c.id;
+      row.dataset.tone = c.tone;
+      const name = document.createElement('b');
+      name.textContent = c.name;
+      const doing = document.createElement('i');
+      doing.textContent = c.doing;
+      row.append(name, doing);
+      return row;
+    }));
+    list.hidden = !crew.length;
+    if (focused) list.querySelector<HTMLElement>(`[data-id="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+    const input = this.card.querySelector<HTMLInputElement>('.city-map-command input');
+    const ask = crew[0] ? `Tell ${crew[0].name} what to do` : 'Tell an agent what to do here';
+    if (input && input.placeholder !== ask) { input.placeholder = ask; input.setAttribute('aria-label', ask); }
   }
 
   private pickNothing() {
@@ -622,6 +760,30 @@ export class CityOverlook {
     }
     const focus = this.roster.find((r) => r.id === this.selected);
     const tau = 1 - Math.exp(-dt * this.rate);
+    // The one you picked steps inside: the camera lifts to their building, to see its lights. Out again: back down beside them.
+    const out = this.outdoors(focus);
+    if (focus && out !== this.wasOut && !this.auto) {
+      if (out) this.zoom = this.rideZoom;
+      else if (this.zoom < RIDE_FAR) { this.rideZoom = this.zoom; this.zoom = 110; }
+      this.rate = 2.4;
+    }
+    this.wasOut = out;
+    const riding = out && this.zoom <= RIDE_FAR;
+    if (!riding && this.zoom < NEAR) { this.zoom = focus ? 110 : 64; this.rate = 3; }
+    this.ride = THREE.MathUtils.damp(this.ride, riding ? 1 : 0, 3.5, dt);
+    this.turned += dt;
+    if (riding && focus && focus.heading !== undefined && this.turned > 8) {
+      // Keep to the side that shows their face, unless a wall is in the way.
+      const radius = Math.cos(.3) * this.zoom, height = 1.1 + Math.sin(.3) * this.zoom;
+      if ((this.rideCheck -= dt) <= 0) {
+        this.rideCheck = .45;
+        if (!this.clearSide(focus.position, focus.heading + this.rideSide, radius, height)) {
+          this.rideSide = RIDE_SIDES.find((side) => this.clearSide(focus.position, focus.heading! + side, radius, height)) ?? this.rideSide;
+        }
+      }
+      const want = focus.heading + this.rideSide;
+      this.azimuth += Math.atan2(Math.sin(want - this.azimuth), Math.cos(want - this.azimuth)) * (1 - Math.exp(-dt * (focus.driving ? 2.2 : 1.5)));
+    }
     if (focus) {
       const target = focus.phase === 'Sleeping' ? focus.home.roof : focus.phase === 'At work' || focus.phase === 'Waiting for input'
         ? focus.site.top : focus.position;
@@ -635,7 +797,8 @@ export class CityOverlook {
     }
     // Tilting toward straight down raises the camera: it gives way before it reaches the clouds.
     if (this.zoom > this.far) this.zoom = this.far;
-    this.distance = THREE.MathUtils.lerp(this.distance, this.zoom, tau);
+    // A car needs more room in the frame than someone on foot.
+    this.distance = THREE.MathUtils.lerp(this.distance, this.zoom * (riding && focus?.driving ? 1.5 : 1), tau);
     // Once a rise or a glide has settled, the camera answers the hand directly again.
     if (!this.diving && Math.abs(this.distance - this.zoom) < this.zoom * .03) this.rate = 7;
     if (this.diving) {
@@ -643,12 +806,17 @@ export class CityOverlook {
       const there = Math.hypot(this.goal.x - this.center.x, this.goal.z - this.center.z) < 6 && this.distance < NEAR * 1.5;
       if (there || this.diving.left <= 0) { const done = this.diving; this.diving = null; done.resolve(); }
     }
-    const radius = Math.cos(this.incline) * this.distance;
+    // Riding along, the camera comes down to a little above their head and looks at them, not at the ground.
+    const incline = THREE.MathUtils.lerp(this.incline, THREE.MathUtils.lerp(.2, .5, THREE.MathUtils.smoothstep(this.distance, 8, RIDE_FAR)), this.ride);
+    const radius = Math.cos(incline) * this.distance;
     const xCam = this.center.x + Math.sin(this.azimuth) * radius;
     const zCam = this.center.z + Math.cos(this.azimuth) * radius;
-    const roof = this.world.colliders.topBelow(xCam, zCam, Infinity);
-    this.eyePosition.set(xCam, Math.max(this.center.y + Math.sin(this.incline) * this.distance, roof + 9), zCam);
+    const lift = this.ride * 1.05;
+    const eyeY = this.center.y + lift + Math.sin(incline) * this.distance;
+    const roof = this.world.colliders.topBelow(xCam, zCam, this.ride > .5 ? eyeY + 1 : Infinity);
+    this.eyePosition.set(xCam, Math.max(eyeY, THREE.MathUtils.lerp(roof + 9, Math.max(roof, this.world.groundY(xCam, zCam)) + .6, this.ride)), zCam);
     this.cameraLook.copy(this.center);
+    this.cameraLook.y += lift;
     this.camera.position.copy(this.eyePosition);
     this.camera.lookAt(this.cameraLook);
     this.camera.updateMatrixWorld();
@@ -657,6 +825,7 @@ export class CityOverlook {
     if (this.updateTimer <= 0) {
       this.updateTimer = .3;
       this.render(this.actions);
+      this.refreshCard();
       if (!this.history.hidden) this.updateHistory();
     }
   }

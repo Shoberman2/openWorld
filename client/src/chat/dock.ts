@@ -37,6 +37,11 @@ export interface ChatDock {
   summon(): void;
   /** Open on a new chat in one project (a building picked on the city map). */
   openProject(projectId: string): void;
+  /**
+   * Send without opening the chat (a building told what to do from the city map): to a thread's agent with that
+   * thread's own settings, or as the first message of a new chat in the project with the settings a new chat starts on.
+   */
+  command(projectId: string, threadId: string | null, text: string): Promise<void>;
 }
 
 type View = 'home' | 'thread' | 'folders' | 'rules';
@@ -1058,6 +1063,13 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       if (chat.projects.some((p) => p.id === id)) projectId = id;
       setOpen(true);
       show('home', null);
+    },
+    async command(pid, tid, text) {
+      const t = tid ? chat.thread(tid) : null;
+      if (t) { await chat.send(t.id, text, { model: t.model, access: t.access, mode: t.mode, options: t.options }); return; }
+      const model = chat.model(draftModel);
+      if (!model) throw new Error(chat.setupHint ?? 'No model is connected yet. Add one in Settings.');
+      await chat.create(pid, text, { model: model.id, access: draftAccess, mode: draftMode, options: modelOptions[model.id] || {} });
     },
   };
 }
