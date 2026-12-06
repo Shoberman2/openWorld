@@ -30,8 +30,13 @@ interface ViewActions {
 
 /** How close and how far the map camera goes, in meters from the spot it looks at. */
 const NEAR = 33, FAR = 1900;
-/** The resting camera: looking north-west, tilted so every building shows two walls and its roof. */
-const TURN = -0.55, TILT = 0.9;
+/** The resting camera: looking north-west, low enough that the walls and their windows face you. */
+const TURN = -0.55, TILT = 0.66;
+/** The resting zoom is close enough to follow the streets and the windows; no closer than SNUG, no farther than WATCH. */
+const SNUG = 240, WATCH = 400;
+/** Left alone this long (seconds), the view starts to turn slowly around the city: a full turn takes about eight minutes. */
+const IDLE_AFTER = 7, DRIFT = 0.013;
+const STILL = matchMedia('(prefers-reduced-motion: reduce)');
 const HINT_KEY = 'ow.map.hint';
 
 export class CityOverlook {
@@ -46,8 +51,10 @@ export class CityOverlook {
   private incline = TILT;
   private zoom = 158;
   distance = 158;
-  /** The zoom that shows every project around the place the map opened on. */
-  private fit = 420;
+  /** The zoom the map opens on and comes back to: near enough to watch the city at work. Scroll out for all of it. */
+  private fit = 380;
+  /** Seconds since the view was last touched. */
+  private idle = 0;
   /** How far the map can be dragged from where it opened. */
   private limit = 900;
   /** How fast the camera settles (slower while it rises out of the street or dives back in). */
@@ -151,6 +158,8 @@ export class CityOverlook {
       this.playing = !this.playing;
     });
     this.history.querySelector('[data-live]')!.addEventListener('click', () => this.live());
+    this.section.addEventListener('pointerdown', () => { this.idle = 0; });
+    this.section.addEventListener('keydown', () => { this.idle = 0; });
     for (const b of this.section.querySelectorAll<HTMLButtonElement>('[data-camera]')) {
       b.addEventListener('click', () => {
         if (b.dataset.camera === 'reset') { this.home(); this.render(actions); }
@@ -202,6 +211,7 @@ export class CityOverlook {
     // the wheel zoom, the right button (or Shift) turns the view. A click that didn't drag picks a place.
     canvas.addEventListener('wheel', (event) => {
       if (!this.active) return;
+      this.idle = 0;
       event.preventDefault();
       // A trackpad pinch arrives as a wheel with Ctrl held, in much smaller steps.
       const step = event.ctrlKey ? event.deltaY * .012 : event.deltaY * .002;
@@ -210,6 +220,7 @@ export class CityOverlook {
     canvas.addEventListener('contextmenu', (event) => { if (this.active) event.preventDefault(); });
     canvas.addEventListener('pointerdown', (event) => {
       if (!this.active || this.diving) return;
+      this.idle = 0;
       this.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
       // Keep the drag when the pointer leaves the window (a pointer that is already gone can't be held).
       try { canvas.setPointerCapture(event.pointerId); } catch { /* released before we got here */ }
@@ -219,6 +230,8 @@ export class CityOverlook {
         : null;
     });
     canvas.addEventListener('pointermove', (event) => {
+      // A pointer moving over the map is someone about to pick something: the view holds still for them.
+      if (this.active) this.idle = Math.min(this.idle, IDLE_AFTER - 3);
       const last = this.pointers.get(event.pointerId);
       if (!this.active || !last) return;
       const dx = event.clientX - last.x, dy = event.clientY - last.y;
@@ -340,10 +353,11 @@ export class CityOverlook {
     this.center.copy(home);
     this.goal.copy(home);
     this.selected = null;
-    this.fit = THREE.MathUtils.clamp(reach * 1.5, 240, this.far);
-    this.limit = THREE.MathUtils.clamp(reach * 1.6, 900, 4000);
     this.azimuth = TURN;
     this.incline = TILT;
+    this.fit = Math.min(THREE.MathUtils.clamp(reach * .8, SNUG, WATCH), this.far);
+    this.limit = THREE.MathUtils.clamp(reach * 1.6, 900, 4000);
+    this.idle = 0;
     this.zoom = this.fit;
     this.distance = Math.min(this.fit, 46);
     this.rate = 2.6;
@@ -382,8 +396,9 @@ export class CityOverlook {
     document.body.classList.remove('overlooking-city');
   }
 
-  /** Back to the whole city, with you in the middle. */
+  /** Back to the view the map opened on, with you in the middle. */
   private home() {
+    this.idle = 0;
     this.selected = null;
     this.setAuto(false);
     this.pickNothing();
@@ -397,6 +412,7 @@ export class CityOverlook {
   /** Glide to a spot in the city (a project picked in the chat, say) without leaving the map. */
   focusOn(point: THREE.Vector3, zoom = 150) {
     if (!this.active) return;
+    this.idle = 0;
     this.selected = null;
     this.setAuto(false);
     this.goal.set(point.x, this.goal.y, point.z);
@@ -590,6 +606,11 @@ export class CityOverlook {
     // The map reads its own pointers (see the constructor); what the street camera collected is dropped.
     this.input.consumeMouse();
     const { x, y } = this.input.axes();
+    // Nobody at the controls and nothing picked: the view turns slowly, so the city is something to watch.
+    this.idle = x || y || this.pointers.size ? 0 : this.idle + dt;
+    if (this.idle > IDLE_AFTER && !this.selected && !this.spot && !this.auto && !this.diving && this.rewindAt === null && !STILL.matches) {
+      this.azimuth += DRIFT * dt * THREE.MathUtils.smoothstep(this.idle, IDLE_AFTER, IDLE_AFTER + 4);
+    }
     if ((x || y) && !this.diving) {
       if (this.auto) this.setAuto(false);
       this.selected = null;

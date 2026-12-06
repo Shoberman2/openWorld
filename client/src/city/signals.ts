@@ -11,6 +11,7 @@ import type { Site } from '../place.ts';
 import { esc } from '../interact.ts';
 import { toast } from '../ui/panel.ts';
 import { pulse, pulseSummary } from '../pulse.ts';
+import { officeLit, officesVersion } from './worklight.ts';
 
 const CI_COLOR = {
   passing: new THREE.Color(0.25, 2.2, 0.7),
@@ -135,6 +136,34 @@ function craneGeometry() {
   return { mast: a.done(), top: b.done() };
 }
 
+export interface TowerPart { ring: number[]; base: number; top: number }
+type PartsNear = (x: number, z: number, r: number) => (TowerPart & { cx: number; cz: number })[];
+
+/**
+ * The building parts that make up a project's tower. A tower is often several parts on the map: the ones
+ * close to its middle, nearly as tall and touching it belong (shorter neighbors sharing a wall do not).
+ */
+export function towerParts(s: Site, partsNear?: PartsNear): TowerPart[] {
+  const base = s.door.y, own: TowerPart = { ring: s.footprint ?? [], base, top: s.top.y };
+  const near = partsNear?.(s.center.x, s.center.z, 90) ?? [];
+  if (!near.length) return [own];
+  const box = (r: number[]) => { let a = Infinity, b = -Infinity, c = Infinity, d = -Infinity; for (let i = 0; i < r.length; i += 2) { a = Math.min(a, r[i]); b = Math.max(b, r[i]); c = Math.min(c, r[i + 1]); d = Math.max(d, r[i + 1]); } return [a - 1.5, b + 1.5, c - 1.5, d + 1.5]; };
+  const touch = (p: number[], q: number[]) => p[0] <= q[1] && q[0] <= p[1] && p[2] <= q[3] && q[2] <= p[3];
+  const cluster: TowerPart[] = [own], boxes = [box(own.ring)];
+  const h = s.top.y - base;
+  const rest = near
+    .filter((n) => n.ring.length >= 6 && Math.hypot(n.cx - s.center.x, n.cz - s.center.z) < Math.min(45, Math.max(22, h * 0.2)) && n.top - base >= h * 0.6)
+    .map((n) => ({ part: { ring: n.ring, base: n.base, top: n.top }, b: box(n.ring) }));
+  for (let grew = true; grew;) {
+    grew = false;
+    for (let i = rest.length - 1; i >= 0; i--) {
+      if (!boxes.some((b) => touch(b, rest[i].b))) continue;
+      cluster.push(rest[i].part); boxes.push(rest[i].b); rest.splice(i, 1); grew = true;
+    }
+  }
+  return cluster;
+}
+
 interface SiteFx {
   site: Site;
   i: number;
@@ -163,7 +192,7 @@ export interface CityPulseOptions {
   /** 0 by day .. 1 at night: lit windows glow harder in the dark. */
   night?: () => number;
   /** Building parts near (x, z), so lit floors wrap the whole tower and not just one part of it. */
-  partsNear?: (x: number, z: number, r: number) => { ring: number[]; base: number; top: number; cx: number; cz: number }[];
+  partsNear?: PartsNear;
 }
 
 export function installCityPulse(o: CityPulseOptions) {
@@ -350,28 +379,8 @@ export function installCityPulse(o: CityPulseOptions) {
 
   // ---- lit floors: one warm band of windows per agent at work ----
   // A tower is often several OSM building parts; the band wraps the outside of all of them at its height.
-  type Part = { ring: number[]; base: number; top: number };
-  const partsOf = (f: SiteFx): Part[] => {
-    const s = f.site, own: Part = { ring: s.footprint ?? [], base: f.base, top: s.top.y };
-    const near = o.partsNear?.(s.center.x, s.center.z, 90) ?? [];
-    if (!near.length) return [own];
-    const box = (r: number[]) => { let a = Infinity, b = -Infinity, c = Infinity, d = -Infinity; for (let i = 0; i < r.length; i += 2) { a = Math.min(a, r[i]); b = Math.max(b, r[i]); c = Math.min(c, r[i + 1]); d = Math.max(d, r[i + 1]); } return [a - 1.5, b + 1.5, c - 1.5, d + 1.5]; };
-    const touch = (p: number[], q: number[]) => p[0] <= q[1] && q[0] <= p[1] && p[2] <= q[3] && q[2] <= p[3];
-    const cluster: Part[] = [own], boxes = [box(own.ring)];
-    // Parts of the same tower: close to its middle and nearly as tall (shorter neighbors sharing a wall stay dark).
-    const h = s.top.y - f.base;
-    const rest = near
-      .filter((n) => n.ring.length >= 6 && Math.hypot(n.cx - s.center.x, n.cz - s.center.z) < Math.min(45, Math.max(22, h * 0.2)) && n.top - f.base >= h * 0.6)
-      .map((n) => ({ part: { ring: n.ring, base: n.base, top: n.top }, b: box(n.ring) }));
-    for (let grew = true; grew;) {
-      grew = false;
-      for (let i = rest.length - 1; i >= 0; i--) {
-        if (!boxes.some((b) => touch(b, rest[i].b))) continue;
-        cluster.push(rest[i].part); boxes.push(rest[i].b); rest.splice(i, 1); grew = true;
-      }
-    }
-    return cluster;
-  };
+  type Part = TowerPart;
+  const partsOf = (f: SiteFx): Part[] => towerParts(f.site, o.partsNear);
   const wallsAt = (parts: Part[], y: number) => {
     const live = parts.filter((p) => p.base < y && p.top > y + 1);
     const out: SiteFx['walls'] = [];
@@ -421,7 +430,8 @@ export function installCityPulse(o: CityPulseOptions) {
     return m;
   }
   function setBands(f: SiteFx, n: number) {
-    n = Math.min(n, 4);
+    // Where the building's own windows show the work (city/worklight.ts), nothing is drawn over them.
+    n = officeLit(f.site.repo.name) ? 0 : Math.min(n, 4);
     if (!f.walls.length && !o.partsNear) return;
     while (f.bands.length < n) { const m = band(f, f.bands.length); f.bands.push(m); group.add(m); }
     while (f.bands.length > n) { const m = f.bands.pop()!; m.geometry.dispose(); group.remove(m); }
@@ -545,7 +555,7 @@ export function installCityPulse(o: CityPulseOptions) {
       if (feedT < 0) {
         feedT = 0.5;
         otherAgents = o.otherAgents?.();
-        let s = JSON.stringify([...(otherAgents ?? [])]);
+        let s = officesVersion() + JSON.stringify([...(otherAgents ?? [])]);
         for (const a of o.agents().values()) if (live(a)) s += a.id;
         if (s !== agentsSig) { agentsSig = s; fx.forEach(apply); }
         walkBy(player, agl);

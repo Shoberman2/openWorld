@@ -128,6 +128,12 @@ body.overlooking-city .wlabel {
   font-size: 13px; font-weight: 600; box-shadow: 0 1px 2px rgba(20, 20, 15, .1), 0 6px 18px rgba(20, 20, 15, .18);
 }
 body.overlooking-city .wlabel small { color: #5a574f; font-weight: 500; }
+/* A building where nothing is happening: only its name, so the building and its windows stay in view. */
+body.overlooking-city .wlabel.quiet {
+  padding: 0 2px; border-radius: 0; background: none; box-shadow: none; color: #fff; font-weight: 600;
+  text-shadow: 0 0 2px rgba(12, 14, 20, .95), 0 0 6px rgba(12, 14, 20, .8), 0 1px 12px rgba(12, 14, 20, .55);
+}
+body.overlooking-city .wlabel.quiet small { color: rgba(255, 255, 255, .86); }
 body.overlooking-city .wlabel.agent small { color: #1f7a4d; font-weight: 600; }
 body.overlooking-city .wlabel.agent::before, body.overlooking-city .wlabel.workplace::before {
   content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 7px; border-radius: 50%; background: #8c8a84; vertical-align: 1px;
