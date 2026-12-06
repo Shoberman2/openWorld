@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import type { GeoPlace, Repo } from '../../../shared/types.ts';
 import { Colliders } from '../player.ts';
 import { updateGlow } from '../city/buildings.ts';
+import { dimCrowns } from '../city/marks.ts';
 import type { Place } from '../place.ts';
 import { GeoFrame, WORLD, haversine, type LatLon } from './frame.ts';
 import { Pool } from './pool.ts';
@@ -652,6 +653,7 @@ export async function buildEarthPlace(place: GeoPlace, repos: Repo[], say: (m: s
       ships.update(dt, player);
       updateWater(time);
       updateGlow(time);
+      dimCrowns();
       if (cam && dn) {
         oceanCheck -= dt;
         if (oceanCheck < 0) { oceanCheck = 1; oceanNear = checkOcean(cam.position.x, cam.position.z); }

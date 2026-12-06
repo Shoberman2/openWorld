@@ -265,7 +265,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
         if (!mine.length && p.id === 'general' && chat.projects.length > 1 && projectId !== 'general') continue;
         const section = el('section', `owc-proj${p.id === projectId ? ' on' : ''}`);
         const top = el('div', 'owc-proj-head');
-        top.append(el('h3', '', p.name), el('span', '', p.missing ? 'Folder is missing' : p.dir ? short(p.dir) : 'No folder, just talk'));
+        top.append(el('h3', '', p.name), el('span', '', p.missing ? 'Folder is missing' : p.finishedAt ? `Finished · ${short(p.dir)}` : p.dir ? short(p.dir) : 'No folder, just talk'));
         const fresh = el('button', 'owc-link', 'New chat');
         fresh.type = 'button';
         fresh.dataset.act = 'new';

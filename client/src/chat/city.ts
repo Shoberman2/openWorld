@@ -35,7 +35,8 @@ export function chatRepo(project: ChatProject): Repo {
 }
 
 export const threadOf = (residentId: string) => (residentId.startsWith('chat:') ? residentId.slice(5) : null);
-const onDuty = (t: ChatThreadInfo, now: number) => t.status === 'running' || (!!t.finishedAt && now - Date.parse(t.finishedAt) < STAY_MS);
+// Nobody stays at the desk of a project you have marked finished.
+const onDuty = (t: ChatThreadInfo, now: number) => !chat.project(t.projectId).finishedAt && (t.status === 'running' || (!!t.finishedAt && now - Date.parse(t.finishedAt) < STAY_MS));
 const INSIDE = new Set(['At work', 'Waiting for input']);
 /** One agent of a building: who, on what, and what they are doing this moment. */
 export interface CrewMember { id: string; name: string; title: string; doing: string; tone: 'work' | 'way' | 'wait' | 'error' | 'rest' }
@@ -125,6 +126,17 @@ export class ChatCity {
     return [...out];
   }
 
+  /** The chat project whose own building this is (not one that only borrows the General room). */
+  projectOf(site: Site): ChatProject | null {
+    const names = this.o.sites().keys();
+    return chat.projects.find((p) => this.site(p.id) === site && buildingName(p, names) === site.repo.name) ?? null;
+  }
+
+  /** When this building's project was marked finished (null: it is open, or not a project that can be finished). */
+  finished(site: Site): string | null {
+    return this.projectOf(site)?.finishedAt ?? null;
+  }
+
   private threadsAt(site: Site) { return chat.threads.filter((t) => this.site(t.projectId) === site); }
 
   /** The city's view of every chat: who is on duty and where. Working agents first, then the latest sleepers. */
@@ -169,11 +181,11 @@ export class ChatCity {
   isWorkplace(site: Site) { return this.workplaces().includes(site); }
 
   /** Everyone who belongs to this building right now and what each is doing, the busiest first (the card you get by picking it on the map). */
-  crew(site: Site): CrewMember[] {
+  crew(site: Site, most = 4): CrewMember[] {
     const now = Date.now();
     const here = this.inside(site);
     const rank = (t: ChatThreadInfo) => (t.status === 'running' ? 0 : t.status === 'error' ? 1 : onDuty(t, now) ? 2 : 3);
-    return this.threadsAt(site).sort((a, b) => rank(a) - rank(b)).slice(0, 4).map((t) => {
+    return this.threadsAt(site).sort((a, b) => rank(a) - rank(b)).slice(0, most).map((t) => {
       const inside = here.some((x) => x.thread === t);
       const [doing, tone]: [string, CrewMember['tone']] = t.status === 'running' ? (inside ? [t.lastAction || 'Working', 'work'] : ['On the way', 'way'])
         : t.status === 'error' ? ['Hit a problem', 'error']
@@ -211,7 +223,7 @@ export class ChatCity {
     const now = Date.now();
     const due = this.threadsAt(site).filter((t) => onDuty(t, now)).map((t) => t.agent);
     if (due.length) return `Locked · ${names(due)} on the way`;
-    return 'Locked · everyone has gone home';
+    return this.finished(site) ? 'Finished · chats are kept' : 'Locked · everyone has gone home';
   }
 
   /** Lights and locks follow the people. Cheap enough to run a few times a second. */

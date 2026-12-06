@@ -10,7 +10,8 @@ export const POD_SEAT = new THREE.Vector3(0.31, 0.6, -0.28);
 /** From door to door, and the body's length: how much room it needs at the curb. */
 export const POD_WIDTH = 1.52, POD_LENGTH = 2.8;
 
-export function podCarModel(color: number, driverLeft = true): Model {
+/** `taxi`: a cab, with a dark belt along its doors and a lit sign over the hoop. */
+export function podCarModel(color: number, driverLeft = true, taxi = false): Model {
   const group = new THREE.Group();
   const byMat = new Map<THREE.Material, THREE.BufferGeometry[]>();
   const owned: { dispose(): void }[] = [];
@@ -59,6 +60,12 @@ export function podCarModel(color: number, driverLeft = true): Model {
   put(new THREE.CylinderGeometry(0.018, 0.018, 1.28, 8).rotateZ(Math.PI / 2), chrome, 0, 1.235, 0.37);
   put(new THREE.TorusGeometry(0.58, 0.028, 8, 24, Math.PI), chrome, 0, 0.74, -0.66);
   for (const s of [-1, 1]) put(R(0.12, 0.07, 0.05, 0.02), body, s * 0.8, 0.9, 0.42);
+  if (taxi) {
+    const sign = mat(new THREE.MeshStandardMaterial({ color: 0xfff3c9, emissive: 0xffd36b, emissiveIntensity: 1.4, roughness: 0.5 }));
+    for (const s of [-1, 1]) put(new THREE.BoxGeometry(0.014, 0.1, 1.22), dark, s * 0.764, 0.6, -0.06);
+    put(R(0.46, 0.16, 0.18, 0.06), sign, 0, 1.4, -0.66);
+    put(new THREE.CylinderGeometry(0.02, 0.02, 0.06, 8), dark, 0, 1.31, -0.66);
+  }
   // The steering column.
   put(new THREE.CylinderGeometry(0.018, 0.018, 0.3, 8).rotateX(Math.PI / 2), dark, side * POD_SEAT.x, 0.815, 0.27, 0.3);
 

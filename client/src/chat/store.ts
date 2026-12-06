@@ -226,6 +226,13 @@ class ChatStore {
     this.emit({ kind: 'state' });
   }
 
+  /** Mark a project finished (its agents go home, its chats are kept), or open it again. */
+  async finishProject(id: string, finished: boolean) {
+    const p = await call<ChatProject>('PATCH', `/api/chat/projects/${encodeURIComponent(id)}`, { finished });
+    this.projects = this.projects.map((x) => (x.id === p.id ? p : x));
+    this.emit({ kind: 'state' });
+  }
+
   async removeProject(id: string) {
     await call('DELETE', `/api/chat/projects/${encodeURIComponent(id)}`);
     await this.refresh();
