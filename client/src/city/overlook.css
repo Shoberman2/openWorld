@@ -1,56 +1,78 @@
-.city-view-tools button, .city-view-feature button {
-  border: 0;
-  border-radius: 999px;
-  background: #faf9f4;
-  color: #252727;
-  font: inherit;
-  font-weight: 650;
-  font-size: 13px;
-  line-height: 1.2;
-  padding: 11px 14px;
-  min-height: 44px;
-  cursor: pointer;
-}
-.city-view-tools button:hover, .city-view-feature button:hover { background: #e9e7df; }
-.city-view-roster button:focus-visible { outline: 2px solid #d2925f; outline-offset: 2px; }
+/* The residents panel on the map: who lives in the city, the camera that follows them and the timeline. White like the
+   chat bar and the list of projects it sits beside; dark when the chat is. */
 .city-view-roster {
+  --r-bg: #ffffff; --r-dim: #f4f4f2; --r-ink: #1a1a18; --r-ink2: #5a574f; --r-ink3: #6d6b63;
+  --r-shadow: 0 1px 2px rgba(20, 20, 15, .08), 0 14px 36px rgba(20, 20, 15, .22);
   position: absolute;
   top: 76px;
   right: 17px;
-  width: min(300px, calc(100vw - 34px));
+  width: min(340px, calc(100vw - 34px));
   max-height: min(520px, calc(100vh - 155px));
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 17px;
+  gap: 14px;
+  padding: 18px 16px 16px;
   overflow: auto;
   pointer-events: auto;
-  border-radius: 19px;
-  background: #151915f2;
-  color: #f5f3ec;
+  border-radius: 26px;
+  background: var(--r-bg);
+  color: var(--r-ink);
+  font: 400 16px/1.35 Inter, system-ui, sans-serif;
+  letter-spacing: 0;
+  -webkit-font-smoothing: antialiased;
   scrollbar-width: thin;
-  box-shadow: 0 10px 32px #11130f2e;
+  box-shadow: var(--r-shadow);
 }
-.city-view-roster h2 { margin: 0 0 4px; font-size: 22px; letter-spacing: -.025em; text-transform: none; color: inherit; }
-.city-view-roster p { margin: 0; font-size: 14px; color: #c5c9bc; }
-.city-view-tools { display: flex; flex-wrap: wrap; gap: 4px; }
-.city-view-tools button { min-width: 44px; padding-inline: 8px; }
-.city-view-feature, .city-view-list { display: grid; gap: 5px; }
-.city-view-feature { align-items: start; grid-template-columns: 1fr auto; }
-.city-view-feature p { grid-column: 1 / -1; overflow-wrap: anywhere; }
-.city-view-feature [data-action="walk"] { grid-column: 1 / -1; }
-.city-view-list > button {
-  border: 0;
-  padding: 8px 10px;
-  border-radius: 10px;
+.city-view-roster[data-theme="dark"] {
+  --r-bg: #17171a; --r-dim: #222226; --r-ink: #f2f2ef; --r-ink2: #b4b2ac; --r-ink3: #8c8a84;
+  --r-shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 14px 36px rgba(0, 0, 0, .5);
+}
+.city-view-roster button { border: 0; font: inherit; color: inherit; cursor: pointer; }
+.city-view-roster button:focus-visible { outline: 2px solid var(--r-ink); outline-offset: 2px; }
+.city-view-roster h2 { margin: 0 0 2px; font-size: 22px; font-weight: 600; line-height: 1.2; letter-spacing: -.025em; text-transform: none; color: inherit; }
+.city-view-roster p { margin: 0; font-size: 15px; color: var(--r-ink2); }
+.city-view-tools { display: flex; flex-wrap: wrap; gap: 6px; }
+.city-view-tools button, .city-view-feature button {
   min-height: 44px;
-  text-align: left;
-  background: #252d25;
-  color: #f5f3ec;
-  cursor: pointer;
+  padding: 0 15px;
+  border-radius: 999px;
+  background: var(--r-dim);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
 }
-.city-view-list > button[aria-pressed="true"] { background: #46513e; }
-.city-view-list small { display: block; margin-top: 3px; color: #d0d2c7; }
+.city-view-tools button:hover, .city-view-feature button:hover { background: color-mix(in srgb, var(--r-ink) 11%, var(--r-bg)); }
+/* The camera: one bar of five, not five pills. */
+.city-view-tools[aria-label="Camera controls"] { flex-wrap: nowrap; gap: 0; padding: 4px; border-radius: 999px; background: var(--r-dim); }
+.city-view-tools[aria-label="Camera controls"] button { flex: 1 1 0; min-width: 0; min-height: 40px; padding: 0 4px; background: none; }
+.city-view-tools[aria-label="Camera controls"] button:hover { background: var(--r-bg); }
+/* Auto camera and Timeline are switches, said in words: quiet until they are on. */
+.city-director { gap: 2px; margin: -4px 0 -2px; }
+.city-director button { padding: 0 13px; background: none; color: var(--r-ink2); font-weight: 500; }
+.city-director button[aria-pressed="true"], .city-director button[aria-expanded="true"] { background: var(--r-dim); color: var(--r-ink); font-weight: 600; }
+/* The one you picked: what they are on, and what you can do with them. */
+.city-view-feature { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.city-view-feature p { flex: 0 0 100%; padding: 0 4px; overflow-wrap: anywhere; color: var(--r-ink); font-size: 16px; font-weight: 500; }
+.city-view-feature [data-action="walk"] { flex: 0 0 100%; }
+.city-view-feature [data-action="details"] { padding: 0 12px; background: none; color: var(--r-ink2); font-weight: 500; }
+.city-view-feature [data-action="details"]:hover { background: var(--r-dim); color: var(--r-ink); }
+.city-view-feature select { flex: 1 1 120px; min-height: 44px; min-width: 0; padding: 0 10px; font: inherit; font-size: 15px; color: var(--r-ink); background: var(--r-dim); border: 0; border-radius: 12px; }
+/* Everyone, one row each: a name, and under it what they are doing and where. */
+.city-view-list { display: grid; gap: 1px; margin: 0 -4px; }
+.city-view-list > button {
+  display: grid;
+  gap: 1px;
+  padding: 7px 12px;
+  border-radius: 14px;
+  min-height: 52px;
+  text-align: left;
+  background: none;
+}
+.city-view-list > button:hover { background: var(--r-dim); }
+.city-view-list > button[aria-pressed="true"] { background: var(--r-dim); }
+.city-view-list strong { font-size: 16px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.city-view-list small { display: block; font-size: 15px; color: var(--r-ink2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .city-view-roster [hidden], .city-view-roster[hidden] { display: none; }
 body.overlooking-city #click-to-look, body.overlooking-city #prompt { visibility: hidden; }
 body.overlooking-city #hud .ow-tp-btn, body.overlooking-city .ow-look { display: none; }
@@ -58,13 +80,12 @@ body.overlooking-city #hud .ow-tp-btn, body.overlooking-city .ow-look { display:
 @media (max-width: 660px) {
   .city-view-roster { top: auto; bottom: 115px; max-height: 36dvh; padding: 12px; }
 }
-.city-director button[aria-pressed="true"], .city-view-events button:hover { background: #cddac6; color: #171c16; }
-.city-view-history { display: grid; gap: 7px; }
-.city-view-history label { display: grid; gap: 3px; font-size: 14px; }
-.city-view-history input { width: 100%; accent-color: #d1dbc8; }
-.city-view-events { display: grid; gap: 4px; max-height: 145px; overflow: auto; }
-.city-view-events button { border: 0; min-height: 42px; border-radius: 8px; background: #252d25; color: #f5f3ec; text-align: left; padding: 7px; cursor: pointer; }
-.city-view-feature select { min-height: 44px; min-width: 0; font: inherit; color: #f5f3ec; background: #252d25; border: 1px solid #637064; border-radius: 9px; }
+.city-view-history { display: grid; gap: 8px; }
+.city-view-history label { display: grid; gap: 4px; padding: 0 4px; font-size: 15px; color: var(--r-ink2); }
+.city-view-history input { width: 100%; accent-color: var(--r-ink); }
+.city-view-events { display: grid; gap: 1px; max-height: 145px; overflow: auto; }
+.city-view-events button { min-height: 44px; border-radius: 12px; background: none; text-align: left; padding: 6px 10px; font-size: 15px; }
+.city-view-events button:hover { background: var(--r-dim); }
 .city-inbox-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .city-inbox-actions [aria-pressed="true"] { background: var(--accent); color: #16161a; }
 .city-inbox-content, .city-inbox-form { display: grid; align-content: start; gap: 12px; margin-top: 11px; }
@@ -83,58 +104,64 @@ body.overlooking-city #hud .ow-tp-btn, body.overlooking-city .ow-look { display:
 /* ---- The city as a map ---- */
 body.overlooking-city #game { cursor: grab; }
 body.overlooking-city #game:active { cursor: grabbing; }
-.city-view-roster header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.city-view-roster header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 0 4px; }
 .city-view-body { display: flex; flex-direction: column; gap: 12px; }
-.city-view-fold {
-  flex: none; border: 0; border-radius: 999px; min-height: 44px; padding: 0 16px; background: #252d25; color: #f5f3ec;
-  font: inherit; font-size: 14px; font-weight: 600; cursor: pointer;
-}
-.city-view-fold:hover { background: #313a30; }
+/* Close: the same quiet chip as "Hide" on the list of projects and "Enter" on the chat bar. */
+.city-view-roster .city-view-fold { flex: none; min-height: 34px; padding: 0 12px; border-radius: 999px; background: var(--r-dim); color: var(--r-ink2); font-size: 14px; font-weight: 500; }
+.city-view-roster .city-view-fold:hover { color: var(--r-ink); }
 
 /* The card over a place you clicked: what it is, and the way in. */
 .city-map-card {
-  position: fixed; z-index: 4; width: max-content; max-width: min(320px, calc(100vw - 24px)); transform: translateX(-50%);
-  display: grid; gap: 2px; padding: 16px 18px 16px; border-radius: 20px; pointer-events: auto;
-  background: #fff; color: #1a1a18; box-shadow: 0 1px 2px rgba(20, 20, 15, .08), 0 14px 36px rgba(20, 20, 15, .26);
-  font: 400 16px/1.4 Inter, system-ui, sans-serif; letter-spacing: 0;
+  --k-bg: #ffffff; --k-dim: #f4f4f2; --k-ink: #1a1a18; --k-ink2: #5a574f; --k-ink3: #6d6b63; --k-ok: #1f7a4d; --k-warn: #b45309; --k-bad: #b4372f;
+  --k-shadow: 0 1px 2px rgba(20, 20, 15, .08), 0 14px 36px rgba(20, 20, 15, .26);
+  position: fixed; z-index: 4; width: max-content; max-width: min(340px, calc(100vw - 24px)); transform: translateX(-50%);
+  display: grid; gap: 3px; padding: 18px 20px 18px; border-radius: 26px; pointer-events: auto;
+  background: var(--k-bg); color: var(--k-ink); box-shadow: var(--k-shadow);
+  font: 400 16px/1.4 Inter, system-ui, sans-serif; letter-spacing: 0; -webkit-font-smoothing: antialiased;
+}
+.city-map-card[data-theme="dark"] {
+  --k-bg: #17171a; --k-dim: #222226; --k-ink: #f2f2ef; --k-ink2: #b4b2ac; --k-ink3: #8c8a84; --k-ok: #4cc38a; --k-warn: #f5a524; --k-bad: #f2555a;
+  --k-shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 14px 36px rgba(0, 0, 0, .55);
 }
 .city-map-card[hidden] { display: none; }
-.city-map-card strong { font-size: 18px; font-weight: 600; letter-spacing: -.01em; overflow-wrap: anywhere; }
-.city-map-card span { color: #5a574f; overflow-wrap: anywhere; }
-.city-map-card-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.city-map-card strong { display: flex; align-items: center; font-size: 20px; font-weight: 600; line-height: 1.25; letter-spacing: -.02em; overflow-wrap: anywhere; }
+body.overlooking-city .city-map-card strong .pmark { width: 28px; height: 28px; margin-right: 11px; border-radius: 9px; font-size: 11.5px; vertical-align: 0; }
+.city-map-card strong .pmark.logo img { width: 21px; height: 21px; }
+.city-map-card span { color: var(--k-ink2); overflow-wrap: anywhere; }
+.city-map-card-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 .city-map-card button {
   border: 0; border-radius: 999px; min-height: 44px; padding: 0 20px; font: inherit; font-weight: 600; cursor: pointer;
-  background: #f4f4f2; color: #1a1a18; transition: transform .12s ease, background .12s ease;
+  background: var(--k-dim); color: var(--k-ink); transition: transform .12s ease, background .12s ease;
 }
-.city-map-card button[data-map="drop"] { background: #1a1a18; color: #fff; }
+.city-map-card button:focus-visible { outline: 2px solid var(--k-ink); outline-offset: 2px; }
+.city-map-card button[data-map="drop"] { background: var(--k-ink); color: var(--k-bg); }
 .city-map-card button:hover { transform: translateY(-1px); }
 /* A building you can command from here: its agents, and a box to tell them what to do. Send is the one solid button. */
-.city-map-card.commands { width: min(340px, calc(100vw - 24px)); }
-.city-map-card.commands button[data-map="drop"] { background: #f4f4f2; color: #1a1a18; }
-.city-map-crew { display: grid; gap: 2px; margin: 10px -8px 0; }
+.city-map-card.commands { width: min(360px, calc(100vw - 24px)); max-width: none; }
+.city-map-card.commands button[data-map="drop"] { background: var(--k-dim); color: var(--k-ink); }
+.city-map-crew { display: grid; gap: 2px; margin: 12px -10px 0; }
 .city-map-crew[hidden] { display: none; }
 .city-map-card .city-map-crew button {
-  display: grid; gap: 0; justify-items: start; text-align: left; min-height: 48px; padding: 5px 8px; border-radius: 12px;
+  display: grid; gap: 0; justify-items: start; text-align: left; min-height: 52px; padding: 6px 10px; border-radius: 14px;
   background: none; font-weight: 400;
 }
-.city-map-card .city-map-crew button:hover { background: #f4f4f2; transform: none; }
+.city-map-card .city-map-crew button:hover { background: var(--k-dim); transform: none; }
 .city-map-crew b { font-weight: 600; }
-.city-map-crew i { font-style: normal; color: #5a574f; overflow-wrap: anywhere; }
-.city-map-crew button[data-tone="work"] i { color: #1f7a4d; }
-.city-map-crew button[data-tone="wait"] i { color: #b45309; }
-.city-map-crew button[data-tone="error"] i { color: #b4372f; }
-.city-map-command { display: flex; margin-top: 10px; border-radius: 999px; background: #f4f4f2; overflow: hidden; }
-.city-map-command:focus-within { outline: 2px solid #1a1a18; outline-offset: 2px; }
+.city-map-crew i { font-style: normal; color: var(--k-ink2); overflow-wrap: anywhere; }
+.city-map-crew button[data-tone="work"] i { color: var(--k-ok); }
+.city-map-crew button[data-tone="wait"] i { color: var(--k-warn); }
+.city-map-crew button[data-tone="error"] i { color: var(--k-bad); }
+.city-map-command { display: flex; margin-top: 12px; border-radius: 999px; background: var(--k-dim); overflow: hidden; }
+.city-map-command:focus-within { outline: 2px solid var(--k-ink); outline-offset: 2px; }
 .city-map-command input {
-  flex: 1; min-width: 0; min-height: 48px; padding: 0 6px 0 18px; border: 0; background: none; color: #1a1a18; font: inherit; outline: none;
+  flex: 1; min-width: 0; min-height: 50px; padding: 0 6px 0 20px; border: 0; background: none; color: var(--k-ink); font: inherit; outline: none;
 }
-.city-map-command input::placeholder { color: #6d6b63; }
-.city-map-card .city-map-command button { align-self: stretch; min-height: 48px; background: #1a1a18; color: #fff; }
-.city-map-card .city-map-command button:hover { transform: none; background: #000; }
-.city-map-note { margin: 8px 0 0; color: #5a574f; }
-.city-map-note.bad { color: #b4372f; }
+.city-map-command input::placeholder { color: var(--k-ink3); opacity: 1; }
+.city-map-card .city-map-command button { align-self: stretch; min-height: 50px; padding: 0 22px; background: var(--k-ink); color: var(--k-bg); }
+.city-map-card .city-map-command button:hover { transform: none; background: var(--k-ink); opacity: .86; }
+.city-map-note { margin: 10px 0 0; color: var(--k-ink2); }
+.city-map-note.bad { color: var(--k-bad); }
 .city-map-note[hidden] { display: none; }
-.city-map-card button:focus-visible { outline: 2px solid #1a1a18; outline-offset: 2px; }
 
 .city-map-hint {
   position: fixed; left: 50%; bottom: 26px; z-index: 3; transform: translateX(-50%); margin: 0; padding: 10px 18px; border-radius: 999px;
@@ -210,53 +237,92 @@ body.overlooking-city .wlabel.resident-home { background: rgba(255, 255, 255, .8
 @keyframes city-map-pulse { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(.62); opacity: .55; } }
 @media (prefers-reduced-motion: reduce) { body.overlooking-city .wlabel.agent::before { animation: none; } }
 
-/* The projects board: top left of the map. Each project is a section with its mark, the news from its building and its agents. */
+/* The projects list: under the chat bar, top right of the map, and built like it. A white bar that says "Projects",
+   then one line per project: its mark, its name, and at the right end what is going on in its building. */
 .city-board {
-  --b-bg: rgba(255, 255, 255, .96); --b-ink: #1a1a18; --b-ink2: #5a574f; --b-ink3: #6d6b63; --b-dim: #f1f0ec; --b-ok: #1f7a4d; --b-warn: #b45309; --b-bad: #b4372f;
-  position: absolute; top: 16px; left: 16px; z-index: 3; width: 300px; max-height: min(64vh, 600px); display: none; flex-direction: column; padding: 6px;
-  border-radius: 22px; background: var(--b-bg); color: var(--b-ink); font: 500 14px/1.3 Inter, system-ui, sans-serif; pointer-events: auto;
-  box-shadow: 0 1px 2px rgba(20, 20, 15, .08), 0 10px 28px rgba(20, 20, 15, .2); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+  --b-bg: #ffffff; --b-dim: #f4f4f2; --b-ink: #1a1a18; --b-ink2: #5a574f; --b-ink3: #6d6b63; --b-ok: #1f7a4d; --b-warn: #b45309; --b-bad: #b4372f;
+  --b-shadow: 0 1px 2px rgba(20, 20, 15, .08), 0 14px 36px rgba(20, 20, 15, .22);
+  position: absolute; top: 78px; right: 16px; z-index: 3; width: 340px; max-height: max(220px, calc(100vh - 332px)); max-height: max(220px, calc(100dvh - 332px));
+  display: none; flex-direction: column; border-radius: 26px; background: var(--b-bg); color: var(--b-ink); box-shadow: var(--b-shadow);
+  font: 400 16px/1.3 Inter, system-ui, sans-serif; letter-spacing: 0; -webkit-font-smoothing: antialiased; pointer-events: auto; overflow: hidden;
 }
-.city-board[data-theme="dark"] { --b-bg: rgba(23, 23, 26, .95); --b-ink: #f2f2ef; --b-ink2: #b4b2ac; --b-ink3: #8c8a84; --b-dim: #26262b; --b-ok: #4cc38a; --b-warn: #f5a524; --b-bad: #f2555a; }
+.city-board[data-theme="dark"] {
+  --b-bg: #17171a; --b-dim: #222226; --b-ink: #f2f2ef; --b-ink2: #b4b2ac; --b-ink3: #8c8a84; --b-ok: #4cc38a; --b-warn: #f5a524; --b-bad: #f2555a;
+  --b-shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 14px 36px rgba(0, 0, 0, .5);
+}
 body.overlooking-city .city-board:not([hidden]) { display: flex; }
+/* The open chat has that corner, and so do Settings and photo mode. */
+body.overlooking-city.chat-open .city-board:not([hidden]) { display: none; }
+body.photo-mode .city-board, body.settings-open .city-board { visibility: hidden; }
 .city-board button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; text-align: left; }
 .city-board button:focus-visible { outline: 2px solid var(--b-ink); outline-offset: -2px; }
-.city-board-toggle { display: flex; align-items: baseline; gap: 9px; width: 100%; padding: 9px 12px 9px; border-radius: 16px; }
-.city-board-toggle b { font-size: 16px; font-weight: 600; letter-spacing: -.01em; }
-.city-board-count { flex: 1; font-size: 13px; font-weight: 600; color: var(--b-ok); white-space: nowrap; }
-.city-board-count[data-tone="way"] { color: var(--b-ink2); }
-.city-board-toggle i { font-style: normal; font-size: 13px; color: var(--b-ink3); }
-.city-board-toggle:hover i { color: var(--b-ink); }
-.city-board.folded { width: auto; border-radius: 999px; padding: 2px 6px; }
+/* The bar: the chat bar's twin, a size down so the two read as one thing with the chat on top. */
+.city-board-bar { flex: none; display: flex; align-items: center; gap: 10px; width: 100%; height: 52px; padding: 0 9px 0 20px; border-radius: 26px; }
+.city-board-bar b { font-size: 17px; font-weight: 600; letter-spacing: -.01em; }
+.city-board-count { flex: 1; min-width: 0; font-size: 15px; font-weight: 500; color: var(--b-ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.city-board-bar kbd { flex: none; padding: 6px 11px; border-radius: 999px; background: var(--b-dim); color: var(--b-ink2); font: 500 14px/1.4 Inter, system-ui, sans-serif; }
+.city-board-bar:hover kbd { color: var(--b-ink); }
+.city-board.folded { border-radius: 999px; }
 .city-board.folded .city-board-list { display: none; }
-.city-board-list { display: grid; gap: 10px; padding: 2px 0 4px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
-.city-board section { display: grid; gap: 1px; }
-.city-board-project { display: flex; align-items: center; width: 100%; padding: 7px 10px; border-radius: 14px; }
-.city-board-project .pmark { width: 28px; height: 28px; margin-right: 11px; border-radius: 9px; font-size: 11.5px; vertical-align: 0; }
-.city-board-project .pmark.logo img { width: 21px; height: 21px; }
-.city-board-project span { display: grid; min-width: 0; }
-.city-board-project b { font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.city-board small { font-size: 13px; font-weight: 500; color: var(--b-ink2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.city-board [data-tone="work"] small { color: var(--b-ok); }
-.city-board [data-tone="wait"] small { color: var(--b-warn); }
-.city-board [data-tone="error"] small { color: var(--b-bad); }
-.city-board section > [data-tone="rest"] small { color: var(--b-ink3); }
-.city-board-agent { display: flex; align-items: center; margin-left: 15px; }
-.city-board-agent > button:first-child { flex: 1; min-width: 0; display: flex; align-items: center; padding: 6px 8px 6px 10px; border-radius: 12px; }
-.city-board-agent .bot-chip { flex: none; margin: 0 12px 0 2px; }
-.city-board-agent b { flex: none; margin-right: 8px; font-size: 14px; font-weight: 600; }
-.city-board-agent small { flex: 1; }
-.city-board-chat { flex: none; padding: 6px 10px; border-radius: 12px; font-size: 13px; color: var(--b-ink2); }
-.city-board-project:hover, .city-board-agent button:hover, .city-board-toggle:hover { background: var(--b-dim); }
+.city-board-list { display: grid; gap: 2px; padding: 0 6px 6px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.city-board section { display: grid; border-radius: 20px; }
+.city-board section.open { background: var(--b-dim); }
+/* A project: one line you can read down the list. Name on the left, the news on the right in its tone. */
+.city-board-project { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 52px; padding: 0 16px 0 11px; border-radius: 20px; }
+.city-board-project:hover, .city-board-agent > button:first-child:hover { background: var(--b-dim); }
+.city-board section.open .city-board-project:hover, .city-board section.open .city-board-agent > button:first-child:hover { background: color-mix(in srgb, var(--b-ink) 7%, transparent); }
+.city-board .city-board-project .pmark { width: 30px; height: 30px; margin: 0; border-radius: 9px; font-size: 12px; vertical-align: 0; }
+.city-board .city-board-project .pmark.logo img { width: 22px; height: 22px; border-radius: 4px; }
+.city-board-project b { flex: 1 1 auto; min-width: 3ch; font-size: 17px; font-weight: 600; letter-spacing: -.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.city-board-project small { flex: 0 1 auto; max-width: 58%; font-size: 15px; font-weight: 500; color: var(--b-ink2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The dot the chat bar wears while someone works, here on every line where something is going on. */
+.city-board-project small::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 50%; background: var(--b-ink3); opacity: .45; vertical-align: 1px; }
+.city-board section[data-tone="work"] .city-board-project small { color: var(--b-ok); }
+.city-board section[data-tone="work"] .city-board-project small::before { background: var(--b-ok); opacity: 1; animation: city-map-pulse 1.6s ease-in-out infinite; }
+.city-board section[data-tone="wait"] .city-board-project small { color: var(--b-warn); }
+.city-board section[data-tone="wait"] .city-board-project small::before { background: var(--b-warn); opacity: 1; }
+.city-board section[data-tone="error"] .city-board-project small { color: var(--b-bad); }
+.city-board section[data-tone="error"] .city-board-project small::before { background: var(--b-bad); opacity: 1; }
+.city-board section[data-tone="way"] .city-board-project small::before { opacity: .8; }
+.city-board section[data-tone="rest"] .city-board-project small { color: var(--b-ink3); }
+.city-board section[data-tone="rest"] .city-board-project small::before { display: none; }
+@media (prefers-reduced-motion: reduce) { .city-board-project small::before { animation: none !important; } }
+/* The agents of the project you picked: who, and under the name what each is doing this moment. */
+.city-board-agents { display: grid; gap: 1px; padding: 0 0 6px; }
+.city-board-agent { display: flex; align-items: center; padding-right: 4px; }
+.city-board-agent > button:first-child { flex: 1; min-width: 0; display: flex; align-items: center; gap: 14px; min-height: 52px; padding: 5px 8px 5px 16px; border-radius: 16px; }
+body.overlooking-city .city-board .bot-chip { flex: none; margin: 0 2px; vertical-align: 0; }
+.city-board-agent span { display: grid; min-width: 0; }
+.city-board-agent b { font-size: 16px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.city-board-agent small { font-size: 15px; font-weight: 400; color: var(--b-ink2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.city-board-agent[data-tone="work"] small { color: var(--b-ok); }
+.city-board-agent[data-tone="wait"] small { color: var(--b-warn); }
+.city-board-agent[data-tone="error"] small { color: var(--b-bad); }
+.city-board-agent.current > button:first-child { background: color-mix(in srgb, var(--b-ink) 9%, transparent); }
+.city-board-chat { flex: none; min-height: 44px; padding: 0 12px; border-radius: 12px; font-size: 15px; font-weight: 500; color: var(--b-ink2); }
 .city-board-chat:hover { color: var(--b-ink); }
-.city-board-empty { margin: 0; padding: 4px 12px 10px; font-size: 14px; line-height: 1.45; color: var(--b-ink2); }
-@media (max-width: 1060px) { .city-board { top: 72px; } }
-@media (max-width: 660px) { .city-board { top: 74px; left: 12px; width: min(300px, calc(100vw - 24px)); max-height: 44dvh; } }
+.city-board-none { margin: 0; padding: 2px 16px 10px 53px; font-size: 15px; color: var(--b-ink2); }
+.city-board-empty { margin: 0; padding: 2px 20px 16px; font-size: 16px; line-height: 1.45; color: var(--b-ink2); }
 .city-board section.finished .pmark { filter: grayscale(1); opacity: .6; }
-.city-board section.finished b { color: var(--b-ink2); font-weight: 500; }
+.city-board section.finished .city-board-project b { color: var(--b-ink2); font-weight: 500; }
+/* The residents panel shares that corner: beside the list where there is room, in its place where there is not. */
+@media (min-width: 1101px) { body.overlooking-city.city-board-shown:not(.chat-open) .city-view-roster { right: 366px; } }
+@media (min-width: 701px) and (max-width: 1100px) { body.overlooking-city.city-roster-open .city-board:not([hidden]) { display: none; } }
+/* A phone: the chat bar is narrower and closer to the edge, and the list opens across the screen. */
+@media (max-width: 700px) {
+  .city-board { top: 68px; right: 8px; width: min(280px, calc(100vw - 16px)); max-height: 52vh; max-height: 52dvh; }
+  .city-board:not(.folded) { left: 8px; width: auto; }
+}
 body.overlooking-city .wlabel.project.done .pmark { filter: grayscale(.85); }
+/* The project under the pointer in the list: its tag on the map steps forward so you see where it is. */
+body.overlooking-city .wlabel.project.hot {
+  z-index: 2; padding: 5px 11px 5px 6px; border-radius: 999px; background: #fff; color: #1a1a18; text-shadow: none;
+  box-shadow: 0 0 0 3px #1a1a18, 0 8px 22px rgba(20, 20, 15, .35);
+}
+body.overlooking-city .wlabel.project.hot small { color: #5a574f; }
+body.overlooking-city .wlabel.project.hot .pmark { box-shadow: none; }
 /* Finishing a project is a quiet text button beside the card's pills: it is not the thing you came here to press. */
 .city-map-card-actions button[data-map="finish"], .city-map-card-actions button[data-map="reopen"] {
-  background: none; padding-left: 8px; padding-right: 8px; color: #5a574f; font-weight: 500;
+  flex-basis: 100%; justify-self: start; text-align: left; min-height: 40px; padding: 0 8px; margin: 2px 0 -6px; background: none; color: var(--k-ink2); font-weight: 500;
 }
-.city-map-card-actions button[data-map="finish"]:hover, .city-map-card-actions button[data-map="reopen"]:hover { background: none; color: #1a1a18; }
+.city-map-card-actions button[data-map="finish"]:hover, .city-map-card-actions button[data-map="reopen"]:hover { background: none; color: var(--k-ink); transform: none; }

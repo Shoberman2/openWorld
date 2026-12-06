@@ -54,6 +54,10 @@ export class Labels {
   /** Optional line-of-sight test; labels behind buildings are hidden. Re-checked a few at a time. */
   occluder: ((from: THREE.Vector3, to: THREE.Vector3) => boolean) | null = null;
   maxVisible = 7;
+  /** A label to point out (the project under the pointer in the list of projects): it is shown first and wears `hot`. */
+  hot: string | null = null;
+  /** Parts of the screen something else has (the chat bar, the list of projects, the small map): no label is placed under them. */
+  keepOut: { x0: number; x1: number; y0: number; y1: number }[] = [];
   private cursor = 0;
 
   /**
@@ -98,15 +102,18 @@ export class Labels {
     } else for (const it of all) it.hidden = false;
     // Highest rank, then nearest first; at most `maxVisible`, and never two on top of each other.
     const shown: { it: typeof all[0]; x: number; y: number; d: number }[] = [];
+    const hot = this.hot ? this.items.get(this.hot) ?? null : null;
     for (const it of all) {
       const d = camera.position.distanceTo(it.pos);
       this.v.copy(it.pos).project(camera);
-      const visible = !it.hidden && d < it.maxDist && d > it.minDist && this.v.z < 1 && Math.abs(this.v.x) < 1.1 && Math.abs(this.v.y) < 1.1;
+      // The one being pointed out shows through whatever stands in front of it.
+      const visible = (!it.hidden || it === hot) && d < it.maxDist && d > it.minDist && this.v.z < 1 && Math.abs(this.v.x) < 1.1 && Math.abs(this.v.y) < 1.1;
+      it.el.classList.toggle('hot', it === hot);
       if (!visible) { it.el.style.display = 'none'; continue; }
       shown.push({ it, x: ((this.v.x + 1) / 2) * w, y: ((1 - this.v.y) / 2) * h, d });
     }
-    shown.sort((a, b) => b.it.rank - a.it.rank || a.d - b.d);
-    const placed: { x0: number; x1: number; y0: number; y1: number }[] = [];
+    shown.sort((a, b) => Number(b.it === hot) - Number(a.it === hot) || b.it.rank - a.it.rank || a.d - b.d);
+    const placed: { x0: number; x1: number; y0: number; y1: number }[] = [...this.keepOut];
     let n = 0;
     for (const s of shown) {
       const half = Math.min(150, (s.it.el.textContent?.length ?? 10) * 3.8 + 14);
