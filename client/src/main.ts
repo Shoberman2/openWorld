@@ -210,42 +210,56 @@ async function start(where: CityId | GeoPlace) {
       const s = spot.site;
       if (s) {
         const n = agentsByRepo().get(s.repo.name) ?? 0;
-        const own = dock ? chatCity?.projectOf(s) : null;
-        return { title: s.repo.name, mark: markHtml(s.repo), chat: !!dock && !!chatCity?.isWorkplace(s), finish: own && own.id !== 'general' ? (own.finishedAt ? 'reopen' : 'finish') : undefined,
+        return { title: s.repo.name, mark: markHtml(s.repo),
           sub: chatCity?.doorWords(s) ?? (n ? `${n} agent${n > 1 ? 's' : ''} working` : s.repo.showcase ? visitWord(s.repo) : tierWord(s.repo)) };
       }
       const area = earth.area(spot.point.x, spot.point.z);
       const street = place.locationName(spot.point.x, spot.point.z);
-      return { title: street || area.place || place.title, sub: [street ? area.place : '', area.sub].filter(Boolean).join(', ') || place.title, chat: false };
+      return { title: street || area.place || place.title, sub: [street ? area.place : '', area.sub].filter(Boolean).join(', ') || place.title };
     },
     dropIn: (spot) => { void dropIn(spot); },
-    chat: (site) => {
-      const project = chat.projects.find((p) => chatCity?.site(p.id) === site && buildingName(p, siteByRepo.keys()) === site.repo.name);
-      if (!project || !dock) return;
-      const latest = chat.threads.find((t) => t.projectId === project.id);
-      if (latest) dock.open(latest.id); else dock.openProject(project.id);
-    },
-    crew: (site) => chatCity?.crew(site) ?? [],
-    command: async (site, agentId, text) => {
-      const project = chat.projects.find((p) => chatCity?.site(p.id) === site && buildingName(p, siteByRepo.keys()) === site.repo.name);
-      if (!project || !dock) throw new Error('This building has no chat project yet.');
-      await dock.command(project.id, agentId, text);
-    },
-    openAgent: (id) => dock?.open(id),
-    finish: async (site, finished) => {
-      const project = chatCity?.projectOf(site);
-      if (!project || project.id === 'general') throw new Error('This building has no project to finish.');
-      await chat.finishProject(project.id, finished);
-      tagNews = '';
+    // Your own project buildings open in the chat window (its list of projects, or the open chat), not in a card over the map.
+    claim: (site) => {
+      if (!board || !dock) return false;
+      const own = chatCity?.isWorkplace(site) ?? false;
+      if (dock.isOpen) {
+        const project = own ? chatCity?.projectOf(site) : null;
+        if (project) dock.openProject(project.id);
+        return !!project;
+      }
       boardTick = 0;
+      return true;
     },
   }, !!residents) : null;
-  // The projects board on the map: every project with agents, who is on it and what each is doing.
-  const board = overlook && residents ? new ProjectBoard($('hud'), {
-    open: (key) => { const s = siteByRepo.get(key); if (s) overlook.showSite(s); },
-    close: () => overlook.clearPick(),
-    follow: (id) => overlook.watch(id),
-    chat: (thread) => dock?.open(thread),
+  // The chat window shows the people picked on the map: the residents panel waits until asked for (Residents, in the chat).
+  if (overlook && residents && !DEMO) overlook.autoRoster = false;
+  // The projects in the chat window: on the map, under the chat bar, what is going on in each project, who is on it and what each is doing.
+  // It goes into the window once the chat is set up (below); until then it waits in this holder.
+  const boardHost = document.createElement('div');
+  boardHost.className = 'city-board-host';
+  const board = overlook && residents && !DEMO ? new ProjectBoard(boardHost, {
+    open: (key) => {
+      const s = key ? siteByRepo.get(key) : null;
+      if (s) overlook.showSite(s); else overlook.clearPick();
+      boardTick = 0;
+    },
+    follow: (id) => { overlook.watch(id); boardTick = 0; },
+    member: (id, action) => {
+      const r = residents.snapshot.find((x) => x.id === id);
+      if (action === 'chat') { if (id.startsWith('chat:')) dock?.open(id.slice(5)); }
+      else if (action === 'meet') { if (r) void meetResident(r); }
+      else inspectResident(id);
+    },
+    project: (key, action) => {
+      const s = siteByRepo.get(key);
+      if (!s) return;
+      const project = chatCity?.projectOf(s);
+      if (action === 'drop') void dropIn({ point: s.top.clone(), site: s });
+      else if (action === 'chat') { if (project) dock?.openProject(project.id); }
+      else if (project && project.id !== 'general') {
+        void chat.finishProject(project.id, action === 'finish').then(() => { tagNews = ''; boardTick = 0; }, (e: Error) => toast(esc(e.message)));
+      }
+    },
     point: (key) => { labels.hot = key ? `b:${key}` : null; },
   }) : null;
   const cssColor = (n: number) => `#${n.toString(16).padStart(6, '0')}`;
@@ -262,6 +276,7 @@ async function start(where: CityId | GeoPlace) {
     if (!residents || !sitesHere()) return null;
     const roster = residents.snapshot;
     const counts = agentsByRepo();
+    const followed = overlook?.selected ? roster.find((r) => r.id === overlook.selected) ?? null : null;
     const busy: BoardProject[] = [], quiet: BoardProject[] = [], done: BoardProject[] = [];
     for (const s of place.sites) {
       const works = !!chatCity?.isWorkplace(s);
@@ -279,6 +294,15 @@ async function start(where: CityId | GeoPlace) {
         const tone: BoardTone = r.phase === 'Waiting for input' || r.state === 'waiting' ? 'wait' : inside ? 'work' : 'way';
         members.push({ id: r.id, name: r.name, doing: tone === 'wait' ? 'Waiting for you' : inside ? r.title || 'Working' : r.phase, tone, accent: cssColor(botAccent(r.provider, r.model)), thread: null });
       }
+      // The one you follow is listed under its project whatever it is doing, with what you can do with it.
+      if (followed && followed.site === s) {
+        let m = members.find((x) => x.id === followed.id);
+        if (!m) {
+          m = { id: followed.id, name: followed.name, doing: followed.phase, tone: 'rest', accent: cssColor(botAccent(followed.provider, followed.model)), thread: followed.id.startsWith('chat:') ? followed.id.slice(5) : null };
+          members.push(m);
+        }
+        m.meet = followed.indoors ? 'Enter meeting room' : 'Meet at street level';
+      }
       const n = counts.get(s.repo.name) ?? 0;
       if (!members.length && !works && !n) continue;
       const progress = works ? chatCity!.progress(s) : null;
@@ -292,14 +316,23 @@ async function start(where: CityId | GeoPlace) {
         : tone === 'wait' ? (lead?.doing === 'At the desk' ? 'At the desk' : 'Waiting for you')
         : tone === 'way' ? 'On the way'
         : over ? 'Finished' : 'Nobody in';
+      const own = works ? chatCity!.projectOf(s) : null;
       (members.length ? busy : over ? done : quiet).push({
         key: s.repo.name, name: s.repo.name, mark: markHtml(s.repo), members, finished: over, brief,
+        chat: !!own, finish: own && own.id !== 'general' ? (own.finishedAt ? 'reopen' : 'finish') : undefined,
         words: progress?.words ?? (n ? `${n} working` : lead ? `${lead.name}: ${lead.doing}` : over ? 'Finished' : 'Nobody in'),
         tone,
       });
     }
     const byName = (a: BoardProject, b: BoardProject) => a.name.localeCompare(b.name);
-    return [...busy.sort(byName), ...quiet.sort(byName), ...done.sort(byName)];
+    const all = [...busy.sort(byName), ...quiet.sort(byName), ...done.sort(byName)];
+    // A building picked on the map that is not one of your projects opens in the window all the same: what it is, and the way in.
+    const picked = overlook?.pickedSite;
+    if (picked && !all.some((p) => p.key === picked.repo.name)) {
+      const words = picked.repo.showcase ? visitWord(picked.repo) : tierWord(picked.repo);
+      all.push({ key: picked.repo.name, name: picked.repo.name, mark: markHtml(picked.repo), members: [], brief: words, words, tone: 'rest', place: true });
+    }
+    return all;
   }
   let streetFirstPerson = false;
   cityScene.add(arrivals.group);
@@ -1245,6 +1278,8 @@ async function start(where: CityId | GeoPlace) {
       else toast('This agent has no place in the city yet.');
     },
   });
+  // The projects go into the chat window, under its bar: one window for the chat and the city's work.
+  if (dock && board) dock.slot.append(boardHost);
   // A reply landed while you were out in the city: say so, and one click opens it.
   chat.on((e) => {
     if (e.kind !== 'thread' || !e.was || e.was.status !== 'running') return;
@@ -1431,7 +1466,7 @@ async function start(where: CityId | GeoPlace) {
       const show = isOverhead && !inReplay && !interior && !generic && !busy;
       // The list opens the project the map is on: the building whose card is up, or the one the followed agent works in.
       const followed = show && overlook.selected ? residents?.snapshot.find((r) => r.id === overlook.selected) ?? null : null;
-      board.update(show ? boardProjects() : null, show, { project: overlook.shownSite?.repo.name ?? followed?.site.repo.name ?? null, agent: followed?.id ?? null });
+      board.update(show ? boardProjects() : null, show, { project: overlook.pickedSite?.repo.name ?? followed?.site.repo.name ?? null, agent: followed?.id ?? null });
       // Nothing on the map goes under the list: the card over a building stays beside it, and tags there wait.
       overlook.rightInset = window.innerWidth >= 900 ? board.inset : 0;
       labels.keepOut = show ? panelBoxes() : [];

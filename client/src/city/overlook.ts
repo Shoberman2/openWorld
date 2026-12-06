@@ -11,13 +11,11 @@ import './overlook.css';
 
 /** A place picked on the map: a point on the ground or a roof, and the project building there, if any. */
 export interface MapSpot { point: THREE.Vector3; site: Site | null }
-/** What the card over a picked place says, and whether it offers the project's chat. */
+/** What the card over a picked place says (a street, or a building that is not one of your projects: those open in the chat window). */
 export interface MapCard {
-  title: string; sub: string; chat: boolean;
+  title: string; sub: string;
   /** A project's mark, as HTML (city/marks.ts). */
   mark?: string;
-  /** The project can be marked finished from here, or opened again. */
-  finish?: 'finish' | 'reopen';
 }
 
 interface ViewActions {
@@ -31,18 +29,9 @@ interface ViewActions {
   describe(spot: MapSpot): MapCard;
   /** Land there and look around at street level. */
   dropIn(spot: MapSpot): void;
-  /** Open the chat of the project in that building. */
-  chat(site: Site): void;
-  /** The agents of the project in that building and what each is doing, the busiest first. */
-  crew(site: Site): CrewMember[];
-  /** Tell one of them what to do (or, with nobody there yet, a new agent). Rejects with words for the card when it can't. */
-  command(site: Site, agentId: string | null, text: string): Promise<void>;
-  /** Open one agent's chat. */
-  openAgent(id: string): void;
-  finish(site: Site, finished: boolean): Promise<void>;
+  /** The chat window takes this building: picking it opens the project there, with no card over the map. */
+  claim?(site: Site): boolean;
 }
-
-interface CrewMember { id: string; name: string; doing: string; tone: string }
 
 /** How close and how far the map camera goes, in meters from the spot it looks at. */
 const NEAR = 33, FAR = 1900;
@@ -233,30 +222,6 @@ export class CityOverlook {
       const spot = this.spot;
       if (!b || !spot || this.diving) return;
       if (b.dataset.map === 'drop') actions.dropIn(spot);
-      else if (b.dataset.map === 'chat' && spot.site) actions.chat(spot.site);
-      else if (b.dataset.map === 'agent' && b.dataset.id) actions.openAgent(b.dataset.id);
-      else if ((b.dataset.map === 'finish' || b.dataset.map === 'reopen') && spot.site) {
-        const site = spot.site, finished = b.dataset.map === 'finish';
-        b.disabled = true;
-        actions.finish(site, finished).then(() => {
-          // The card is drawn again for what the project is now.
-          if (this.spot?.site === site) { this.openSpot({ point: spot.point, site }); this.note(finished ? 'Finished. Everyone is heading home.' : 'Open again.'); }
-        }, (error: unknown) => { b.disabled = false; this.note(error instanceof Error ? error.message : 'That did not work.', true); });
-      }
-    });
-    // Telling a building what to do, from the map: the message goes to the agent at the top of its list.
-    this.card.addEventListener('submit', (event) => {
-      event.preventDefault();
-      const site = this.spot?.site;
-      const input = this.card.querySelector<HTMLInputElement>('.city-map-command input');
-      const text = input?.value.trim();
-      if (!site || !input || !text || this.sending) return;
-      const to = actions.crew(site)[0];
-      this.sending = true;
-      this.note(to ? `Sending to ${to.name}` : 'Sending');
-      actions.command(site, to?.id ?? null, text).then(() => {
-        if (this.spot?.site === site) { input.value = ''; this.note(to ? `Sent to ${to.name}` : 'An agent is on the way'); }
-      }, (error: Error) => { if (this.spot?.site === site) this.note(error.message, true); }).finally(() => { this.sending = false; });
     });
     // Typing in the card is not driving the map.
     for (const type of ['keydown', 'keyup', 'keypress', 'wheel', 'pointerdown'] as const) this.card.addEventListener(type, (event) => { this.idle = 0; event.stopPropagation(); });
@@ -627,10 +592,11 @@ export class CityOverlook {
     }
     const spot = this.spotAt(clientX, clientY);
     if (!spot) { this.pickNothing(); return; }
+    if (spot.site && this.actions.claim?.(spot.site)) { this.pickNothing(); this.picked = spot.site; return; }
     this.openSpot(spot);
   }
 
-  /** Bring a project's building into view and open its card, as picking it on the map does (from the list of projects). */
+  /** Bring a project's building into view and open it, as picking it on the map does (from the list of projects). */
   showSite(site: Site) {
     if (!this.active) return;
     // Far enough out that the roof is on screen: the camera looks at the foot of the building, and a tower's top would otherwise be above the view.
@@ -639,13 +605,18 @@ export class CityOverlook {
     const whole = lean > .08 ? tall / lean : tall * 3;
     this.focusOn(site.top, Math.min(this.far, Math.max(THREE.MathUtils.clamp(this.zoom, 110, 210), whole)));
     this.lastRoster = '';
-    this.openSpot({ point: site.top.clone(), site });
+    if (this.actions.claim?.(site)) { this.pickNothing(); this.picked = site; }
+    else this.openSpot({ point: site.top.clone(), site });
   }
 
-  /** The project building whose card is open, if one is (the list of projects opens the same one). */
-  get shownSite() { return this.active && this.spot?.site && !this.card.hidden ? this.spot.site : null; }
-  /** Put the open card away (the list of projects, when the open project is picked again). */
+  /** The building picked on the map that the chat window has open (it takes buildings, not streets); null when none is. */
+  private picked: Site | null = null;
+  /** The project building picked (its card, or the chat window, has it open): the list of projects opens the same one. */
+  get pickedSite() { return !this.active ? null : this.picked ?? (this.spot?.site && !this.card.hidden ? this.spot.site : null); }
+  /** Put the picked building away (the list of projects, when the open project is picked again). */
   clearPick() { this.pickNothing(); }
+  /** Whether picking someone on the map opens the residents panel beside it (off when the chat window shows them). */
+  autoRoster = true;
   /** How much of the right edge of the screen is taken by the list of projects, in pixels: the card keeps out of it. */
   rightInset = 0;
 
@@ -658,9 +629,10 @@ export class CityOverlook {
     this.lastRoster = '';
   }
 
-  /** The card over a place: what it is, and for a project's building who is in it and a box to tell them what to do. */
+  /** The card over a place: what it is, and the way in. */
   private openSpot(spot: MapSpot) {
     this.spot = spot;
+    this.picked = null;
     const words = this.actions.describe(spot);
     this.card.replaceChildren();
     const title = document.createElement('strong');
@@ -671,96 +643,28 @@ export class CityOverlook {
     sub.textContent = words.sub;
     const row = document.createElement('div');
     row.className = 'city-map-card-actions';
-    for (const [act, text] of [['drop', 'Drop in'], ...(spot.site && words.chat ? [['chat', 'Open chat']] : []), ...(spot.site && words.finish ? [[words.finish, words.finish === 'finish' ? 'Finish project' : 'Reopen project']] : [])]) {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.dataset.map = act;
-      b.textContent = text;
-      row.append(b);
-    }
-    this.card.append(title, sub);
-    const commands = !!spot.site && words.chat;
-    this.card.classList.toggle('commands', commands);
-    this.crewShown = '';
-    if (commands) {
-      // Who is in there and what each is doing, and a box to tell them what to do without leaving the map.
-      const crew = document.createElement('div');
-      crew.className = 'city-map-crew';
-      const form = document.createElement('form');
-      form.className = 'city-map-command';
-      const input = document.createElement('input');
-      input.type = 'text';
-      input.autocomplete = 'off';
-      input.enterKeyHint = 'send';
-      const send = document.createElement('button');
-      send.type = 'submit';
-      send.textContent = 'Send';
-      form.append(input, send);
-      const note = document.createElement('p');
-      note.className = 'city-map-note';
-      note.setAttribute('aria-live', 'polite');
-      note.hidden = true;
-      this.card.append(crew, form, note);
-    }
-    this.card.append(row);
+    const drop = document.createElement('button');
+    drop.type = 'button';
+    drop.dataset.map = 'drop';
+    drop.textContent = 'Drop in';
+    row.append(drop);
+    this.card.append(title, sub, row);
     this.card.hidden = false;
-    this.refreshCard();
     this.placeCard();
   }
 
-  private sending = false;
-  private crewShown = '';
-
-  private note(text: string, bad = false) {
-    const note = this.card.querySelector<HTMLElement>('.city-map-note');
-    if (!note) return;
-    note.textContent = text;
-    note.hidden = !text;
-    note.classList.toggle('bad', bad);
-  }
-
-  /** The card keeps up with the building it is about: who is in there, and what they are doing now. */
+  /** The card keeps up with the place it is about. */
   private refreshCard() {
     const spot = this.spot;
     if (!spot || this.card.hidden) return;
     const sub = this.card.querySelector<HTMLElement>('[data-sub]');
     const words = this.actions.describe(spot);
     if (sub && sub.textContent !== words.sub) sub.textContent = words.sub;
-    // A message sent to a finished project opens it again: the button follows.
-    const turn = this.card.querySelector<HTMLButtonElement>('button[data-map="finish"],button[data-map="reopen"]');
-    if (turn && words.finish && turn.dataset.map !== words.finish && !turn.disabled) {
-      turn.dataset.map = words.finish;
-      turn.textContent = words.finish === 'finish' ? 'Finish project' : 'Reopen project';
-    }
-    const list = this.card.querySelector<HTMLElement>('.city-map-crew');
-    if (!list || !spot.site) return;
-    const crew = this.actions.crew(spot.site);
-    const shown = crew.map((c) => `${c.id}|${c.name}|${c.doing}|${c.tone}`).join(';');
-    if (shown === this.crewShown && list.childElementCount === crew.length) return;
-    this.crewShown = shown;
-    const focused = (document.activeElement as HTMLElement | null)?.dataset?.id;
-    list.replaceChildren(...crew.map((c) => {
-      const row = document.createElement('button');
-      row.type = 'button';
-      row.dataset.map = 'agent';
-      row.dataset.id = c.id;
-      row.dataset.tone = c.tone;
-      const name = document.createElement('b');
-      name.textContent = c.name;
-      const doing = document.createElement('i');
-      doing.textContent = c.doing;
-      row.append(name, doing);
-      return row;
-    }));
-    list.hidden = !crew.length;
-    if (focused) list.querySelector<HTMLElement>(`[data-id="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
-    const input = this.card.querySelector<HTMLInputElement>('.city-map-command input');
-    const ask = crew[0] ? `Tell ${crew[0].name} what to do` : 'Tell an agent what to do here';
-    if (input && input.placeholder !== ask) { input.placeholder = ask; input.setAttribute('aria-label', ask); }
   }
 
   private pickNothing() {
     this.spot = null;
+    this.picked = null;
     this.card.hidden = true;
   }
 
@@ -909,8 +813,8 @@ export class CityOverlook {
     this.selectedCard.hidden = !selected || this.rewindAt !== null;
     this.selectedCard.replaceChildren();
     if (selected && this.rewindAt === null) {
-      // Someone picked on the map shows up here too, so their actions are in reach.
-      if (this.folded) this.setFolded(false);
+      // Someone picked on the map shows up here too, so their actions are in reach (unless the chat window has them).
+      if (this.folded && this.autoRoster) this.setFolded(false);
       const title = document.createElement('p');
       title.textContent = selected.title;
       this.selectedCard.append(title);

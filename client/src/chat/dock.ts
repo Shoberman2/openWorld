@@ -37,11 +37,8 @@ export interface ChatDock {
   summon(): void;
   /** Open on a new chat in one project (a building picked on the city map). */
   openProject(projectId: string): void;
-  /**
-   * Send without opening the chat (a building told what to do from the city map): to a thread's agent with that
-   * thread's own settings, or as the first message of a new chat in the project with the settings a new chat starts on.
-   */
-  command(projectId: string, threadId: string | null, text: string): Promise<void>;
+  /** A place under the bar, inside the same window, for what the city shows while the chat is closed (its projects). */
+  readonly slot: HTMLElement;
 }
 
 type View = 'home' | 'thread' | 'folders' | 'rules';
@@ -117,6 +114,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     <button type="button" class="owc-bar" data-act="bar" aria-expanded="false">
       <span class="owc-dot"></span><span class="owc-bar-text"></span><kbd></kbd>
     </button>
+    <div class="owc-slot"></div>
     <section class="owc-panel" hidden aria-label="Chats with your agents">
       <header class="owc-head"></header>
       <div class="owc-body"></div>
@@ -130,6 +128,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
   document.body.append(root);
   document.body.classList.add('has-chat');
   const bar = root.querySelector<HTMLButtonElement>('.owc-bar')!;
+  const slot = root.querySelector<HTMLElement>('.owc-slot')!;
   const panel = root.querySelector<HTMLElement>('.owc-panel')!;
   const head = root.querySelector<HTMLElement>('.owc-head')!;
   const body = root.querySelector<HTMLElement>('.owc-body')!;
@@ -750,6 +749,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     root.classList.toggle('open', on);
     document.body.classList.toggle('chat-open', on);
     bar.hidden = on;
+    slot.hidden = on;
     bar.setAttribute('aria-expanded', String(on));
     panel.hidden = !on;
     widen();
@@ -1048,6 +1048,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
   render();
 
   return {
+    slot,
     get isOpen() { return open; },
     open(id) {
       if (id && chat.thread(id)) { view = 'thread'; threadId = id; }
@@ -1063,13 +1064,6 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       if (chat.projects.some((p) => p.id === id)) projectId = id;
       setOpen(true);
       show('home', null);
-    },
-    async command(pid, tid, text) {
-      const t = tid ? chat.thread(tid) : null;
-      if (t) { await chat.send(t.id, text, { model: t.model, access: t.access, mode: t.mode, options: t.options }); return; }
-      const model = chat.model(draftModel);
-      if (!model) throw new Error(chat.setupHint ?? 'No model is connected yet. Add one in Settings.');
-      await chat.create(pid, text, { model: model.id, access: draftAccess, mode: draftMode, options: modelOptions[model.id] || {} });
     },
   };
 }
