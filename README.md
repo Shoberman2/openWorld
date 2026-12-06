@@ -124,16 +124,32 @@ OpenWorld is a place to work with your models, with the city as the screen. The 
 
 - **Projects**: **General** is for talk with no folder. Choose **Add a project folder** to work in a folder on this computer. Coding CLIs (Claude Code, Codex, Grok) work in that folder and keep their session, so a follow-up continues the same conversation. Models connected by key talk only.
 - **Access**: each chat is **Read only**, **Can edit** (edits files and runs safe commands) or **Full access** (runs anything in the project without asking).
+- **Model settings**: the **Model** field under the message box lists every connected model, with a filter when there are many. A model that takes them shows its own settings there: **Effort** (the levels that model really offers, read from the Claude, Codex and Grok CLIs) and **Fast** for Codex models with a priority tier. What you set is remembered per model.
+- **Mode**: **Do the work** or **Plan first**. In plan mode the agent only reads, lays out the steps and stops until you say go.
+- **Instructions**: choose **Instructions** in the chat panel to write what your agents should always know or do, for every chat and for one project. They go along with every message, to any model, and a chat already under way hears the change on its next message.
+- **Keep typing while it works**: a message sent while the agent is busy waits in line (up to five) and goes out when the turn before it ends. **Remove** takes it back out. **Stop** ends the turn and drops what was waiting.
 - **Every chat is an agent** with a name, an apartment and a workplace. Send a message and the agent leaves home, walks or drives to the project's building and takes a desk. The windows are lit while it works. It waits at the desk for a couple of minutes after it answers, then goes home to sleep, the lights go out and the doors lock.
 - **See it for yourself**: choose **Watch in the city** on a chat to follow its agent, press **V** for City view, or walk to the building in first person. The sign over the door says who is in, or that it is locked. Inside, the agent sits at a desk with its task over its head; press **E** beside it to open its chat.
 
-Chats are saved in `~/.openworld/chat` and stay on this computer. **Settings → Display & sound** has a light or dark chat.
+Chats are saved in `~/.openworld/chat` and stay on this computer. **Settings → Display & sound** has a light or dark chat, and **Wider panel** in the chat gives long replies a reading column.
+
+### The city as a map
+
+A city opens on the map: the whole city from above, with every project named, a green dot where someone is working and a tag that follows each agent on the move. You are the black **You** tag in the middle.
+
+- **Drag** to move the map, **scroll** or pinch to zoom toward the pointer, and drag with the right button (or hold **Shift**) to turn and tilt. **WASD** pans too. **Whole city** brings the full view back.
+- **Click a place** for a card: a project shows who is in and offers **Open chat**, and any spot offers **Drop in**, which dives to the street and stands you there in first person. A double click drops in at once.
+- **Street view** or **V** goes back to where you stand. **Settings → Display & sound → A city opens on** picks the map or the street, and `?view=map` or `?view=street` in the URL picks it for one visit.
+
+### Leave it open
+
+OpenWorld is made to sit open while you work somewhere else. The tab's title shows what is going on, for example `(1) Nova replied · 3 working · OpenWorld`. **Settings → Display & sound → Reply notifications** adds a desktop notification when a reply lands while OpenWorld is not the window in front; clicking it opens that chat. While another window has the keyboard the city is drawn at 30 frames a second to save power, and when you come back to a hidden tab the agents are where the time away took them.
 
 ## What's in the world
 
 **Three cities to start in.** The title screen offers **Default City**, **New York City** and **San Francisco**. Default City is an island downtown made for OpenWorld (avenues, a central park, a beach, about a thousand buildings) that needs no map download, so it loads in seconds. New York starts in Times Square and San Francisco in the Financial District, both from the real map. Once you are in the world, the map (**M**) still takes you anywhere on Earth: nothing is pre-downloaded, the world streams around you as map tiles.
 
-**A pixel look, in full 3D.** The city is drawn as chunky pixels with dark outlines and a short dithered color ramp, on top of the same lit, shadowed, moving 3D world. **Settings → Display & sound → Look** switches between **Pixel** and **Smooth**.
+**Three looks, one 3D city.** **Realistic** is the full-resolution picture: lit, shadowed, with real depth to every building. **Animated** draws the same city like an animated film, with ink lines and flat, bright color. **Pixel** draws it as chunky pixels with dark outlines and a short dithered color ramp. **Settings → Display & sound → Look** switches between them, and `?look=smooth`, `?look=animated` or `?look=pixel` in the URL picks one for a visit.
 
 - **Map and terrain**: real building footprints and heights, roads, bridges, water, parks and land use from OpenMapTiles; real elevation from Mapterhorn / Copernicus; Sentinel-2 satellite imagery on the far horizon, so you can fly up and see the coast 20 km away.
 - **Streets**: regional building styles (Manhattan brick, limestone and cast iron; Paris sandstone and zinc; Amsterdam gables; Tokyo tile and glass), shopfronts with awnings and canopies, street signs and traffic lights at named corners, subway entrances, newsstands, hydrants and bus shelters, lit windows at night.
@@ -161,7 +177,7 @@ Inside each building:
 
 ### See your SSHCode agents in OpenWorld
 
-Enter a real place in your local OpenWorld. Choose **City view** or press **V** to watch the neighborhood from above. Drag to orbit, use WASD to pan, and scroll to zoom. Select a resident to follow them, see their work details, or meet them at street level in first person. Press **E** near an agent, an apartment entrance, or a project door to interact.
+Enter a real place in your local OpenWorld. Choose **City view** or press **V** to watch the city from above. Drag or use WASD to pan, scroll to zoom, and drag with the right button to orbit. Open **City Residents** and select a resident to follow them, see their work details, or meet them at street level in first person. Press **E** near an agent, an apartment entrance, or a project door to interact.
 
 An agent gets an assignment when its run starts. It can walk or drive along the mapped streets, enter its office, and wait there if the run needs input. When work ends, it heads back to its apartment. Off-duty agents alternate between resting and short neighborhood walks. Select a sleeping resident in City view and choose **Start a walk** to follow one on demand. These movements visualize run events at the game's pace. Jobs keep running in their own apps while the city animates them.
 

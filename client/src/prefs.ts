@@ -14,12 +14,19 @@ export interface Prefs {
   muted: boolean;
   /** The chat in the corner opens white; dark is a choice. */
   chatTheme: 'light' | 'dark';
-  /** How the world is drawn: 3D with chunky pixels, or the smooth picture it had before. */
-  look: 'pixel' | 'smooth';
+  /**
+   * How the world is drawn. 'smooth' is the realistic, full-resolution picture; 'animated' draws the same
+   * city like an animated film (ink lines, flat bright color); 'pixel' draws it in chunky pixels.
+   */
+  look: 'smooth' | 'animated' | 'pixel';
+  /** What a city opens on: the map of the whole city with your projects, or the street where you stand. */
+  startView: 'map' | 'street';
+  /** A desktop notification when a reply lands while OpenWorld is in the background. Off until asked for. */
+  notify: boolean;
 }
 
 const STORE = 'ow.prefs';
-const DEFAULTS: Prefs = { showLocation: false, quality: 'auto', volume: 0.8, muted: false, chatTheme: 'light', look: 'pixel' };
+const DEFAULTS: Prefs = { showLocation: false, quality: 'auto', volume: 0.8, muted: false, chatTheme: 'light', look: 'smooth', startView: 'map', notify: false };
 const listeners = new Set<(p: Prefs) => void>();
 
 function load(): Prefs {
@@ -27,6 +34,9 @@ function load(): Prefs {
     const raw = JSON.parse(localStorage.getItem(STORE) || '{}');
     // Before Ultra existed every saved prefs said 'high' (the old default): that means "let the game pick".
     if (raw.quality === 'high' && !raw.tiers) raw.quality = 'auto';
+    // The realistic picture became the look a city opens in: a look saved before that (when Pixel was the
+    // default and every save wrote it down) starts over from it once. A look picked since is kept.
+    if (raw.looks !== 2) delete raw.look;
     return { ...DEFAULTS, ...raw };
   } catch { return { ...DEFAULTS }; }
 }
@@ -35,7 +45,7 @@ export const prefs: Prefs = load();
 
 export function setPref<K extends keyof Prefs>(key: K, value: Prefs[K]) {
   prefs[key] = value;
-  try { localStorage.setItem(STORE, JSON.stringify({ ...prefs, tiers: 2 })); } catch { /* private mode */ }
+  try { localStorage.setItem(STORE, JSON.stringify({ ...prefs, tiers: 2, looks: 2 })); } catch { /* private mode */ }
   listeners.forEach((f) => f(prefs));
 }
 

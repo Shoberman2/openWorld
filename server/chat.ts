@@ -12,8 +12,8 @@ import { createInterface } from 'node:readline';
 import type { ChildProcess } from 'node:child_process';
 import type { Express, Request, Response } from 'express';
 import type {
-  ChatAccess, ChatEngineId, ChatFolder, ChatMessage, ChatModelOption, ChatPart, ChatProject, ChatState, ChatThread,
-  ChatThreadInfo, ServerMsg,
+  ChatAccess, ChatEngineId, ChatFolder, ChatMessage, ChatMode, ChatModelOption, ChatModelSetting, ChatOptions, ChatPart, ChatProject,
+  ChatState, ChatThread, ChatThreadInfo, ServerMsg,
 } from '../shared/types.ts';
 import { HOME, logEvent, readJson, run, spawnProc, writeJson } from './config.ts';
 import { loopback } from './guard.ts';
@@ -25,12 +25,15 @@ const ROOT = join(HOME, 'chat');
 const THREADS = join(ROOT, 'threads');
 const SCRATCH = join(ROOT, 'scratch');
 const PROJECTS = join(ROOT, 'projects.json');
+const SETTINGS = join(ROOT, 'settings.json');
 mkdirSync(THREADS, { recursive: true, mode: 0o700 });
 mkdirSync(SCRATCH, { recursive: true, mode: 0o700 });
 
 /** OPENWORLD_FAKE_CHAT=1: replies are scripted (no model is called), for tests and screenshots. */
 const FAKE = process.env.OPENWORLD_FAKE_CHAT === '1';
 const MAX_RUNNING = 4;
+/** Messages that can wait behind a working agent, and the longest instructions kept. */
+const MAX_QUEUE = 5, MAX_RULES = 8000;
 const GENERAL: ChatProject = { id: 'general', name: 'General', dir: null };
 
 const NAMES = [
@@ -44,15 +47,25 @@ const HOUSE = [
   'When you changed files, end with a short plain summary of what changed.',
 ].join(' ');
 
+/** Plan mode: the agent may look but not touch (its access is read-only for the turn), and is told so. */
+const PLAN = 'Plan mode is on. Do not change any files and do not run commands that change anything. Read what you need, then lay out the plan as short, concrete steps and stop. The user will say when to carry it out.';
+const PLAN_OVER = 'Plan mode is off now: you may carry out the work.';
+
 /** What a coding CLI may run without asking when it has edit access (a headless run cannot ask, so anything else is refused). */
 const SAFE_COMMANDS = ['git status', 'git diff', 'git log', 'git show', 'git branch', 'ls', 'cat', 'head', 'tail', 'wc', 'rg', 'grep', 'pwd', 'npm test', 'npm run', 'npx tsc'];
 const CLAUDE_READ = ['Read', 'Glob', 'Grep', 'WebSearch', 'WebFetch', 'TodoWrite'];
 const CLAUDE_EDIT = [...CLAUDE_READ, 'Edit', 'Write', 'NotebookEdit', ...SAFE_COMMANDS.map((c) => `Bash(${c}:*)`)];
 
 interface Stored extends ChatThread {
-  /** The CLI session that holds this conversation, so the next turn resumes it. */
-  session?: { engine: ChatEngineId; id: string; dir: string } | null;
+  /** The CLI session that holds this conversation, so the next turn resumes it. `rules`: the instructions it was last given. */
+  session?: { engine: ChatEngineId; id: string; dir: string; rules?: string } | null;
+  /** The last turn was a plan: the next working turn is told it may act. */
+  planned?: boolean;
 }
+
+/** One message with everything it was sent with (a queued one keeps the settings it was written under). */
+interface Ask { text: string; model?: string | null; access?: ChatAccess | null; mode?: ChatMode | null; options?: ChatOptions | null }
+interface Waiting extends Ask { id: string }
 
 interface Turn {
   thread: Stored;
@@ -66,6 +79,11 @@ interface Turn {
 const threads = new Map<string, Stored>();
 const turns = new Map<string, Turn>();
 let projects: ChatProject[] = readJson<ChatProject[]>(PROJECTS, []).filter((p) => p && typeof p.id === 'string' && typeof p.dir === 'string');
+/** Your standing instructions for every chat. */
+const settings = { instructions: '', ...readJson<{ instructions?: string }>(SETTINGS, {}) };
+if (typeof settings.instructions !== 'string') settings.instructions = '';
+/** What waits behind each working agent (the thread itself only carries the words, for the page). */
+const queues = new Map<string, Waiting[]>();
 let broadcast: (msg: ServerMsg) => void = () => {};
 
 const now = () => new Date().toISOString();
@@ -78,6 +96,10 @@ for (const file of existsSync(THREADS) ? readdirSync(THREADS) : []) {
   if (!file.endsWith('.json')) continue;
   const t = readJson<Stored | null>(join(THREADS, file), null);
   if (!t?.id || !Array.isArray(t.messages)) continue;
+  // Threads from before modes, model settings and the queue existed.
+  t.mode = t.mode === 'plan' ? 'plan' : 'work';
+  t.options = t.options && typeof t.options === 'object' ? t.options : {};
+  t.queue = [];
   // Anything that was mid-reply when the server stopped is over: its process is gone.
   if (t.status === 'running') {
     t.status = 'idle';
@@ -109,7 +131,7 @@ function saveSoon(t: Stored) {
 }
 
 function info(t: Stored): ChatThreadInfo {
-  const { messages: _messages, session: _session, ...rest } = t;
+  const { messages: _messages, session: _session, planned: _planned, ...rest } = t;
   return rest;
 }
 
@@ -156,22 +178,41 @@ async function listGrokModels(): Promise<string[]> {
   return list;
 }
 
-/** Codex keeps the models its login offers in a small cache file; the one in config.toml leads. */
-function listCodexModels(): string[] {
+const LEVEL_WORDS: Record<string, string> = { minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max', ultra: 'Ultra' };
+const effortSetting = (levels: string[], fallback?: string): ChatModelSetting =>
+  ({ id: 'effort', label: 'Effort', choices: levels.map((id) => ({ id, label: LEVEL_WORDS[id] ?? prettyModel(id) })), ...(fallback && levels.includes(fallback) ? { fallback } : {}) });
+const CLAUDE_SETTINGS = [effortSetting(['low', 'medium', 'high', 'xhigh', 'max'])];
+const GROK_SETTINGS = [effortSetting(['low', 'medium', 'high'])];
+const FAST: ChatModelSetting = { id: 'fast', label: 'Fast', note: 'Answers sooner on the priority tier, and uses more of your plan.' };
+
+interface CodexModel { id: string; label: string; settings: ChatModelSetting[] }
+/**
+ * Codex keeps the models its login offers in a small cache file, each with the effort levels and service
+ * tiers it takes; the one in config.toml leads. Models the CLI itself hides stay hidden here.
+ */
+function listCodexModels(): CodexModel[] {
   const home = process.env.CODEX_HOME || join(homedir(), '.codex');
-  let list: string[] = [];
-  try {
-    const cache = JSON.parse(readFileSync(join(home, 'models_cache.json'), 'utf8'));
-    list = (cache.models ?? []).map((m: { slug?: string; id?: string }) => String(m.slug ?? m.id ?? ''))
-      .filter((id: string) => id && !/review|reserve/.test(id));
-  } catch { /* no cache yet: the CLI's own default still works */ }
+  let list: CodexModel[] = [];
   let preferred = '';
   try { preferred = readFileSync(join(home, 'config.toml'), 'utf8').match(/^model\s*=\s*"([^"]+)"/m)?.[1] ?? ''; } catch { /* no config */ }
-  return [...new Set([preferred, ...list])].filter(Boolean);
+  try {
+    const cache = JSON.parse(readFileSync(join(home, 'models_cache.json'), 'utf8'));
+    type Cached = { slug?: string; id?: string; display_name?: string; visibility?: string; default_reasoning_level?: string; supported_reasoning_levels?: { effort?: string }[]; service_tiers?: { id?: string }[] };
+    list = ((cache.models ?? []) as Cached[]).map((m) => {
+      const id = String(m.slug ?? m.id ?? '');
+      const levels = (m.supported_reasoning_levels ?? []).map((l) => String(l.effort ?? '')).filter(Boolean);
+      const settings: ChatModelSetting[] = [];
+      if (levels.length > 1) settings.push(effortSetting(levels, m.default_reasoning_level));
+      if ((m.service_tiers ?? []).some((tier) => tier.id === 'priority')) settings.push(FAST);
+      return { id, label: m.display_name || prettyModel(id), settings, hidden: m.visibility === 'hide' && id !== preferred };
+    }).filter((m) => m.id && !m.hidden && !/review|reserve/.test(m.id));
+  } catch { /* no cache yet: the CLI's own default still works */ }
+  if (preferred && !list.some((m) => m.id === preferred)) list.unshift({ id: preferred, label: prettyModel(preferred), settings: [] });
+  return [...list.filter((m) => m.id === preferred), ...list.filter((m) => m.id !== preferred)];
 }
 
-const option = (engine: ChatEngineId, model: string, label: string, group: string, agent: boolean): ChatModelOption =>
-  ({ id: `${engine}:${model}`, engine, model, label, group, agent });
+const option = (engine: ChatEngineId, model: string, label: string, group: string, agent: boolean, settings: ChatModelSetting[] = []): ChatModelOption =>
+  ({ id: `${engine}:${model}`, engine, model, label, group, agent, settings });
 
 let catalogCache: { at: number; value: Pick<ChatState, 'models' | 'defaultModel' | 'setupHint'> } | null = null;
 let catalogRefresh: Promise<unknown> | null = null;
@@ -183,20 +224,20 @@ async function catalog(force = false): Promise<Pick<ChatState, 'models' | 'defau
   }
   const models: ChatModelOption[] = [];
   if (FAKE) {
-    models.push(option('claude', 'sonnet', 'Sonnet', 'Claude', true), option('codex', 'gpt-test', 'GPT Test', 'ChatGPT', true), option('grok', 'grok-test', 'Grok Test', 'Grok', true));
+    models.push(option('claude', 'sonnet', 'Sonnet', 'Claude', true, CLAUDE_SETTINGS), option('codex', 'gpt-test', 'GPT Test', 'ChatGPT', true, [effortSetting(['low', 'medium', 'high'], 'medium'), FAST]), option('grok', 'grok-test', 'Grok Test', 'Grok', true, GROK_SETTINGS));
   } else {
     const ready = new Set((await providerStatuses()).filter((p) => p.ready).map((p) => p.id));
     if (ready.has('claude')) {
-      for (const [id, label] of [['sonnet', 'Sonnet'], ['opus', 'Opus'], ['fable', 'Fable'], ['haiku', 'Haiku']]) models.push(option('claude', id, label, 'Claude', true));
+      for (const [id, label] of [['sonnet', 'Sonnet'], ['opus', 'Opus'], ['fable', 'Fable'], ['haiku', 'Haiku']]) models.push(option('claude', id, label, 'Claude', true, CLAUDE_SETTINGS));
     }
     if (ready.has('codex')) {
       const list = listCodexModels();
-      if (list.length) for (const id of list) models.push(option('codex', id, prettyModel(id), 'ChatGPT', true));
+      if (list.length) for (const m of list) models.push(option('codex', m.id, m.label, 'ChatGPT', true, m.settings));
       else models.push(option('codex', '', 'Codex default', 'ChatGPT', true));
     }
     if (ready.has('grok')) {
       const list = await listGrokModels();
-      if (list.length) for (const id of list) models.push(option('grok', id, prettyModel(id), 'Grok', true));
+      if (list.length) for (const id of list) models.push(option('grok', id, prettyModel(id), 'Grok', true, GROK_SETTINGS));
       else models.push(option('grok', '', 'Grok default', 'Grok', true));
     }
     if (ready.has('gemini')) models.push(option('gemini-cli', '', 'Gemini', 'Gemini', true));
@@ -290,7 +331,45 @@ function finishTurn(turn: Turn, error?: string) {
     preview: (said || turn.message.error || t.preview).replace(/\s+/g, ' ').slice(0, 140),
   });
   saveNow(t);
-  logEvent('chat_turn', { engine: t.model.split(':')[0], ok: !turn.message.error, stopped: turn.stopped });
+  logEvent('chat_turn', { engine: t.model.split(':')[0], ok: !turn.message.error, stopped: turn.stopped, mode: t.mode, effort: t.options.effort ?? null, fast: !!t.options.fast });
+  // Whatever was sent while it worked goes next (a stop has already emptied the queue).
+  const next = queues.get(t.id)?.shift();
+  if (next) {
+    syncQueue(t);
+    setTimeout(() => {
+      if (!threads.has(t.id) || turns.has(t.id)) return;
+      startTurn(t, next).catch((e: Error) => {
+        // Could not start (too many agents working, the model is gone): the message is kept in the thread with the reason.
+        const failed: ChatMessage = { id: randomUUID(), role: 'assistant', ts: Date.now(), parts: [], error: `Your queued message was not sent: "${next.text.slice(0, 200)}". ${e.message}` };
+        t.messages.push(failed);
+        broadcast({ type: 'chat:message', threadId: t.id, message: failed });
+        touch(t, { status: 'error', unread: true });
+        saveNow(t);
+      });
+    }, 400);
+  }
+}
+
+/** The page sees the words that are waiting, not the settings they carry. */
+function syncQueue(t: Stored) {
+  const waiting = queues.get(t.id) ?? [];
+  if (!waiting.length) queues.delete(t.id);
+  t.queue = waiting.map((w) => ({ id: w.id, text: w.text }));
+  touch(t);
+  saveSoon(t);
+}
+
+const modeOf = (v: unknown): ChatMode | null => (v === 'plan' || v === 'work' ? v : null);
+/** Only the settings the chosen model really takes, with values it offers. */
+function cleanOptions(model: ChatModelOption, raw: unknown): ChatOptions {
+  const out: ChatOptions = {};
+  if (!raw || typeof raw !== 'object') return out;
+  const given = raw as Record<string, unknown>;
+  for (const setting of model.settings) {
+    if (setting.id === 'effort' && typeof given.effort === 'string' && setting.choices?.some((c) => c.id === given.effort)) out.effort = given.effort;
+    if (setting.id === 'fast' && given.fast === true) out.fast = true;
+  }
+  return out;
 }
 
 // ---------- coding CLIs ----------
@@ -298,10 +377,20 @@ function finishTurn(turn: Turn, error?: string) {
 type CliEngine = 'claude' | 'codex' | 'grok' | 'gemini-cli' | 'opencode';
 const RUNNER_ID: Record<CliEngine, string> = { claude: 'claude', codex: 'codex', grok: 'grok', 'gemini-cli': 'gemini', opencode: 'opencode' };
 
-function cliCommand(engine: CliEngine, model: string, access: ChatAccess, prompt: string, sessionId: string | null, dir: string, files: boolean) {
+/** A TOML string for a `codex -c key=value` override. */
+const toml = (v: string) => JSON.stringify(v);
+
+/**
+ * `rules`: everything the agent is told besides the message (the house lines, your instructions, plan mode).
+ * `note`: words put in front of the message for a CLI that has no place for rules of its own.
+ */
+function cliCommand(engine: CliEngine, model: string, access: ChatAccess, prompt: string, sessionId: string | null, dir: string, files: boolean,
+  options: ChatOptions = {}, rules = HOUSE, note = '') {
+  const effort = typeof options.effort === 'string' && /^[a-z]{2,12}$/.test(options.effort) ? options.effort : '';
   if (engine === 'claude') {
     const args = ['-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages'];
     if (model) args.push('--model', model);
+    if (effort) args.push('--effort', effort);
     if (sessionId) args.push('--resume', sessionId);
     if (!files) {
       // General chat has no folder: skip project settings and MCP servers so the first word arrives in about a second.
@@ -309,31 +398,49 @@ function cliCommand(engine: CliEngine, model: string, access: ChatAccess, prompt
     } else if (access === 'full') args.push('--dangerously-skip-permissions');
     else if (access === 'edit') args.push('--permission-mode', 'acceptEdits', '--allowedTools', CLAUDE_EDIT.join(' '));
     else args.push('--tools', CLAUDE_READ.join(','), '--allowedTools', CLAUDE_READ.join(' '));
-    args.push('--append-system-prompt', HOUSE);
+    args.push('--append-system-prompt', rules);
     return { bin: 'claude', args, stdin: prompt as string | null };
   }
   if (engine === 'codex') {
     const flags = ['--json', '--skip-git-repo-check', ...(model ? ['-m', model] : [])];
+    if (effort) flags.push('-c', `model_reasoning_effort=${toml(effort)}`);
+    if (options.fast) flags.push('-c', 'service_tier="priority"');
     if (files && access === 'full') flags.push('--dangerously-bypass-approvals-and-sandbox');
     // A headless run can't be asked for approval: the sandbox is the limit, and nothing waits on a person.
     else flags.push('-c', `sandbox_mode="${files && access === 'edit' ? 'workspace-write' : 'read-only'}"`, '-c', 'approval_policy="never"');
+    // Codex has no flag for rules: they go in front of the message, the first time and whenever they change.
     return sessionId
-      ? { bin: 'codex', args: ['exec', 'resume', sessionId, ...flags, '-'], stdin: prompt }
-      : { bin: 'codex', args: ['exec', ...flags, '-'], stdin: `${HOUSE}\n\n${prompt}` };
+      ? { bin: 'codex', args: ['exec', 'resume', sessionId, ...flags, '-'], stdin: note ? `${note}\n\n${prompt}` : prompt }
+      : { bin: 'codex', args: ['exec', ...flags, '-'], stdin: `${rules}\n\n${prompt}` };
   }
   if (engine === 'grok') {
-    const args = ['-p', prompt, ...(sessionId ? ['--resume', sessionId] : []), '--output-format', 'streaming-json', ...(model ? ['-m', model] : [])];
+    // A resumed Grok session keeps the rules it started with (--rules only counts on the first turn), so
+    // what changed since rides in front of the message, as with Codex.
+    const args = ['-p', sessionId && note ? `${note}\n\n${prompt}` : prompt, ...(sessionId ? ['--resume', sessionId] : []), '--output-format', 'streaming-json', ...(model ? ['-m', model] : [])];
+    if (effort) args.push('--reasoning-effort', effort);
     if (files && access === 'full') args.push('--permission-mode', 'bypassPermissions');
     else if (files && access === 'edit') {
       args.push('--permission-mode', 'acceptEdits', ...['Read', 'Edit', 'Write', 'Grep', ...SAFE_COMMANDS.map((c) => `Bash(${c}*)`)].flatMap((r) => ['--allow', r]), '--deny', 'Bash(git push*)');
     } else args.push('--permission-mode', 'default', '--allow', 'Read', '--allow', 'Grep', '--deny', 'Edit', '--deny', 'Write', '--deny', 'Bash');
-    args.push('--rules', HOUSE, '--no-auto-update');
+    args.push('--rules', rules, '--no-auto-update');
     return { bin: 'grok', args, stdin: null };
   }
   // Gemini CLI and OpenCode: the same commands their Agent Lab runs use (edits allowed, shell limited).
+  // They take no rules either, so what there is to say beyond the house lines rides in front of the message.
   const r = runner(RUNNER_ID[engine])!;
-  const cmd = r.command(prompt, sessionId, dir);
+  const extra = sessionId ? note : rules === HOUSE ? '' : rules.slice(HOUSE.length).trim();
+  const cmd = r.command(extra ? `${extra}\n\n${prompt}` : prompt, sessionId, dir);
   return { bin: r.bin, args: cmd.args, stdin: cmd.stdin };
+}
+
+/** Everything an agent in this project is told besides the message itself. */
+function rulesFor(project: ChatProject, plan: boolean) {
+  const parts = [HOUSE];
+  const mine = settings.instructions.trim(), here = project.instructions?.trim();
+  if (mine) parts.push(`The user's standing instructions for every chat:\n${mine}`);
+  if (here) parts.push(`The user's instructions for this project (${project.name}):\n${here}`);
+  if (plan) parts.push(PLAN);
+  return parts.join('\n\n');
 }
 
 function runCli(turn: Turn, engine: CliEngine, model: string, prompt: string, project: ChatProject) {
@@ -346,7 +453,16 @@ function runCli(turn: Turn, engine: CliEngine, model: string, prompt: string, pr
   // A session belongs to one CLI and one folder; switching either starts fresh, with the thread so far as context.
   const session = t.session && t.session.engine === engine && t.session.dir === dir ? t.session.id : null;
   const r = runner(RUNNER_ID[engine])!;
-  const cmd = cliCommand(engine, model, t.access, session ? prompt : withContext(t, prompt), session, dir, files);
+  const plan = t.mode === 'plan';
+  const rules = rulesFor(project, plan);
+  // A session that was told something else last time (new instructions, plan mode on or off) hears the difference.
+  const told = session ? t.session?.rules : undefined;
+  const extra = rules.slice(HOUSE.length).trim(), had = (told ?? HOUSE).slice(HOUSE.length).replace(PLAN, '').trim();
+  const note = session && told !== rules
+    ? [extra ? `Instructions for this conversation, as they stand now:\n${extra}` : had ? 'The earlier instructions for this conversation no longer apply.' : '', !plan && t.planned ? PLAN_OVER : ''].filter(Boolean).join('\n\n')
+    : '';
+  const cmd = cliCommand(engine, model, plan ? 'read' : t.access, session ? prompt : withContext(t, prompt), session, dir, files, t.options, rules, note);
+  if (t.session && session) t.session.rules = rules;
   const child = spawnProc(cmd.bin, cmd.args, {
     cwd: dir,
     stdio: [cmd.stdin != null ? 'pipe' : 'ignore', 'pipe', 'pipe'],
@@ -380,7 +496,7 @@ function runCli(turn: Turn, engine: CliEngine, model: string, prompt: string, pr
       else if (msg.type === 'thought' && t.lastAction !== 'Thinking') touch(t, { lastAction: 'Thinking' });
     }
     const { events, sessionId } = parse(msg);
-    if (sessionId && sessionId !== t.session?.id) { t.session = { engine, id: sessionId, dir }; saveSoon(t); }
+    if (sessionId && sessionId !== t.session?.id) { t.session = { engine, id: sessionId, dir, rules }; saveSoon(t); }
     for (const ev of events as ParsedEvent[]) {
       if (ev.kind === 'text') {
         // Claude and Grok already streamed this block; the others deliver it whole.
@@ -437,8 +553,9 @@ async function sse(res: globalThis.Response, onText: (text: string) => void, tex
   }
 }
 
-async function runApi(turn: Turn, engine: Exclude<ChatEngineId, CliEngine>, model: string) {
+async function runApi(turn: Turn, engine: Exclude<ChatEngineId, CliEngine>, model: string, project: ChatProject) {
   const t = turn.thread;
+  const rules = rulesFor(project, t.mode === 'plan');
   const history = t.messages.slice(0, -1).filter((m) => textOf(m)).slice(-40).map((m) => ({ role: m.role, content: textOf(m) }));
   const signal = turn.abort.signal;
   const json = { 'content-type': 'application/json' };
@@ -448,7 +565,7 @@ async function runApi(turn: Turn, engine: Exclude<ChatEngineId, CliEngine>, mode
     res = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST', signal,
       headers: { ...json, 'x-api-key': keyFor('anthropic').key!, 'anthropic-version': '2023-06-01' },
-      body: JSON.stringify({ model, max_tokens: 8192, system: HOUSE, stream: true, messages: history }),
+      body: JSON.stringify({ model, max_tokens: 8192, system: rules, stream: true, messages: history }),
     });
     pick = (ev) => (ev.type === 'content_block_delta' && ev.delta?.type === 'text_delta' ? ev.delta.text : '');
   } else if (engine === 'gemini') {
@@ -456,7 +573,7 @@ async function runApi(turn: Turn, engine: Exclude<ChatEngineId, CliEngine>, mode
       method: 'POST', signal,
       headers: { ...json, 'x-goog-api-key': keyFor('gemini').key! },
       body: JSON.stringify({
-        systemInstruction: { parts: [{ text: HOUSE }] },
+        systemInstruction: { parts: [{ text: rules }] },
         contents: history.map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),
       }),
     });
@@ -469,7 +586,7 @@ async function runApi(turn: Turn, engine: Exclude<ChatEngineId, CliEngine>, mode
     res = await fetch(`${base}/chat/completions`, {
       method: 'POST', signal,
       headers: { ...json, ...(key ? { authorization: `Bearer ${key}` } : {}) },
-      body: JSON.stringify({ model, stream: true, messages: [{ role: 'system', content: HOUSE }, ...history] }),
+      body: JSON.stringify({ model, stream: true, messages: [{ role: 'system', content: rules }, ...history] }),
     });
     pick = (ev) => ev.choices?.[0]?.delta?.content ?? '';
   }
@@ -485,13 +602,16 @@ async function runApi(turn: Turn, engine: Exclude<ChatEngineId, CliEngine>, mode
 // ---------- scripted replies (OPENWORLD_FAKE_CHAT=1) ----------
 
 function runFake(turn: Turn, prompt: string, label: string) {
-  const reply = `Here is what I found for **${prompt.split('\n')[0].slice(0, 60)}**.\n\n- The entry point reads the config once at startup.\n- Dates are parsed in \`src/dates.ts\`.\n\nI changed one file and the tests pass. (${label}, scripted reply.)`;
+  const plan = turn.thread.mode === 'plan';
+  const reply = plan
+    ? `Here is the plan for **${prompt.split('\n')[0].slice(0, 60)}**.\n\n- Read how the config is loaded at startup.\n- Move the date parsing into \`src/dates.ts\`.\n- Run the tests.\n\nNothing was changed. Say go and I will do it. (${label}, scripted reply.)`
+    : `Here is what I found for **${prompt.split('\n')[0].slice(0, 60)}**.\n\n- The entry point reads the config once at startup.\n- Dates are parsed in \`src/dates.ts\`.\n\nI changed one file and the tests pass. (${label}, scripted reply.)`;
   const words = reply.match(/\S+\s*/g) ?? [reply];
   const steps: (() => void)[] = [
     () => touch(turn.thread, { lastAction: 'Thinking' }),
     () => startTool(turn, 'Reading README.md'),
     () => endTool(turn, true),
-    () => startTool(turn, 'Editing src/dates.ts'),
+    () => startTool(turn, plan ? 'Reading src/dates.ts' : 'Editing src/dates.ts'),
     () => endTool(turn, true),
     ...words.map((w) => () => appendText(turn, w)),
   ];
@@ -510,14 +630,26 @@ function runFake(turn: Turn, prompt: string, label: string) {
 
 // ---------- turns ----------
 
-async function startTurn(t: Stored, text: string, modelId?: string | null, access?: ChatAccess | null) {
-  text = text.trim();
+async function startTurn(t: Stored, ask: Ask) {
+  const text = ask.text.trim();
   if (!text) throw fail(400, 'Type a message first.');
-  if (turns.has(t.id)) throw fail(409, `${t.agent} is still working on the last message. Stop it first, or wait.`);
+  if (turns.has(t.id)) {
+    // Still working: the message waits its turn, with the settings it was written under.
+    const waiting = queues.get(t.id) ?? [];
+    if (waiting.length >= MAX_QUEUE) throw fail(429, `${MAX_QUEUE} messages are already waiting for ${t.agent}. Let some of them through first.`);
+    waiting.push({ ...ask, text, id: randomUUID() });
+    queues.set(t.id, waiting);
+    syncQueue(t);
+    return t;
+  }
   if (turns.size >= MAX_RUNNING) throw fail(429, `${MAX_RUNNING} agents are already working. Wait for one to finish, or stop one.`);
-  const model = await resolveModel(modelId ?? t.model);
+  const model = await resolveModel(ask.model ?? t.model);
   const project = projectOf(t.projectId);
+  const access = ask.access;
   if (access === 'read' || access === 'edit' || access === 'full') t.access = access;
+  if (ask.mode) t.mode = ask.mode;
+  // Settings belong to a model: a change of model keeps only what the new one takes.
+  t.options = cleanOptions(model, ask.options ?? t.options);
   t.model = model.id;
   const userMessage: ChatMessage = { id: randomUUID(), role: 'user', ts: Date.now(), parts: [{ t: 'text', text }] };
   const reply: ChatMessage = { id: randomUUID(), role: 'assistant', ts: Date.now() + 1, parts: [], model: `${model.group} ${model.label}`.replace(/^(Claude|Grok|Gemini|OpenCode) \1/, '$1') };
@@ -530,20 +662,26 @@ async function startTurn(t: Stored, text: string, modelId?: string | null, acces
   touch(t, { status: 'running', lastAction: 'Reading your message', startedAt: now(), finishedAt: null, unread: false, preview: text.replace(/\s+/g, ' ').slice(0, 140) });
   saveNow(t);
   try {
-    if (FAKE) runFake(turn, text, model.label);
-    else if (model.agent) runCli(turn, model.engine as CliEngine, model.model, text, project);
-    else void runApi(turn, model.engine as Exclude<ChatEngineId, CliEngine>, model.model).then(
+    if (FAKE) {
+      const told = rulesFor(project, false) !== HOUSE;
+      runFake(turn, text, [model.label, t.options.effort ? `${t.options.effort} effort` : '', t.options.fast ? 'fast' : '', told ? 'with your instructions' : ''].filter(Boolean).join(', '));
+    } else if (model.agent) runCli(turn, model.engine as CliEngine, model.model, text, project);
+    else void runApi(turn, model.engine as Exclude<ChatEngineId, CliEngine>, model.model, project).then(
       () => finishTurn(turn),
       (e: Error) => finishTurn(turn, turn.stopped || e.name === 'AbortError' ? undefined : e.message),
     );
   } catch (e) {
     finishTurn(turn, (e as Error).message);
   }
+  t.planned = t.mode === 'plan';
   return t;
 }
 
 function stopTurn(id: string) {
   const turn = turns.get(id);
+  // Stop means stop: nothing that was waiting gets sent behind it.
+  const t = threads.get(id);
+  if (t && queues.has(id)) { queues.delete(id); syncQueue(t); }
   if (!turn) return;
   turn.stopped = true;
   turn.abort.abort();
@@ -558,7 +696,7 @@ function newThread(projectId: string, model: string): Stored {
   const used = new Set([...threads.values()].map((x) => x.agent));
   const agent = NAMES.find((n) => !used.has(n)) ?? `${NAMES[threads.size % NAMES.length]} ${Math.floor(threads.size / NAMES.length) + 1}`;
   const t: Stored = {
-    id: randomUUID(), title: 'New chat', projectId, agent, model, access: 'edit', status: 'idle', lastAction: null,
+    id: randomUUID(), title: 'New chat', projectId, agent, model, access: 'edit', mode: 'work', options: {}, queue: [], status: 'idle', lastAction: null,
     createdAt: now(), updatedAt: now(), startedAt: null, finishedAt: null, unread: false, preview: '', messages: [], session: null,
   };
   threads.set(t.id, t);
@@ -639,33 +777,49 @@ export function registerChat(app: Express, h: Handler, send: (msg: ServerMsg) =>
       projects: allProjects(),
       threads: [...threads.values()].map(info).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
       ...c,
+      instructions: settings.instructions,
     };
   }));
+  const askOf = (req: Request): Ask => ({
+    text: String(req.body?.text ?? '').slice(0, 60_000),
+    model: req.body?.model ? String(req.body.model) : null,
+    access: accessOf(req.body?.access),
+    mode: modeOf(req.body?.mode),
+    options: req.body?.options && typeof req.body.options === 'object' ? req.body.options as ChatOptions : null,
+  });
 
   app.get('/api/chat/threads/:id', h(async (req): Promise<ChatThread> => {
-    const { session: _session, ...t } = thread(req);
+    const { session: _session, planned: _planned, ...t } = thread(req);
     return t;
   }));
 
   app.post('/api/chat/threads', h(async (req) => {
-    const text = String(req.body?.text ?? '').slice(0, 60_000);
-    if (!text.trim()) throw fail(400, 'Type a message first.');
-    const model = await resolveModel(req.body?.model ? String(req.body.model) : null);
+    const ask = askOf(req);
+    if (!ask.text.trim()) throw fail(400, 'Type a message first.');
+    const model = await resolveModel(ask.model);
     const project = projectOf(String(req.body?.projectId ?? 'general'));
     const t = newThread(project.id, model.id);
     try {
-      await startTurn(t, text, model.id, accessOf(req.body?.access));
+      await startTurn(t, { ...ask, model: model.id });
     } catch (e) {
       threads.delete(t.id);
       throw e;
     }
-    const { session: _session, ...out } = t;
+    const { session: _session, planned: _planned, ...out } = t;
     return out;
   }));
 
   app.post('/api/chat/threads/:id/messages', h(async (req) => {
     const t = thread(req);
-    await startTurn(t, String(req.body?.text ?? '').slice(0, 60_000), req.body?.model ? String(req.body.model) : null, accessOf(req.body?.access));
+    await startTurn(t, askOf(req));
+    return info(t);
+  }));
+
+  app.delete('/api/chat/threads/:id/queue/:qid', h(async (req) => {
+    const t = thread(req);
+    const waiting = queues.get(t.id) ?? [];
+    const left = waiting.filter((w) => w.id !== String(req.params.qid));
+    if (left.length !== waiting.length) { queues.set(t.id, left); syncQueue(t); }
     return info(t);
   }));
 
@@ -682,6 +836,11 @@ export function registerChat(app: Express, h: Handler, send: (msg: ServerMsg) =>
     if (typeof req.body?.model === 'string') patch.model = (await resolveModel(req.body.model)).id;
     const access = accessOf(req.body?.access);
     if (access) patch.access = access;
+    const mode = modeOf(req.body?.mode);
+    if (mode) patch.mode = mode;
+    if (patch.model || (req.body?.options && typeof req.body.options === 'object')) {
+      patch.options = cleanOptions(await resolveModel(patch.model ?? t.model), req.body?.options ?? t.options);
+    }
     if (req.body?.read === true) patch.unread = false;
     if (Object.keys(patch).length) {
       // Reading a thread doesn't make it newer.
@@ -699,6 +858,7 @@ export function registerChat(app: Express, h: Handler, send: (msg: ServerMsg) =>
     threads.delete(t.id);
     const pending = saveTimers.get(t.id);
     if (pending) { clearTimeout(pending); saveTimers.delete(t.id); }
+    queues.delete(t.id);
     rmSync(threadFile(t.id), { force: true });
     rmSync(join(SCRATCH, t.id), { recursive: true, force: true });
     broadcast({ type: 'chat:removed', threadId: t.id });
@@ -708,6 +868,26 @@ export function registerChat(app: Express, h: Handler, send: (msg: ServerMsg) =>
   app.get('/api/chat/folders', h(async () => projectFolders()));
 
   app.post('/api/chat/projects', h(async (req) => addProject(String(req.body?.dir ?? ''), req.body?.name ? String(req.body.name) : undefined)));
+
+  app.patch('/api/chat/projects/:id', h(async (req) => {
+    const project = projects.find((p) => p.id === String(req.params.id));
+    if (!project) throw fail(404, 'That project is not in OpenWorld.');
+    if (typeof req.body?.instructions === 'string') {
+      const text = req.body.instructions.trim().slice(0, MAX_RULES);
+      if (text) project.instructions = text; else delete project.instructions;
+      writeJson(PROJECTS, projects);
+      broadcast({ type: 'chat:projects', projects: allProjects() });
+      logEvent('chat_instructions_saved', { scope: 'project', length: text.length });
+    }
+    return allProjects().find((p) => p.id === project.id)!;
+  }));
+
+  app.put('/api/chat/instructions', h(async (req) => {
+    settings.instructions = String(req.body?.text ?? '').trim().slice(0, MAX_RULES);
+    writeJson(SETTINGS, settings);
+    logEvent('chat_instructions_saved', { scope: 'all', length: settings.instructions.length });
+    return { instructions: settings.instructions };
+  }));
 
   app.delete('/api/chat/projects/:id', h(async (req) => {
     const id = String(req.params.id);

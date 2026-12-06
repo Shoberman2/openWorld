@@ -393,7 +393,8 @@ export class CityResidents {
     }
   }
 
-  update(dt: number, center: THREE.Vector3, visible: boolean, overhead: boolean) {
+  /** `reach`: how far from `center` agents are drawn and named (the whole city, when the map is zoomed out). */
+  update(dt: number, center: THREE.Vector3, visible: boolean, overhead: boolean, reach = 350) {
     this.group.visible = visible;
     this.visitors.length = 0;
     this.apartmentCount.clear();
@@ -402,7 +403,7 @@ export class CityResidents {
     for (const resident of this.residents.values()) if (resident.phase === 'Walking around') strolls++;
     for (const [id, r] of this.residents) {
       const key = `resident:${id}`;
-      const near = visible && horizontal(r.position, center) < 350;
+      const near = visible && horizontal(r.position, center) < reach;
       if (near && r.phase === 'Sleeping' && this.earth.atHome && !this.motion.matches) {
         r.rest = Math.max(0, r.rest - dt);
         if (r.rest === 0 && strolls < 3 && this.startWalk(id)) strolls++;
@@ -432,7 +433,7 @@ export class CityResidents {
         }
         if (!inCar) this.visitors.push(r.position);
         this.labelPosition.copy(r.position).y += inCar ? 2.6 : 2.1;
-        this.labels.set(key, this.labelPosition, `${esc(r.work.name)}<small>${r.phase === 'Meeting' && r.meeting ? esc(r.meeting.venue.handoff ? 'Delegation meetup' : r.meeting.venue.name) : r.phase}</small>`, { cls: 'agent resident-label', maxDist: overhead ? 380 : 36 });
+        this.labels.set(key, this.labelPosition, `${esc(r.work.name)}<small>${r.phase === 'Meeting' && r.meeting ? esc(r.meeting.venue.handoff ? 'Delegation meetup' : r.meeting.venue.name) : r.phase}</small>`, { cls: 'agent resident-label', maxDist: overhead ? Math.max(380, reach * 2.2) : 36, rank: overhead ? 2 : 0 });
         if (!overhead && !inCar) this.interactions.add({
           id: key, position: r.position, radius: 3.8, label: `Talk to ${r.work.name}`, sub: r.phase, action: () => this.inspect(id),
         });
@@ -454,7 +455,7 @@ export class CityResidents {
       }
       const count = this.apartmentCount.get(home.id) ?? 0;
       if (overhead) {
-        if (count) this.labels.set(key, home.roof.clone().add(new THREE.Vector3(0, 5, 0)), `Apartments<small>${count} asleep</small>`, { cls: 'resident-home', maxDist: 655 });
+        if (count) this.labels.set(key, home.roof.clone().add(new THREE.Vector3(0, 5, 0)), `Apartments<small>${count} asleep</small>`, { cls: 'resident-home', maxDist: Math.max(655, reach * 2.2) });
         else this.labels.remove(key);
         this.interactions.remove(key);
       } else {

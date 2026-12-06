@@ -699,14 +699,18 @@ export interface CityTranscriptEntry {
 // ---------- City chat: OpenWorld's own conversations, with any model, saved on this computer ----------
 // GET    /api/chat                         -> ChatState
 // GET    /api/chat/threads/:id             -> ChatThread
-// POST   /api/chat/threads {projectId, model?, access?, text}  -> ChatThread   (starts the first turn)
-// POST   /api/chat/threads/:id/messages {text, model?, access?} -> ChatThreadInfo
-// POST   /api/chat/threads/:id/stop        -> ChatThreadInfo
-// PATCH  /api/chat/threads/:id {title?, model?, access?, read?} -> ChatThreadInfo
+// POST   /api/chat/threads {projectId, model?, access?, mode?, options?, text}  -> ChatThread   (starts the first turn)
+// POST   /api/chat/threads/:id/messages {text, model?, access?, mode?, options?} -> ChatThreadInfo
+//        (while the agent is still working, the message waits in the thread's queue and is sent when it finishes)
+// DELETE /api/chat/threads/:id/queue/:qid  -> ChatThreadInfo   (take a waiting message back)
+// POST   /api/chat/threads/:id/stop        -> ChatThreadInfo   (also drops what was waiting)
+// PATCH  /api/chat/threads/:id {title?, model?, access?, mode?, options?, read?} -> ChatThreadInfo
 // DELETE /api/chat/threads/:id             -> {ok}
 // GET    /api/chat/folders                 -> ChatFolder[]   (folders on this computer that look like projects)
 // POST   /api/chat/projects {dir, name?}   -> ChatProject
+// PATCH  /api/chat/projects/:id {instructions} -> ChatProject
 // DELETE /api/chat/projects/:id            -> {ok}
+// PUT    /api/chat/instructions {text}     -> {instructions}   (what every agent is told, in every chat)
 // Live: chat:thread, chat:message, chat:part, chat:delta, chat:removed, chat:projects over /ws.
 
 /** Who answers: a signed-in coding CLI (works in the project's folder) or a vendor API key (talks only). */
@@ -714,6 +718,24 @@ export type ChatEngineId = 'claude' | 'codex' | 'grok' | 'gemini-cli' | 'opencod
 
 /** What the model may do in the project's folder: look, edit files and run safe commands, or anything. */
 export type ChatAccess = 'read' | 'edit' | 'full';
+
+/** Whether the agent does the work, or only lays out a plan and changes nothing until you say go. */
+export type ChatMode = 'work' | 'plan';
+
+/** Settings a model takes beyond its name: how hard it thinks (`effort`), and a faster service tier (`fast`). */
+export type ChatOptions = { effort?: string; fast?: boolean };
+
+/** One such setting, as a model offers it: a pick among levels, or a switch. */
+export interface ChatModelSetting {
+  id: 'effort' | 'fast';
+  label: string; // "Effort"
+  /** Levels to pick from, lowest first. Absent for a switch. */
+  choices?: { id: string; label: string }[];
+  /** What the model uses when nothing is picked. */
+  fallback?: string;
+  /** One line on what a switch does. */
+  note?: string;
+}
 
 export interface ChatModelOption {
   /** `${engine}:${model}`; the model part is empty for "whatever that CLI is set to". */
@@ -724,6 +746,8 @@ export interface ChatModelOption {
   group: string; // "Claude"
   /** Reads and edits files and runs commands in the project's folder (a coding CLI), not just talk. */
   agent: boolean;
+  /** What can be set on this model. Empty when it has nothing to set. */
+  settings: ChatModelSetting[];
 }
 
 export interface ChatProject {
@@ -733,6 +757,8 @@ export interface ChatProject {
   dir: string | null;
   /** The folder has gone since it was added. */
   missing?: boolean;
+  /** What every agent in this project is told, on top of the instructions for every chat. */
+  instructions?: string;
 }
 
 export interface ChatFolder { dir: string; name: string; added: boolean }
@@ -763,6 +789,11 @@ export interface ChatThreadInfo {
   /** ChatModelOption.id for the next turn. */
   model: string;
   access: ChatAccess;
+  mode: ChatMode;
+  /** The model settings for the next turn. */
+  options: ChatOptions;
+  /** Messages sent while the agent was still working: each is sent when the turn before it ends. */
+  queue: { id: string; text: string }[];
   status: ChatStatus;
   /** What it is doing right now ("Editing src/app.ts"), while running. */
   lastAction: string | null;
@@ -788,4 +819,6 @@ export interface ChatState {
   defaultModel: string | null;
   /** What to do when no model is ready, in plain words. */
   setupHint: string | null;
+  /** What every agent is told, in every chat (your own standing instructions). */
+  instructions: string;
 }
