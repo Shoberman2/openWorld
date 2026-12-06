@@ -1,7 +1,7 @@
 {
   "name": "openworld-desktop",
   "productName": "OpenWorld",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "private": true,
   "description": "OpenWorld as a desktop app: the city, the chat and your own models in one window.",
   "author": "OpenWorld contributors",
