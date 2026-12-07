@@ -5,7 +5,7 @@ import { esc } from '../interact.ts';
 import type { Site } from '../place.ts';
 import type { PlayerWorld } from '../player.ts';
 import type { Model } from '../vehicles/models.ts';
-import { botAccent, makeBot, type Bot } from './bot.ts';
+import { botAccent, botFamily, makeBot, type Bot } from './bot.ts';
 import { podCarModel, POD_SEAT } from './podcar.ts';
 import { commute, driveRoute, neighborhoodWalk, type Leg } from './commute.ts';
 import { hashStr } from './layout.ts';
@@ -32,6 +32,8 @@ export type Phase = 'Sleeping' | 'Getting a prompt' | 'Driving to work' | 'Walki
 
 export type MeetupKind = 'cafe' | 'park' | 'office';
 interface Meetup { kind: MeetupKind; name: string; position: THREE.Vector3; handoff: boolean; project?: string }
+/** A car is never drawn more than this much larger than life: beyond it, it would not fit its own lane. */
+const CAR_BIG = 4.5;
 interface Meeting { a: Resident; b: Resident; venue: Meetup; time: number; greeting: number; speaker: number }
 /** Over the door and into the seat, or back out onto the curb. */
 interface Hop { t: number; from: THREE.Vector3; to: THREE.Vector3; into: boolean; yaw0: number; yaw1: number }
@@ -547,7 +549,7 @@ export class CityResidents {
       cab.driver.update(dt);
       cab.car.group.position.copy(cab.position);
       cab.car.group.rotation.set(0, cab.heading, 0);
-      cab.car.group.scale.setScalar(Math.min(big, 1.7));
+      cab.car.group.scale.setScalar(Math.min(big, CAR_BIG));
     }
   }
 
@@ -942,7 +944,7 @@ export class CityResidents {
         // What is behind them is gone from the line.
         if (r.trail.visible) {
           r.trail.geometry.setDrawRange(((r.trailLegs[r.leg] ?? 0) + Math.max(0, r.point - 1)) * 6, Infinity);
-          this.widenTrail(r, .75 * big);
+          this.widenTrail(r, .75 * Math.min(big, 4));
         }
       }
       if (near && isMoving && !(r.phase === 'Meeting' && r.meeting?.venue.kind === 'office')) {
@@ -952,7 +954,7 @@ export class CityResidents {
         if (other) r.heading += turnTo(r.heading, Math.atan2(other.position.x - r.position.x, other.position.z - r.position.z)) * Math.min(1, dt * 6);
         if (r.car) {
           r.car.group.visible = r.carOut;
-          if (r.carOut) this.placeCar(r, Math.min(big, 1.7));
+          if (r.carOut) this.placeCar(r, Math.min(big, CAR_BIG));
           if (r.cab) { if (inCar) r.cab.driver.steer = r.steer; r.cab.driver.update(dt); }
         }
         root.visible = true;
@@ -970,13 +972,15 @@ export class CityResidents {
         if (r.notice > 0) bot.gaze = r.look;
         else if (other) bot.gaze = r.look.copy(other.position).setY(other.position.y + 1.25 * big);
         else bot.gaze = null;
+        // From above, an agent behind a tower still shows through it.
+        bot.through = overhead ? trails : 0;
         bot.update(dt);
         if (!inCar) { this.visitors.push(r.position); out.push(r); }
-        this.labelPosition.copy(r.position).y += (inCar ? 2.1 : 2) * (inCar ? Math.min(big, 1.7) : big);
+        this.labelPosition.copy(r.position).y += (inCar ? 2.1 : 2) * (inCar ? Math.min(big, CAR_BIG) : big);
         // From above, someone on the way to work or back is named even with a tower in the way: their tag is how you follow them.
         const going = overhead && (r.destination === 'work' || r.destination === 'home' || r.phase === 'Getting a prompt');
         const tint = `#${r.accent.toString(16).padStart(6, '0')}`;
-        this.labels.set(key, this.labelPosition, `<i class="bot-chip" style="--bot:${tint}"></i>${esc(r.work.name)}<small>${r.phase === 'Meeting' && r.meeting ? esc(r.meeting.venue.handoff ? 'Delegation meetup' : r.meeting.venue.name) : r.phase}</small><i class="bot-pin" style="background:${tint}"></i>`,
+        this.labels.set(key, this.labelPosition, `<i class="bot-chip" data-agent="${esc(r.work.id)}" data-kind="${botFamily(r.accent)}" style="--bot:${tint}"></i>${esc(r.work.name)}<small>${r.phase === 'Meeting' && r.meeting ? esc(r.meeting.venue.handoff ? 'Delegation meetup' : r.meeting.venue.name) : r.phase}</small><i class="bot-pin" style="background:${tint}"></i>`,
           { cls: 'agent resident-label', maxDist: overhead ? Math.max(380, reach * 2.2) : 36, rank: overhead ? (going ? 3 : 2) : 0, always: going });
         if (!overhead && !inCar) this.interactions.add({
           id: key, position: r.position, radius: 3.8, label: `Talk to ${r.work.name}`, sub: r.phase, action: () => this.inspect(id),
