@@ -23,7 +23,7 @@ You don't need any AI key to work on the world itself: without one, the people i
 ## Ground rules
 
 - **Keys never reach the browser and never get logged.** Anything that touches `~/.openworld/config.json`, `server/providers/` or agent runs gets extra review.
-- **Original art only.** Models, textures and characters must be your own work or under a license that allows redistribution (CC0, CC BY, MIT…). Say where they come from in the pull request. No logos or trademarks of real brands.
+- **Original art only.** Models, textures and characters must be your own work or under a license that allows redistribution (CC0, CC BY, MIT…). Say where they come from in the pull request. No logos or trademarks of real brands, with one exception: an agent wears the mark of the AI company whose model it runs on, unchanged and in the company's own colors, only to show whose model is working.
 - **Respect the map data licenses.** Map data is © OpenStreetMap contributors and must stay attributed.
 - **Be kind.** Assume good intent, review the code, not the person.
 

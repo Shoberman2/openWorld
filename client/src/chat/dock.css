@@ -142,12 +142,8 @@ button.owc-bar { gap: 10px; padding: 0 9px 0 20px; cursor: text; }
 .owc-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 2px 20px 10px; scrollbar-width: thin; scrollbar-color: var(--c-edge) transparent; }
 /* Said to a screen reader, not shown. */
 .owc-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-/* A bot's face: a dark visor with two eyes, ringed in its own color (the color of its body in the city). */
-.owc-face {
-  flex: none; width: 22px; height: 16px; margin: 0 3px; border-radius: 6px;
-  background: radial-gradient(circle at 32% 52%, #fff 0 1.9px, transparent 2.4px), radial-gradient(circle at 68% 52%, #fff 0 1.9px, transparent 2.4px), #1a1a18;
-  box-shadow: 0 0 0 2.5px var(--bot, #7d8a99);
-}
+/* An agent's mark: the app icon of the company whose model it runs on (drawn from `BRANDS`, see brand.ts). */
+.owc-face { flex: none; width: 24px; height: 24px; margin: 0 2px; border-radius: 7px; background: #6f7c8b; box-shadow: 0 0 0 1px rgba(20, 20, 15, .14); }
 /* A project's mark, as on its building: the logo, or its initials on its color. */
 .owc-panel .pmark {
   display: inline-grid; place-items: center; flex: none; width: 26px; height: 26px; margin: 0; border-radius: 8px; vertical-align: 0;

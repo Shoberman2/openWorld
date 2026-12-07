@@ -60,11 +60,13 @@ import { keymap } from './keymap.ts';
 import { installTeam } from './team/index.ts';
 import { loadShowcase, visitWord } from './showcase.ts';
 import { installChatDock } from './chat/dock.ts';
+import { installBrandChips } from './city/brand.ts';
 import { installDemoDock } from './chat/demoDock.ts';
 import { chat } from './chat/store.ts';
 import { ChatCity, buildingName, chatRepo, threadOf } from './chat/city.ts';
 
 inject();
+installBrandChips();
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 

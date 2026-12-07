@@ -5,3 +5,9 @@ map data © OpenStreetMap contributors (ODbL) and OpenMapTiles; terrain from
 Mapterhorn / Copernicus; Sentinel-2 cloudless imagery by EOX (CC BY 4.0);
 weather from Open-Meteo (CC BY 4.0); the character rigs in client/public/models
 come from the three.js examples (Mixamo). See README.md, "Credits".
+
+The marks of AI companies drawn on the agents (client/src/city/brand.ts) are
+trademarks of their owners: Claude (Anthropic), ChatGPT (OpenAI), Gemini
+(Google), Grok (xAI) and Ollama. They are used only to show whose model an
+agent is running on. OpenWorld is not affiliated with or endorsed by any of
+them. The drawings come from Lobe Icons (https://github.com/lobehub/lobe-icons).

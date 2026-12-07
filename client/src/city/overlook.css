@@ -199,28 +199,13 @@ body.overlooking-city .wlabel.you::after, body.overlooking-city .bot-pin {
   content: ''; position: absolute; left: 50%; bottom: -13px; width: 9px; height: 9px; margin-left: -6px; border-radius: 50%;
   background: #1f7a4d; border: 2px solid #fff; box-shadow: 0 1px 4px rgba(20, 20, 15, .4);
 }
-/* An agent's tag wears its face: a dark visor with two eyes, ringed in its own color (the color of its body and of its route). */
+/* An agent's tag wears the app icon of the company whose model it runs on (drawn from `BRANDS`, see brand.ts). */
 .bot-chip, .bot-pin { display: none; }
 body.overlooking-city .bot-chip {
-  display: inline-block; position: relative; width: 19px; height: 14px; margin: 0 9px 0 -1px; vertical-align: -2px; border-radius: 5px;
-  background: radial-gradient(circle at 32% 52%, #fff 0 1.7px, transparent 2.2px), radial-gradient(circle at 68% 52%, #fff 0 1.7px, transparent 2.2px), #1a1a18;
-  box-shadow: 0 0 0 2.5px var(--bot, #7d8a99);
+  display: inline-block; position: relative; width: 20px; height: 20px; margin: -2px 8px -2px -4px; vertical-align: -4px; border-radius: 6px;
+  background: #6f7c8b; box-shadow: 0 0 0 1px rgba(20, 20, 15, .14);
 }
 body.overlooking-city .bot-pin { display: block; }
-/* Each model family's face is its bot's (here and in the chat): the color of its head around the visor, then its own color, and its eyes. */
-body :is(.bot-chip, .owc-face)[data-kind] { box-shadow: 0 0 0 1.5px var(--shell, #fff), 0 0 0 3px var(--bot, #7d8a99); }
-body :is(.bot-chip, .owc-face):is([data-kind="claude"], [data-kind="local"]) { --shell: #f6ead8; }
-body :is(.bot-chip, .owc-face)[data-kind="local"] { border-radius: 3px; }
-body :is(.bot-chip, .owc-face)[data-kind="openai"] {
-  background: linear-gradient(#fff, #fff) 26% 52% / 3.6px 4px no-repeat, linear-gradient(#fff, #fff) 74% 52% / 3.6px 4px no-repeat, #1a1a18;
-}
-body :is(.bot-chip, .owc-face)[data-kind="gemini"] {
-  background: radial-gradient(1.6px 2.8px at 32% 52%, #fff 0 90%, transparent 100%), radial-gradient(1.6px 2.8px at 68% 52%, #fff 0 90%, transparent 100%), #1a1a18;
-}
-body :is(.bot-chip, .owc-face)[data-kind="grok"] {
-  background: linear-gradient(#fff, #fff) 20% 50% / 5.5px 1.8px no-repeat, linear-gradient(#fff, #fff) 80% 50% / 5.5px 1.8px no-repeat, #0c0d10;
-  box-shadow: 0 0 0 2px #15181d, 0 0 0 3px rgba(255, 255, 255, .92);
-}
 body.overlooking-city .wlabel.you { background: #1a1a18; color: #fff; }
 body.overlooking-city .wlabel.you::after { background: #1a1a18; }
 body.overlooking-city .wlabel.resident-home { background: rgba(255, 255, 255, .8); font-weight: 500; }
