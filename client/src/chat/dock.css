@@ -59,47 +59,72 @@ body.photo-mode .ow-chat, body.settings-open .ow-chat { visibility: hidden; }
 @keyframes owc-pulse { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(.62); opacity: .55; } }
 
 /* ---- the open chat ---- */
+/* Only as tall as what is in it, up to the height of the screen; a conversation and an open menu get room to start with. */
 .owc-panel {
-  position: relative; display: flex; flex-direction: column; height: min(760px, calc(100vh - 32px)); height: min(760px, calc(100dvh - 32px));
+  position: relative; display: flex; flex-direction: column; max-height: min(760px, calc(100vh - 32px)); max-height: min(760px, calc(100dvh - 32px));
   overflow: hidden; border-radius: 24px; background: var(--c-bg); box-shadow: var(--c-shadow); animation: owc-in .14s ease-out;
 }
+.owc-panel[data-view="thread"] { min-height: min(440px, calc(100vh - 32px)); min-height: min(440px, calc(100dvh - 32px)); }
+.owc-panel[data-pop="top"] { min-height: min(400px, calc(100vh - 32px)); min-height: min(400px, calc(100dvh - 32px)); }
+.owc-panel[data-pop="low"] { min-height: min(600px, calc(100vh - 32px)); min-height: min(600px, calc(100dvh - 32px)); }
 @keyframes owc-in { from { opacity: 0; transform: translateY(-6px) scale(.985); } to { opacity: 1; transform: none; } }
 
-.owc-head { display: flex; align-items: center; gap: 4px; min-height: 62px; padding: 12px 12px 6px 20px; }
+.owc-head { display: flex; align-items: center; gap: 4px; min-height: 58px; padding: 10px 10px 4px 20px; }
 .owc-head h2 { flex: 1; margin: 0; color: var(--c-ink); font-size: 22px; font-weight: 600; line-height: 1.2; letter-spacing: -.025em; text-transform: none; }
 .owc-head > .owc-link:first-child { margin-left: -10px; }
-.owc-head-main { flex: 1; min-width: 0; padding: 0 6px; line-height: 1.3; }
+.owc-head-main { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; padding: 0 6px; line-height: 1.3; }
+.owc-head-words { flex: 1; min-width: 0; }
 .owc-head-main b { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.owc-head-main b small { margin-left: 8px; color: var(--c-ink-3); font-size: 14px; font-weight: 400; }
 .owc-head-sub { display: block; color: var(--c-ink-2); font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ow-chat.wide .owc-panel { height: calc(100vh - 32px); height: calc(100dvh - 32px); }
+.ow-chat.wide .owc-panel { height: calc(100vh - 32px); height: calc(100dvh - 32px); max-height: none; }
 .ow-chat.wide .owc-msgs, .ow-chat.wide .owc-home, .ow-chat.wide .owc-rules, .ow-chat.wide .owc-folders { max-width: 680px; margin-inline: auto; }
 .owc-rename { width: 100%; height: 40px; padding: 0 12px; border: 0; border-radius: 12px; background: var(--c-dim); color: var(--c-ink); font: inherit; }
 
 .owc-link { flex: none; min-height: 36px; padding: 6px 10px; border: 0; border-radius: 10px; background: none; color: var(--c-ink-2) !important; font-size: 15px !important; font-weight: 500 !important; }
 .owc-link:hover { background: var(--c-dim); color: var(--c-ink) !important; }
 
-.owc-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 2px 22px 18px; scrollbar-width: thin; scrollbar-color: var(--c-edge) transparent; }
+.owc-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 2px 20px 10px; scrollbar-width: thin; scrollbar-color: var(--c-edge) transparent; }
+/* Said to a screen reader, not shown. */
+.owc-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* A bot's face: a dark visor with two eyes, ringed in its own color (the color of its body in the city). */
+.owc-face {
+  flex: none; width: 22px; height: 16px; margin: 0 3px; border-radius: 6px;
+  background: radial-gradient(circle at 32% 52%, #fff 0 1.9px, transparent 2.4px), radial-gradient(circle at 68% 52%, #fff 0 1.9px, transparent 2.4px), #1a1a18;
+  box-shadow: 0 0 0 2.5px var(--bot, #7d8a99);
+}
+/* A project's mark, as on its building: the logo, or its initials on its color. */
+.owc-panel .pmark {
+  display: inline-grid; place-items: center; flex: none; width: 26px; height: 26px; margin: 0; border-radius: 8px; vertical-align: 0;
+  background: var(--pc, #475569); color: #fff; font: 700 11px/1 Inter, system-ui, sans-serif; font-style: normal; letter-spacing: .02em;
+}
+.owc-panel .pmark.logo { background: #fff; box-shadow: inset 0 0 0 1px rgba(20, 20, 15, .12); }
+.owc-panel .pmark.logo img { width: 19px; height: 19px; object-fit: contain; border-radius: 4px; }
 .owc-quiet { margin: 14px 0; color: var(--c-ink-3); }
 .owc-quiet.bad { color: var(--c-bad); }
 
-/* projects and their chats */
-.owc-proj { margin-top: 20px; }
-.owc-proj:first-child { margin-top: 6px; }
-.owc-proj-head { display: flex; align-items: center; gap: 10px; min-height: 36px; }
+/* projects and their chats: the project's mark and name, then one line per chat */
+.owc-proj { margin-top: 10px; }
+.owc-proj:first-child { margin-top: 2px; }
+.owc-proj-head { display: flex; align-items: center; gap: 10px; min-height: 42px; }
 .owc-proj-head h3, .owc-folders h3, .owc-empty h3 { margin: 0; color: var(--c-ink); font-size: 16px; font-weight: 600; letter-spacing: -.01em; }
+.owc-proj-head h3 { flex: none; max-width: 62%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .owc-proj-head span { flex: 1; min-width: 0; color: var(--c-ink-3); font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.owc-proj-head span.bad { color: var(--c-bad); }
 .owc-proj-head .owc-link { margin-right: -10px; }
 .owc-row {
-  display: grid; grid-template-columns: 9px minmax(0, 1fr); column-gap: 13px; align-items: center; width: calc(100% + 24px); margin: 2px -12px 0;
-  padding: 11px 12px; border: 0; border-radius: 14px; background: none; text-align: left;
+  display: flex; align-items: center; gap: 11px; width: calc(100% + 16px); min-height: 44px; margin: 0 -8px; padding: 0 8px;
+  border: 0; border-radius: 12px; background: none; text-align: left;
 }
 .owc-row:hover { background: var(--c-dim); }
-.owc-row .owc-dot { grid-row: 1 / span 2; }
-.owc-row-main { grid-column: 2; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.owc-row.unread .owc-row-main { font-weight: 700; }
-.owc-row-sub { grid-column: 2; color: var(--c-ink-2); font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.owc-more { display: flex; flex-wrap: wrap; gap: 0 6px; margin: 20px 0 0 -10px; }
-.owc-more + .owc-more { margin-top: 0; }
+.owc-row-main { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.owc-row.unread .owc-row-main { font-weight: 600; }
+.owc-row-sub { flex: none; max-width: 46%; color: var(--c-ink-3); font-size: 14px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.owc-row-sub[data-tone="work"] { color: var(--c-ok); }
+.owc-row-sub[data-tone="new"] { color: var(--c-warn); }
+.owc-row-sub[data-tone="error"] { color: var(--c-bad); }
+.owc-add { margin: 8px 0 0 -10px; }
+.owc-inbox { margin: 2px 0 0 -10px; color: var(--c-warn) !important; }
 .owc-setup { margin-top: 8px; padding: 14px 16px; border-radius: 16px; background: var(--c-dim); }
 .owc-setup p { margin: 0 0 6px; }
 .owc-setup .owc-link { margin-left: -10px; text-decoration: underline; text-underline-offset: 3px; }
@@ -190,28 +215,33 @@ body.photo-mode .ow-chat, body.settings-open .ow-chat { visibility: hidden; }
 .md th { padding: 4px 14px 4px 0; color: var(--c-ink-3); font-weight: 500; text-align: left; white-space: nowrap; }
 .md td { padding: 4px 14px 4px 0; vertical-align: top; }
 
-/* the box you type in */
-.owc-foot { padding: 8px 16px 14px; }
+/* the box you type in: one card, with its settings on a quiet line and Send in its corner */
+.owc-foot { padding: 4px 12px 12px; }
 .ow-chat.wide .owc-foot { width: 100%; max-width: 712px; margin-inline: auto; }
-.owc-problem { margin: 0 4px 8px; color: var(--c-bad); font-size: 15px; }
+.owc-problem { margin: 0 8px 8px; color: var(--c-bad); font-size: 15px; }
+.owc-compose { padding: 4px 8px 8px; border-radius: 22px; background: var(--c-dim); cursor: text; transition: box-shadow .15s ease-out; }
+.owc-compose:focus-within { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--c-ink) 18%, transparent); }
 .owc-input {
-  display: block; width: 100%; min-height: 58px; max-height: 260px; padding: 16px 18px; resize: none; border: 0; border-radius: 20px;
-  background: var(--c-dim); color: var(--c-ink); font: inherit; font-size: 17px; line-height: 1.5; scrollbar-width: thin;
+  display: block; width: 100%; min-height: 46px; max-height: 260px; padding: 12px 10px 6px; resize: none; border: 0; border-radius: 0;
+  background: none; color: var(--c-ink); font: inherit; font-size: 17px; line-height: 1.5; scrollbar-width: thin;
 }
-.ow-chat .owc-input:focus-visible, .ow-chat .owc-path input:focus-visible, .ow-chat .owc-rename:focus-visible { outline: 2px solid var(--c-ink); outline-offset: 0; }
-.owc-tools { display: flex; align-items: flex-end; gap: 4px; margin-top: 8px; }
-/* Each setting under the box: a small word for what it is, and what it is set to. */
-.owc-picks { display: flex; flex: 1; flex-wrap: wrap; min-width: 0; margin-left: -4px; }
-.owc-pick { display: grid; flex: none; max-width: 100%; padding: 5px 10px 6px; border: 0; border-radius: 12px; background: none; text-align: left; line-height: 1.25; }
-.owc-pick small { color: var(--c-ink-3); font-size: 13px; font-weight: 500; }
-.owc-pick span { color: var(--c-ink); font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.owc-pick:hover, .owc-pick[aria-expanded="true"] { background: var(--c-dim); }
+.ow-chat .owc-input:focus-visible { outline: none; }
+.ow-chat .owc-path input:focus-visible, .ow-chat .owc-rename:focus-visible { outline: 2px solid var(--c-ink); outline-offset: 0; }
+.owc-tools { display: flex; align-items: flex-end; gap: 4px; }
+/* Each setting under the box is the word it is set to. */
+.owc-picks { display: flex; flex: 1; flex-wrap: wrap; align-items: center; min-width: 0; }
+.owc-pick {
+  flex: none; max-width: 100%; min-height: 36px; padding: 4px 9px; border: 0; border-radius: 10px; background: none;
+  color: var(--c-ink-2) !important; font-size: 15px !important; font-weight: 500 !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.owc-pick:hover, .owc-compose .owc-link:hover { background: color-mix(in srgb, var(--c-ink) 8%, transparent); color: var(--c-ink) !important; }
 .owc-tools > .owc-link { margin-left: auto; }
 .owc-tools > .owc-link + .owc-send { margin-left: 0; }
 .owc-send {
   flex: none; min-height: 46px; margin-left: auto; padding: 8px 24px; border: 0; border-radius: 999px; background: var(--c-ink);
   color: var(--c-bg) !important; font-size: 16px !important; font-weight: 600 !important; transition: transform .12s ease-out, opacity .12s;
 }
+.owc-tools .owc-send { min-height: 40px; padding: 6px 20px; font-size: 15px !important; }
 .owc-send:hover { transform: translateY(-1px); }
 .owc-send:disabled { opacity: .35; transform: none; cursor: default; }
 .owc-send.stop { background: none; box-shadow: inset 0 0 0 1.5px var(--c-ink); color: var(--c-ink) !important; }
@@ -222,7 +252,7 @@ body.photo-mode .ow-chat, body.settings-open .ow-chat { visibility: hidden; }
   position: absolute; left: 12px; right: 12px; z-index: 2; max-height: min(72%, 540px); overflow-y: auto; padding: 8px; border-radius: 18px;
   background: var(--c-bg); box-shadow: var(--c-shadow), 0 0 0 1px var(--c-edge); scrollbar-width: thin; animation: owc-in .1s ease-out;
 }
-.owc-pop.top { top: 58px; left: auto; width: 240px; }
+.owc-pop.top { top: 54px; left: auto; width: 240px; }
 .ow-chat.wide .owc-pop:not(.top) { left: 50%; right: auto; width: min(480px, calc(100% - 24px)); transform: translateX(-50%); animation: none; }
 .owc-pop h5 { margin: 12px 12px 2px; color: var(--c-ink-3); font-size: 14px; font-weight: 500; letter-spacing: 0; text-transform: none; }
 .owc-pop h5:first-child { margin-top: 4px; }
@@ -284,7 +314,7 @@ body.chat-open:not(.earth-mode) #minimap:not(.big) { visibility: hidden; }
 @media (max-width: 700px) {
   .ow-chat, .ow-chat.open { top: 8px; right: 8px; left: 8px; width: auto; }
   .ow-chat:not(.open) { left: auto; width: min(280px, calc(100vw - 16px)); }
-  .owc-panel { height: calc(100vh - 16px); height: calc(100dvh - 16px); }
+  .owc-panel { height: calc(100vh - 16px); height: calc(100dvh - 16px); max-height: none; }
   body.chat-open .city-view-roster { visibility: hidden; }
   body.chat-open #hud.ow-earth-hud #toasts { visibility: hidden; }
   /* The chat is the whole screen here: the phone tab on the left edge would sit on top of it. */
@@ -293,7 +323,7 @@ body.chat-open:not(.earth-mode) #minimap:not(.big) { visibility: hidden; }
 }
 @media (prefers-reduced-motion: reduce) {
   .owc-dot, .owc-step.run::before, .owc-panel, .owc-pop { animation: none !important; }
-  .owc-send { transition: none; }
+  .owc-send, .owc-compose { transition: none; }
 }
 
 /* The web demo: the bar opens a note about the app, not a chat (chat/demoDock.ts). */

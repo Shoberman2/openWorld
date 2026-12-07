@@ -1270,6 +1270,13 @@ async function start(where: CityId | GeoPlace) {
     showResidents: residents ? () => { void showResidents(); } : undefined,
     panelOpen: () => panelOpen(),
     phase: (id) => residents?.snapshot.find((r) => r.id === `chat:${id}`)?.phase ?? null,
+    // The chat wears what the map wears: a project's mark, and the color of the bot that works a chat.
+    mark: (pid) => { const site = chatCity?.site(pid), p = chat.project(pid); return markHtml(site && chatCity?.projectOf(site)?.id === p.id ? site.repo : chatRepo(p)); },
+    accent: (id) => {
+      const body = residents?.snapshot.find((r) => r.id === `chat:${id}`);
+      const t = chat.thread(id), model = t ? chat.model(t.model) : null;
+      return cssColor(body ? botAccent(body.provider, body.model) : botAccent(model?.group ?? '', `${model?.label ?? ''} ${t?.model ?? ''}`));
+    },
     watch: (id) => {
       const body = residents?.snapshot.find((r) => r.id === `chat:${id}`);
       const t = chat.thread(id), site = t ? chatCity?.site(t.projectId) : null;
