@@ -34,6 +34,8 @@ export function installDemoDock(hooks: { freeCursor(): void }) {
   const setOpen = (on: boolean) => {
     root.classList.toggle('open', on);
     document.body.classList.toggle('chat-open', on);
+    // Its neighbors in that corner step aside, as they do for the app's chat window (dock.css).
+    document.body.classList.toggle('chat-docked', on);
     bar.hidden = on;
     bar.setAttribute('aria-expanded', String(on));
     panel.hidden = !on;

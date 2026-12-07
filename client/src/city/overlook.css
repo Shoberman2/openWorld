@@ -214,13 +214,18 @@ body.overlooking-city .wlabel.resident-home { background: rgba(255, 255, 255, .8
 /* The projects in the chat window: under the chat bar, in the same window, one line per project with work in it.
    The window's own tokens (--c-*) color it, so it is light or dark with the chat. */
 .ow-chat .city-board {
-  display: grid; align-content: start; gap: 1px; padding: 0 6px 6px; max-height: max(200px, calc(100vh - 330px)); max-height: max(200px, calc(100dvh - 330px));
+  display: grid; align-content: start; gap: 1px; padding: 6px 6px 6px; max-height: max(200px, calc(100vh - 330px)); max-height: max(200px, calc(100dvh - 330px));
   overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; color: var(--c-ink); font: 400 16px/1.3 Inter, system-ui, sans-serif;
 }
 .ow-chat .city-board[hidden] { display: none; }
+/* Dragged away from its corner, the list keeps to the room there is under the bar. */
+.ow-chat.moved .city-board { max-height: max(120px, calc(100vh - var(--owc-top, 16px) - 76px)); max-height: max(120px, calc(100dvh - var(--owc-top, 16px) - 76px)); }
 /* With the list in it, the bar and the list are one window: the window carries the surface, the bar sits in it. */
-body.city-board-shown .ow-chat:not(.open) { border-radius: 26px; background: var(--c-bg); box-shadow: var(--c-shadow); }
-body.city-board-shown .ow-chat:not(.open) .owc-bar { background: none; box-shadow: none; }
+body.city-board-shown .ow-chat:not(.open) {
+  border-radius: 26px; background: var(--c-surface); box-shadow: var(--c-shadow), inset 0 0 0 1px var(--c-rim);
+  -webkit-backdrop-filter: blur(var(--blur)) saturate(1.6); backdrop-filter: blur(var(--blur)) saturate(1.6);
+}
+body.city-board-shown .ow-chat:not(.open) .owc-bar { border-radius: 26px 26px 0 0; background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
 .city-board button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; text-align: left; }
 .city-board button:focus-visible { outline: 2px solid var(--c-ink); outline-offset: -2px; }
 .city-board section { display: grid; border-radius: 20px; }
@@ -270,7 +275,7 @@ body.overlooking-city .city-board .bot-chip { flex: none; margin: 0 3px 0 2px; v
   .ow-chat .city-board section:not(.open) { display: none; }
 }
 /* The residents panel (opened from the chat) shares that corner: beside the window where there is room, in the list's place where there is not. */
-@media (min-width: 1101px) { body.overlooking-city.city-board-shown:not(.chat-open) .city-view-roster { right: 366px; } }
+@media (min-width: 1101px) { body.overlooking-city.city-board-shown:not(.chat-open) .city-view-roster { right: 426px; } }
 @media (min-width: 701px) and (max-width: 1100px) { body.overlooking-city.city-roster-open .ow-chat .city-board:not([hidden]) { display: none; } }
 body.overlooking-city .wlabel.project.done .pmark { filter: grayscale(.85); }
 /* The project under the pointer in the list: its tag on the map steps forward so you see where it is. */
