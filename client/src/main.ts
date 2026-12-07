@@ -56,6 +56,7 @@ import { hashStr } from './city/layout.ts';
 import { activityRepo, fetchSshcodeActivity, openProjectActivity, projectKey, ProjectArrivals } from './city/activity.ts';
 import { openReview } from './ui/review.ts';
 import { installSettings, toggleSettings } from './ui/settings.ts';
+import { installNowBar } from './ui/nowBar.ts';
 import { keymap } from './keymap.ts';
 import { installTeam } from './team/index.ts';
 import { loadShowcase, visitWord } from './showcase.ts';
@@ -169,6 +170,8 @@ async function start(where: CityId | GeoPlace) {
   document.body.classList.toggle('earth-mode', !!earth);
   let waypoint: { lat: number; lon: number; name: string } | null = null;
   const imperial = () => !!earth && ['us', 'gb', 'lr', 'mm'].includes(earth.country);
+  // Top left: the time in the city, the weather, and the way into Settings.
+  const nowBar = earth ? installNowBar({ dayNight, imperial, openSettings: () => toggleSettings(), track }) : null;
 
   // Windows look out at the real city: interiors capture it into a cube map from inside the building.
   const cityView = makeCityView({
@@ -1384,7 +1387,7 @@ async function start(where: CityId | GeoPlace) {
   let wxTimer = 0;
   const headingDeg = () => ((Math.atan2(Math.sin(player.yaw), -Math.cos(player.yaw)) * 180) / Math.PI + 360) % 360;
 
-  (window as unknown as { __ow: unknown }).__ow = { THREE, player, robot, makeBot, botAccent, dayNight, place, earth, ctx, enterBuilding, exitBuilding, engine, dropAt, photo, ride, residents, overlook, timeline, get generic() { return generic; }, get interior() { return interior; }, enterGeneric, exitGeneric, get waypoint() { return waypoint; }, setWaypointAt: (lat: number, lon: number, name: string) => { waypoint = { lat, lon, name }; }, autopilot, goHome, pulse: cityPulse.debug, lights: { set: setWorking, level: officeLevel, state: workLight }, openReview, studio, team };
+  (window as unknown as { __ow: unknown }).__ow = { THREE, player, robot, makeBot, botAccent, nowBar, dayNight, place, earth, ctx, enterBuilding, exitBuilding, engine, dropAt, photo, ride, residents, overlook, timeline, get generic() { return generic; }, get interior() { return interior; }, enterGeneric, exitGeneric, get waypoint() { return waypoint; }, setWaypointAt: (lat: number, lon: number, name: string) => { waypoint = { lat, lon, name }; }, autopilot, goHome, pulse: cityPulse.debug, lights: { set: setWorking, level: officeLevel, state: workLight }, openReview, studio, team };
 
   // ---- VR (Meta Quest, WebXR): Enter VR button, controllers, wrist phone ----
   const xr = installXR({
@@ -1479,6 +1482,7 @@ async function start(where: CityId | GeoPlace) {
       // far, and the camera stays under the clouds.
       dayNight.clearTo = isOverhead ? overlook!.distance : 0;
       if (overlook) overlook.ceiling = engine.atmo.clouds.base - 90;
+      nowBar?.update();
       dayNight.update(dt, center);
       place.update(dt, time, center);
       // From above, the sun's shadows cover everything in view: towers shade their neighbors, and the city has depth.

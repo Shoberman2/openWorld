@@ -129,8 +129,7 @@ export function installHud(): Hud {
     <button class="ow-tp-btn" type="button" title="Teleport: open the map and click one of your buildings to go straight inside">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s7-6.2 7-12a7 7 0 0 0-14 0c0 5.8 7 12 7 12z"/><path d="M12 6v6M9.5 9.5 12 12l2.5-2.5"/></svg>
       <span>Teleport</span><kbd class="ow-tp-key">M</kbd>
-    </button>
-    <div class="ow-attrib">${esc(ATTRIBUTION)}</div>`;
+    </button>`;
   root.appendChild(el);
 
   const q = <T extends HTMLElement = HTMLElement>(s: string) => el.querySelector(s) as T;

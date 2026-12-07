@@ -1,0 +1,68 @@
+/* The bar in the top left corner: the time in the city, the weather, and Settings. The same glass as the chat bar
+   across from it, white by default and dark when the chat is. */
+.ow-now {
+  --n-bg: #ffffff;
+  --n-ink: #1a1a18;
+  --n-ink-2: #55524a;
+  --n-dim: color-mix(in srgb, var(--n-ink) 6.5%, transparent);
+  --n-edge: color-mix(in srgb, var(--n-ink) 11%, transparent);
+  --n-rim: rgba(255, 255, 255, .6);
+  --n-ok: #1f7a4d;
+  --n-shadow: 0 1px 2px rgba(20, 20, 15, .08), 0 14px 36px rgba(20, 20, 15, .22);
+  position: fixed; top: 16px; left: 16px; z-index: 9;
+  color: var(--n-ink); font: 400 16px/1.4 Inter, system-ui, sans-serif; letter-spacing: 0; -webkit-font-smoothing: antialiased;
+}
+.ow-now[data-theme="dark"] {
+  --n-bg: #17171a; --n-ink: #f2f2ef; --n-ink-2: #bcbab4; --n-rim: rgba(255, 255, 255, .1); --n-ok: #4cc38a;
+  --n-shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 14px 36px rgba(0, 0, 0, .5);
+}
+.ow-now [hidden] { display: none !important; }
+.own-bar {
+  display: flex; align-items: stretch; height: 52px; padding: 0 6px; overflow: hidden; border-radius: 999px;
+  background: color-mix(in srgb, var(--n-bg) 78%, transparent); box-shadow: var(--n-shadow), inset 0 0 0 1px var(--n-rim);
+  -webkit-backdrop-filter: blur(26px) saturate(1.6); backdrop-filter: blur(26px) saturate(1.6);
+}
+.own-btn {
+  display: flex; align-items: center; margin: 6px 0; padding: 0 14px; border: 0; border-radius: 999px; background: none;
+  color: var(--n-ink-2); font: inherit; white-space: nowrap; cursor: pointer;
+}
+.own-btn:hover, .own-btn[aria-expanded="true"] { background: var(--n-dim); color: var(--n-ink); }
+.own-btn:focus-visible, .own-row:focus-visible { outline: 2px solid var(--n-ink); outline-offset: -2px; }
+.own-time { color: var(--n-ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+
+.own-menu {
+  position: absolute; top: 60px; left: 0; width: 264px; padding: 8px; border-radius: 18px;
+  background: color-mix(in srgb, var(--n-bg) 94%, transparent); box-shadow: var(--n-shadow), 0 0 0 1px var(--n-edge);
+  -webkit-backdrop-filter: blur(24px); backdrop-filter: blur(24px); animation: own-in .1s ease-out;
+}
+.own-title { margin: 4px 10px 6px; color: var(--n-ink-2); font-size: 13px; font-weight: 600; }
+.own-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 44px; padding: 6px 10px;
+  border: 0; border-radius: 12px; background: none; color: var(--n-ink); font: inherit; text-align: left; cursor: pointer;
+}
+.own-row:hover { background: var(--n-dim); }
+.own-row small { display: block; color: var(--n-ink-2); font-size: 13px; }
+/* The one that is on: a check at the end of its row. */
+.own-row i { flex: none; width: 7px; height: 12px; margin-right: 6px; border: solid var(--n-ok); border-width: 0 2px 2px 0; transform: rotate(45deg); opacity: 0; }
+.own-row[aria-checked="true"] { font-weight: 600; }
+.own-row[aria-checked="true"] i { opacity: 1; }
+@keyframes own-in { from { opacity: 0; transform: translateY(-4px); } }
+
+/* Out of the way when something else has the screen, and in the older city (which has its own chips there). */
+body:not(.earth-mode) .ow-now, body.photo-mode .ow-now, body.settings-open .ow-now, body.chat-full .ow-now { display: none; }
+/* The location card, when it is turned on, sits under the bar. */
+body.earth-mode #hud.ow-earth-hud .ow-info { top: 80px; }
+body.earth-mode #hud.ow-earth-hud:has(.ow-info:not(.hidden)) #hud-agents { top: 236px; }
+
+/* On the street the compass has the middle of the top edge: the bar keeps to its corner. */
+@media (max-width: 1200px) { body:not(.overlooking-city) .own-wx { display: none; } }
+@media (max-width: 900px) { body:not(.overlooking-city) .ow-now { top: 84px; } }
+@media (max-width: 700px) {
+  /* The chat bar has the top of a phone: this one goes under it. */
+  .ow-now, body:not(.overlooking-city) .ow-now { top: 68px; left: 8px; }
+  .own-bar { height: 44px; }
+  .own-btn { margin: 4px 0; padding: 0 12px; }
+  .own-menu { top: 52px; width: min(264px, calc(100vw - 16px)); }
+  body.chat-open .ow-now { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { .own-menu { animation: none; } }

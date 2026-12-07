@@ -58,6 +58,9 @@ button.st-key:hover { background: rgba(255,255,255,.16); }
 .st-loc dt { color: var(--muted); }
 .st-loc dd { margin: 0; font-variant-numeric: tabular-nums; }
 .st-empty { padding: 30px 6px; color: var(--muted); }
+/* Whose map this is: small print at the foot of the Location page. */
+.st-credits { margin: 18px 6px 4px; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.st-credits b { display: block; color: inherit; font-weight: 600; }
 
 /* The old city HUD's place and time chips follow the same setting. */
 body:not(.show-location) #hud-location, body:not(.show-location) #hud-time { display: none; }

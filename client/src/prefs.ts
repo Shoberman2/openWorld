@@ -24,10 +24,14 @@ export interface Prefs {
   startView: 'map' | 'street';
   /** A desktop notification when a reply lands while OpenWorld is in the background. Off until asked for. */
   notify: boolean;
+  /** The city's clock: its own (a day in 24 minutes, starting from the time at the place), or the real time on your computer. */
+  clock: 'city' | 'real';
+  /** The weather picked in the bar in the top left corner. 'live' follows the real weather at the place. */
+  weather: 'live' | 'clear' | 'cloudy' | 'rain' | 'snow' | 'storm' | 'fog' | 'dust';
 }
 
 const STORE = 'ow.prefs';
-const DEFAULTS: Prefs = { showLocation: false, quality: 'auto', volume: 0.8, muted: false, chatTheme: 'light', look: 'toy', startView: 'map', notify: false };
+const DEFAULTS: Prefs = { showLocation: false, quality: 'auto', volume: 0.8, muted: false, chatTheme: 'light', look: 'toy', startView: 'map', notify: false, clock: 'city', weather: 'live' };
 const listeners = new Set<(p: Prefs) => void>();
 
 function load(): Prefs {
