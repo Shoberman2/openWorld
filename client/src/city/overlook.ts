@@ -41,8 +41,8 @@ const RIDE_NEAR = 3.5, RIDE = 6, RIDE_FAR = 60;
 const RIDE_SIDES = [.55, -.55, Math.PI - .6, Math.PI + .6, 0, Math.PI, Math.PI / 2, -Math.PI / 2];
 /** The resting camera: looking north-west, low enough that the walls and their windows face you. */
 const TURN = -0.55, TILT = 0.66;
-/** The resting zoom is close enough to follow the streets and the windows; no closer than SNUG, no farther than WATCH. */
-const SNUG = 240, WATCH = 400;
+/** The resting zoom takes in the whole city, every project and everyone at work in one look; no closer than SNUG, no farther than WATCH. */
+const SNUG = 420, WATCH = 640;
 /** Left alone this long (seconds), the view starts to turn slowly around the city: a full turn takes about eight minutes. */
 const IDLE_AFTER = 7, DRIFT = 0.013;
 const STILL = matchMedia('(prefers-reduced-motion: reduce)');
@@ -60,8 +60,8 @@ export class CityOverlook {
   private incline = TILT;
   private zoom = 158;
   distance = 158;
-  /** The zoom the map opens on and comes back to: near enough to watch the city at work. Scroll out for all of it. */
-  private fit = 380;
+  /** The zoom the map opens on and comes back to: the whole city at work. Scroll in to follow a street. */
+  private fit = 600;
   /** Seconds since the view was last touched. */
   private idle = 0;
   /** How far the map can be dragged from where it opened. */
@@ -302,6 +302,8 @@ export class CityOverlook {
   get heading() { return this.azimuth + Math.PI; }
   /** How far from the center there is something to see, in meters. */
   get reach() { return this.distance * 1.15; }
+  /** How much the city reads as a model seen from above (0..1): not at all beside an agent in the street, fully once the camera is up. */
+  get miniature() { return !this.active ? 0 : (1 - this.ride) * THREE.MathUtils.smoothstep(this.distance, 70, 240); }
 
   /** The residents list is put away until asked for (from the chat, or by picking someone on the map). */
   private folded = true;
@@ -382,7 +384,7 @@ export class CityOverlook {
     this.selected = null;
     this.azimuth = TURN;
     this.incline = TILT;
-    this.fit = Math.min(THREE.MathUtils.clamp(reach * .8, SNUG, WATCH), this.far);
+    this.fit = Math.min(THREE.MathUtils.clamp(reach * 1.3, SNUG, WATCH), this.far);
     this.limit = THREE.MathUtils.clamp(reach * 1.6, 900, 4000);
     this.idle = 0;
     this.zoom = this.fit;

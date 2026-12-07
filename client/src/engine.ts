@@ -55,11 +55,12 @@ document.documentElement.dataset.quality = TIER;
 // Sharp ground, roads and facades at grazing angles (three clamps this to what the GPU supports).
 THREE.Texture.DEFAULT_ANISOTROPY = TIER === 'ultra' ? 16 : TIER === 'high' ? 8 : 1;
 
-// How the world is drawn: the realistic picture (the default), an animated-film look, or chunky pixels.
-// `?look=smooth|animated|pixel` overrides Settings for one visit.
-export type Look = 'smooth' | 'animated' | 'pixel';
+// How the world is drawn: a bright toy city (the default), the realistic picture, an animated-film look, or
+// chunky pixels. `?look=toy|smooth|animated|pixel` overrides Settings for one visit.
+export type Look = 'toy' | 'smooth' | 'animated' | 'pixel';
 const LOOK_Q = new URLSearchParams(location.search).get('look');
-const wantedLook = (): Look => (LOOK_Q === 'smooth' || LOOK_Q === 'animated' || LOOK_Q === 'pixel' ? LOOK_Q : prefs.look);
+const wantedLook = (): Look => (LOOK_Q === 'toy' || LOOK_Q === 'smooth' || LOOK_Q === 'animated' || LOOK_Q === 'pixel' ? LOOK_Q : prefs.look);
+const passMode = (l: Look) => (l === 'toy' ? 'toy' : l === 'animated' ? 'toon' : 'pixel');
 let look: Look = wantedLook();
 let pixelLook = look === 'pixel';
 
@@ -199,7 +200,7 @@ export class Engine {
     }
     this.pixel = new PixelPass(this.camera, () => this.sceneRT.depthTexture);
     this.pixel.enabled = look !== 'smooth';
-    this.pixel.toon = look === 'animated';
+    this.pixel.mode = passMode(look);
     this.composer.addPass(this.pixel);
     document.body.classList.toggle('look-pixel', pixelLook);
     onPrefs(() => this.setLook(wantedLook()));
@@ -209,13 +210,13 @@ export class Engine {
     window.addEventListener('resize', () => this.resize());
   }
 
-  /** Switch between the realistic picture, the animated look and the pixel look, live. */
+  /** Switch between the toy city, the realistic picture, the animated look and the pixel look, live. */
   setLook(next: Look) {
     if (next === look) return;
     look = next;
     pixelLook = next === 'pixel';
     this.pixel.enabled = next !== 'smooth';
-    this.pixel.toon = next === 'animated';
+    this.pixel.mode = passMode(next);
     document.body.classList.toggle('look-pixel', pixelLook);
     // The resolution each look wants is different: start its adaptive steps over.
     this.maxPixelRatio = 0; this.ceilingUntil = 0; this.calm = 0;
@@ -267,7 +268,8 @@ export class Engine {
     if (this.smaa) this.smaa.enabled = !pixelLook && pr / (window.devicePixelRatio || 1) < 1.5;
     // One chunky pixel is about three points across (a 1440-wide window reads as 480 columns), a little
     // finer on a phone and coarser on a very wide screen.
-    this.pixel.uniforms.uBlock.value = Math.max(2, Math.round(THREE.MathUtils.clamp(w / 500, 2, 4) * pr));
+    // The toy look is drawn at full resolution.
+    this.pixel.uniforms.uBlock.value = look === 'toy' ? 1 : Math.max(2, Math.round(THREE.MathUtils.clamp(w / 500, 2, 4) * pr));
   }
 
   /**

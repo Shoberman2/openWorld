@@ -179,8 +179,9 @@ function display(page: HTMLElement) {
       <section class="st-group">
         <h4>Graphics</h4>
         <div class="st-row">
-          <div class="st-act"><b>Look</b><span>Realistic is the full picture. Animated draws the same city like an animated film, with ink lines and flat, bright color. Pixel draws it in chunky pixels. Switches right away.</span></div>
+          <div class="st-act"><b>Look</b><span>Toy is a bright model city, sharp where you look and soft around it. Realistic is the full picture. Animated draws the same city like an animated film, with ink lines and flat, bright color. Pixel draws it in chunky pixels. Switches right away.</span></div>
           <div class="st-seg" role="radiogroup" aria-label="Look">
+            <button data-style="toy" role="radio" aria-checked="${prefs.look === 'toy'}">Toy</button>
             <button data-style="smooth" role="radio" aria-checked="${prefs.look === 'smooth'}">Realistic</button>
             <button data-style="animated" role="radio" aria-checked="${prefs.look === 'animated'}">Animated</button>
             <button data-style="pixel" role="radio" aria-checked="${prefs.look === 'pixel'}">Pixel</button>
@@ -216,7 +217,7 @@ function display(page: HTMLElement) {
     const t = (e.target as HTMLElement).closest<HTMLElement>('[data-toggle],[data-q],[data-style],[data-start],[data-chat]');
     if (!t) return;
     if (t.dataset.q) { if (t.dataset.q !== prefs.quality) applyQuality(t.dataset.q as typeof prefs.quality); return; }
-    if (t.dataset.style) { setPref('look', t.dataset.style === 'pixel' ? 'pixel' : t.dataset.style === 'animated' ? 'animated' : 'smooth'); render(); return; }
+    if (t.dataset.style) { setPref('look', t.dataset.style === 'pixel' ? 'pixel' : t.dataset.style === 'animated' ? 'animated' : t.dataset.style === 'smooth' ? 'smooth' : 'toy'); render(); return; }
     if (t.dataset.start) { setPref('startView', t.dataset.start === 'street' ? 'street' : 'map'); render(); return; }
     if (t.dataset.chat) { setPref('chatTheme', t.dataset.chat === 'dark' ? 'dark' : 'light'); render(); return; }
     const id = t.dataset.toggle;

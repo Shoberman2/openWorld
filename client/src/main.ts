@@ -1409,6 +1409,8 @@ async function start(where: CityId | GeoPlace) {
     else player.update(dt);
     xr.afterPlayer(dt);
     if (overlook?.active) overlook.update(dt, () => residents?.snapshot ?? []);
+    // From above, the toy look keeps the spot the camera looks at sharp and lets the rest fall out of focus.
+    engine.pixel.focus(overlook?.active ? overlook.distance : 0, overlook?.miniature ?? 0);
     const inReplay = overlook?.restoringPast ?? false;
     if (residents) {
       resyncResidents -= dt;
