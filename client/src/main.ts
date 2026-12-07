@@ -60,11 +60,12 @@ import { installNowBar } from './ui/nowBar.ts';
 import { keymap } from './keymap.ts';
 import { installTeam } from './team/index.ts';
 import { loadShowcase, visitWord } from './showcase.ts';
-import { installChatDock } from './chat/dock.ts';
+import { installChatDock, masterThreadId, MASTER_NAME } from './chat/dock.ts';
 import { installBrandChips } from './city/brand.ts';
 import { installDemoDock } from './chat/demoDock.ts';
 import { chat } from './chat/store.ts';
 import { ChatCity, buildingName, chatRepo, threadOf } from './chat/city.ts';
+import { buildBoardroom } from './rooms/boardroom.ts';
 
 inject();
 installBrandChips();
@@ -250,6 +251,7 @@ async function start(where: CityId | GeoPlace) {
     },
     follow: (id) => { overlook.watch(id); boardTick = 0; },
     member: (id, action) => {
+      if (id === MASTER) { if (action === 'meet') void visitMaster(); else dock?.openMaster(); return; }
       const r = residents.snapshot.find((x) => x.id === id);
       if (action === 'chat') { if (id.startsWith('chat:')) dock?.open(id.slice(5)); }
       else if (action === 'meet') { if (r) void meetResident(r); }
@@ -268,6 +270,15 @@ async function start(where: CityId | GeoPlace) {
     point: (key) => { labels.hot = key ? `b:${key}` : null; },
   }) : null;
   const cssColor = (n: number) => `#${n.toString(16).padStart(6, '0')}`;
+  /** The Chairman in lists and rooms: he has no body on the street, so he goes by this id rather than a resident's. */
+  const MASTER = 'master';
+  /** The color of the Chairman's bot: the model his chat runs on, or the one a new chat would get. */
+  const masterAccent = () => {
+    const t = chatCity?.masterThread();
+    if (t) return chatAccent(t.id);
+    const model = chat.model(null);
+    return botAccent(model?.group ?? '', `${model?.label ?? ''} ${model?.id ?? ''}`);
+  };
   /** The color of the bot that works a chat (which says whose model it runs on). */
   const chatAccent = (id: string) => {
     const body = residents?.snapshot.find((r) => r.id === `chat:${id}`);
@@ -293,6 +304,8 @@ async function start(where: CityId | GeoPlace) {
       const works = !!chatCity?.isWorkplace(s);
       const members: BoardMember[] = [];
       if (works) for (const c of chatCity!.crew(s, 8)) {
+        // The Chairman is listed whatever he is doing: he is always at his desk, with his chat and the way in.
+        if (c.master) { members.push({ id: MASTER, name: c.name, doing: c.doing, tone: c.tone, accent: cssColor(masterAccent()), kind: botFamily(masterAccent()), thread: c.id || null, visit: 'Stand before his desk' }); continue; }
         if (c.tone === 'rest') continue;
         const body = roster.find((r) => r.id === `chat:${c.id}`);
         const out = body && !['At work', 'Waiting for input', 'Sleeping'].includes(body.phase);
@@ -326,7 +339,7 @@ async function start(where: CityId | GeoPlace) {
         : tone === 'work' ? (hands > 1 ? `${hands} working` : lead?.thread && lead.tone === 'work' ? lead.doing : 'Working')
         : tone === 'wait' ? (lead?.doing === 'At the desk' ? 'At the desk' : 'Waiting for you')
         : tone === 'way' ? 'On the way'
-        : over ? 'Finished' : 'Nobody in';
+        : over ? 'Finished' : works && chatCity!.isHeadquarters(s) ? 'The Chairman is in' : 'Nobody in';
       const own = works ? chatCity!.projectOf(s) : null;
       (members.length ? busy : over ? done : quiet).push({
         key: s.repo.name, name: s.repo.name, mark: markHtml(s.repo), members, finished: over, brief,
@@ -373,7 +386,7 @@ async function start(where: CityId | GeoPlace) {
   const nativeWork = (repo: string) => { let n = 0; for (const a of ctx.agents.values()) if (a.repo === repo && (a.status === 'running' || a.status === 'preparing' || a.status === 'needs_input')) n++; return n; };
   // Chats in the city: who is on duty where, which windows are lit and which doors are locked.
   const chatCity = DEMO ? null : new ChatCity({
-    scene: cityScene, sites: () => siteByRepo, residents: () => residents?.snapshot ?? null, night: () => dayNight.night,
+    scene: cityScene, sites: () => siteByRepo, residents: () => residents?.snapshot ?? null, night: () => dayNight.night, master: masterThreadId,
     otherWork: (site) => (activityCounts.get(site.repo.name) ?? 0) + nativeWork(site.repo.name),
   });
   const agentsByRepo = () => {
@@ -422,7 +435,7 @@ async function start(where: CityId | GeoPlace) {
         const progress = works ? chatCity!.progress(s) : null;
         const live = !!progress || n > 0;
         const done = works && !live && !!chatCity!.finished(s);
-        const words = progress ? esc(progress.words) : n ? `${n} working` : done ? 'Finished' : open ? 'Open' : '';
+        const words = progress ? esc(progress.words) : n ? `${n} working` : done ? 'Finished' : open ? (chatCity!.isHeadquarters(s) ? 'The Chairman is in' : 'Open') : '';
         // Every project wears its mark (its logo, or its initials on its own color: city/marks.ts), the same one its roof is banded in.
         labels.set(`b:${s.repo.name}`, new THREE.Vector3(s.top.x, s.top.y + 6, s.top.z), `${markHtml(s.repo)}${esc(s.repo.name)}${words ? `<small>${words}</small>` : ''}`,
           { maxDist: live || open ? 1e6 : LABEL_DIST[s.repo.tier] * (s.repo.showcase ? 2 : 3.5), cls: `project ${progress ? `agent tone-${progress.tone}` : n ? 'agent' : done ? 'quiet done' : open ? 'workplace' : 'quiet'}`, rank: live ? 5 : open ? 4 : works ? 2 : s.repo.showcase ? 0 : 1 });
@@ -470,7 +483,7 @@ async function start(where: CityId | GeoPlace) {
       const name = site.repo.name;
       // Coding agents count from the moment they start; a chat's agent turns the lights on when it walks in.
       setWorking(name, 'agents', Math.max(pulse.get(name)?.activeAgents ?? 0, (activityCounts.get(name) ?? 0) + nativeWork(name)));
-      setWorking(name, 'chats', chatCity?.inside(site).length ?? 0);
+      setWorking(name, 'chats', chatCity?.lit(site) ?? 0);
     }
   }
 
@@ -568,6 +581,8 @@ async function start(where: CityId | GeoPlace) {
 
   // ---- Every other building: walk up to a wall and press E ----
   let generic: { it: GenericInterior; hit: BuildingHit } | null = null;
+  /** The project whose office you are standing in (null in any other room). */
+  let officeSite: Site | null = null;
   const KIND_WORD: Record<string, string> = { house: 'house', apartments: 'apartments', office: 'offices', shop: 'shop', mall: 'mall', church: 'church', warehouse: 'warehouse', tower: 'tower' };
   const kindOf = (hit: BuildingHit) => {
     const cls = hit.fp.poi?.cls ?? '';
@@ -604,6 +619,14 @@ async function start(where: CityId | GeoPlace) {
     const spots = generic?.it.occupantSpots?.() ?? [];
     const seen = new Set<string>();
     for (const spot of spots) {
+      if (spot.id === MASTER) {
+        const t = chatCity?.masterThread();
+        const doing = t?.status === 'running' ? t.lastAction || 'Working' : t?.status === 'error' ? 'Hit a problem' : t?.unread ? 'Done, waiting for you' : 'At his desk';
+        seen.add(`room:${MASTER}`);
+        labels.set(`room:${MASTER}`, new THREE.Vector3(spot.position.x, spot.position.y + 2.3, spot.position.z),
+          `${MASTER_NAME}<small>${esc((t?.title ?? 'Ask him anything').slice(0, 48))}</small><small>${esc(doing.slice(0, 48))}</small>`, { cls: 'agent', maxDist: 22 });
+        continue;
+      }
       const r = residents?.snapshot.find((x) => x.id === spot.id);
       if (!r) continue;
       const key = `room:${spot.id}`;
@@ -654,6 +677,7 @@ async function start(where: CityId | GeoPlace) {
     const { it, hit } = generic;
     const yInside = player.position.y; // the floor you're on, in the interior's coordinates (ground floor = 0)
     generic = null;
+    officeSite = null;
     it.scene.remove(robot.root);
     it.dispose();
     cityScene.add(robot.root, player.vehicleGroup);
@@ -811,23 +835,50 @@ async function start(where: CityId | GeoPlace) {
     const fp = (site as Site & { fp?: { key: number } }).fp;
     return hit && (!fp || hit.fp.key === fp.key) ? hit : null;
   }
-  function enterResidentOffice(site: Site) {
-    if (!site.repo.sshcodeProject && !site.repo.chatProject) { void enterBuilding(site.repo); return; }
+  function enterResidentOffice(site: Site, arrive: 'door' | 'desk' = 'door'): Promise<void> {
+    if (!site.repo.sshcodeProject && !site.repo.chatProject) return enterBuilding(site.repo);
     const hit = officeHit(site);
     if (!hit) {
       toast(`The office entrance for <b>${esc(site.repo.name)}</b> is unavailable in this neighborhood.`);
       if (site.repo.sshcodeProject) showActivity(site);
-      return;
+      return Promise.resolve();
     }
-    void enterGeneric(hit, 'office', undefined, {
-      name: site.repo.name,
-      occupants: { kind: 'working', list: () => (residents?.snapshot ?? []).filter((r) =>
-        r.site.repo.name === site.repo.name && (r.phase === 'At work' || r.phase === 'Waiting for input')).map(asRoomOccupant) },
-    });
+    const atDesks = () => (residents?.snapshot ?? []).filter((r) =>
+      r.site.repo.name === site.repo.name && (r.phase === 'At work' || r.phase === 'Waiting for input')).map(asRoomOccupant);
+    // The Chairman's building is his boardroom: he is at his desk, whoever else works here sits at the board table.
+    const room = chatCity?.isHeadquarters(site)
+      ? enterGeneric(hit, 'office', () => buildBoardroom({
+        people: () => [masterOccupant(), ...atDesks()], arrive, pmrem: engine.pmrem, lite: engine.renderer.xr.isPresenting,
+        glow: (strength) => { engine.bloom.strength = strength; }, title: `${site.repo.name} · The Boardroom`,
+      }))
+      : enterGeneric(hit, 'office', undefined, { name: site.repo.name, occupants: { kind: 'working', list: atDesks } });
+    return room.then(() => { officeSite = generic ? site : null; });
+  }
+  const masterOccupant = () => {
+    const t = chatCity?.masterThread() ?? null;
+    const working = t?.status === 'running', fresh = !working && !!t?.unread;
+    return {
+      id: MASTER, name: MASTER_NAME, seed: 11, action: () => dock?.openMaster(), task: t?.title ?? 'Ask him anything', accent: masterAccent(),
+      waiting: fresh, resting: !working && !fresh, label: 'Speak to the Chairman', lead: true,
+    };
+  };
+  /** Go and stand before the Chairman's desk: across town if need be, then through his door. */
+  async function visitMaster() {
+    const site = chatCity?.headquarters();
+    if (!site) { toast("The Chairman's office is not on this map."); return; }
+    if (busy || photo.active) return;
+    closePanel();
+    if (generic && officeSite === site) { dock?.openMaster(); return; }
+    streetFirstPerson = true;
+    await travelTo(site);
+    await enterResidentOffice(site, 'desk');
+    track('chairman_visited', {});
   }
   const asRoomOccupant = (r: ResidentInfo) => ({
     id: r.id, name: r.name, seed: hashStr(r.id), action: () => inspectResident(r.id), task: r.title,
     accent: botAccent(r.provider, r.model), waiting: r.phase === 'Waiting for input',
+    // One of your chats opens as the chat it is; an agent started elsewhere has a page of its own.
+    label: threadOf(r.id) ? undefined : `Check on ${r.name}`,
   });
   function showActivity(site: Site) {
     openProjectActivity(site.repo.name, () => {
@@ -1312,7 +1363,9 @@ async function start(where: CityId | GeoPlace) {
     mark: (pid) => { const site = chatCity?.site(pid), p = chat.project(pid); return markHtml(site && chatCity?.projectOf(site)?.id === p.id ? site.repo : chatRepo(p)); },
     accent: (id) => cssColor(chatAccent(id)),
     kind: (id) => botFamily(chatAccent(id)),
+    visitMaster: () => { void visitMaster(); },
     watch: (id) => {
+      if (id === masterThreadId()) { void visitMaster(); return; }
       const body = residents?.snapshot.find((r) => r.id === `chat:${id}`);
       const t = chat.thread(id), site = t ? chatCity?.site(t.projectId) : null;
       if (body) void meetResident(body);
@@ -1327,7 +1380,7 @@ async function start(where: CityId | GeoPlace) {
     if (e.kind !== 'thread' || !e.was || e.was.status !== 'running') return;
     const t = chat.thread(e.id);
     if (!t || t.status === 'running' || !t.unread) return;
-    const note = toast(`<b>${esc(t.title)}</b> · ${t.status === 'error' ? 'hit a problem' : 'new reply'} in <b>${esc(chat.project(t.projectId).name)}</b>`, 9000);
+    const note = toast(t.id === masterThreadId() ? `<b>The ${MASTER_NAME}</b> · ${t.status === 'error' ? 'hit a problem' : 'new reply'}` : `<b>${esc(t.title)}</b> · ${t.status === 'error' ? 'hit a problem' : 'new reply'} in <b>${esc(chat.project(t.projectId).name)}</b>`, 9000);
     note.style.cursor = 'pointer';
     note.addEventListener('click', () => { note.remove(); dock?.open(t.id); });
     // And when OpenWorld is not the window in front: a desktop notification, if you asked for them.
@@ -1387,7 +1440,7 @@ async function start(where: CityId | GeoPlace) {
   let wxTimer = 0;
   const headingDeg = () => ((Math.atan2(Math.sin(player.yaw), -Math.cos(player.yaw)) * 180) / Math.PI + 360) % 360;
 
-  (window as unknown as { __ow: unknown }).__ow = { THREE, player, robot, makeBot, botAccent, nowBar, dayNight, place, earth, ctx, enterBuilding, exitBuilding, engine, dropAt, photo, ride, residents, overlook, timeline, get generic() { return generic; }, get interior() { return interior; }, enterGeneric, exitGeneric, get waypoint() { return waypoint; }, setWaypointAt: (lat: number, lon: number, name: string) => { waypoint = { lat, lon, name }; }, autopilot, goHome, pulse: cityPulse.debug, lights: { set: setWorking, level: officeLevel, state: workLight }, openReview, studio, team };
+  (window as unknown as { __ow: unknown }).__ow = { THREE, player, robot, makeBot, botAccent, nowBar, dayNight, place, earth, ctx, enterBuilding, exitBuilding, engine, dropAt, photo, ride, residents, overlook, timeline, get generic() { return generic; }, get interior() { return interior; }, visitMaster, chatCity, get dock() { return dock; }, enterGeneric, exitGeneric, get waypoint() { return waypoint; }, setWaypointAt: (lat: number, lon: number, name: string) => { waypoint = { lat, lon, name }; }, autopilot, goHome, pulse: cityPulse.debug, lights: { set: setWorking, level: officeLevel, state: workLight }, openReview, studio, team };
 
   // ---- VR (Meta Quest, WebXR): Enter VR button, controllers, wrist phone ----
   const xr = installXR({

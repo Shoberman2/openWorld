@@ -34,7 +34,15 @@ export interface DockHooks {
   accent?(threadId: string): string | null;
   /** Whose model that bot runs on (claude, openai, gemini, grok, local, other): its face wears its bot's look. */
   kind?(threadId: string): string | null;
+  /** Go and stand before the Chairman's desk (the master agent: the chat the bar talks to). */
+  visitMaster?(): void;
 }
+
+/** The Chairman's chat: the one the bar talks to (null until its first message). The city seats him by it. */
+let master: string | null = null;
+export const masterThreadId = () => master;
+/** What the Chairman is called wherever his chat is listed. */
+export const MASTER_NAME = 'Chairman';
 
 export interface ChatDock {
   readonly isOpen: boolean;
@@ -45,6 +53,10 @@ export interface ChatDock {
   summon(): void;
   /** Open on a new chat in one project (a building picked on the city map). */
   openProject(projectId: string): void;
+  /** Open on the Chairman's chat (started, or about to be). */
+  openMaster(): void;
+  /** Say something to the Chairman (what the bar does when you type in it): the window opens on his chat. */
+  tellMaster(text: string): void;
   /** A place under the bar, inside the same window, for what the city shows while the chat is closed (its projects). */
   readonly slot: HTMLElement;
 }
@@ -150,7 +162,8 @@ export function installChatDock(hooks: DockHooks): ChatDock {
   let glass: Glass = saved.glass === 'solid' || saved.glass === 'clear' ? saved.glass : 'glass';
   const closed = new Set<string>(Array.isArray(saved.closed) ? saved.closed : []);
   let defaultId: string | null = typeof saved.defaultId === 'string' ? saved.defaultId : null;
-  /** The chat being started is the default chat (the one the bar talks to). */
+  master = defaultId;
+  /** The chat being started is the Chairman's (the one the bar talks to). */
   let asDefault = false;
   /** The window is wide enough for the list of chats beside the open chat. */
   let split = false;
@@ -181,7 +194,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
   root.innerHTML = `
     <div class="owc-bar">
       <button type="button" class="owc-state" data-act="list" hidden><span class="owc-dot"></span><span class="owc-state-text"></span></button>
-      <input type="text" class="owc-quick" placeholder="Ask anything" aria-label="Message your default chat" autocomplete="off" enterkeyhint="send">
+      <input type="text" class="owc-quick" placeholder="Ask the Chairman" aria-label="Message the Chairman" autocomplete="off" enterkeyhint="send">
       <button type="button" class="owc-key" data-act="bar" aria-expanded="false" title="Open the chat window" aria-label="Open the chat window"><kbd></kbd></button>
     </div>
     <div class="owc-slot"></div>
@@ -226,6 +239,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
 
   const remember = () => {
     const keep: Saved = { threadId: threadId ?? undefined, projectId, model: draftModel ?? undefined, access: draftAccess, mode: draftMode, opts: modelOptions, full: lastMode === 'full', pos, size, glass, closed: [...closed], defaultId };
+    master = defaultId;
     try { localStorage.setItem(STORE, JSON.stringify(keep)); } catch { /* private mode */ }
   };
   // ---------- where the window is ----------
@@ -298,12 +312,13 @@ export function installChatDock(hooks: DockHooks): ChatDock {
   }
 
   // ---------- the small bar ----------
-  /** The window put away: a box to type in (it talks to the default chat), with who is working beside it. */
+  /** The window put away: a box to type in (it talks to the Chairman), with who is working beside it. */
   function renderBar() {
     const working = chat.working, unread = chat.unread;
     let state = '', words = '';
-    const fresh = unread.length === 1 ? `New reply: ${unread[0].title}` : `${unread.length} new replies`;
-    if (working.length === 1) { state = 'working'; words = `${working[0].title}: ${(hooks.phase?.(working[0].id) ?? 'working').toLowerCase().replace(/^(at work|waiting for input|sleeping)$/, 'working')}`; }
+    const nameOf = (t: ChatThreadInfo) => (t.id === defaultId ? MASTER_NAME : t.title);
+    const fresh = unread.length === 1 ? `New reply: ${nameOf(unread[0])}` : `${unread.length} new replies`;
+    if (working.length === 1) { state = 'working'; words = `${nameOf(working[0])}: ${(hooks.phase?.(working[0].id) ?? 'working').toLowerCase().replace(/^(at work|waiting for input|sleeping)$/, 'working')}`; }
     else if (working.length > 1) { state = 'working'; words = `${working.length} agents working`; }
     else if (unread.length) { state = unread.some((t) => t.status === 'error') ? 'error' : 'new'; words = fresh; }
     // Work going on and an answer waiting: both, so a reply is never hidden behind someone else's work.
@@ -360,15 +375,18 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       queueMicrotask(() => { field.focus(); field.select(); });
     } else {
       // What the chat is about, in which project; under it, what its agent is doing.
-      const words = el('div', 'owc-head-words'), name = el('b', '', t ? (t.id === defaultId ? 'Default chat' : t.title) : asDefault ? 'Default chat' : 'New chat');
-      if (t && t.id !== defaultId) name.append(el('small', '', chat.project(t.projectId).name));
-      words.append(name, el('span', 'owc-head-sub', t ? headLine(t) : asDefault ? 'Ask anything. It needs no project.' : `Starting in ${chat.project(projectId).name}`));
+      const chair = t ? t.id === defaultId : asDefault;
+      const words = el('div', 'owc-head-words'), name = el('b', '', chair ? MASTER_NAME : t ? t.title : 'New chat');
+      if (t && !chair) name.append(el('small', '', chat.project(t.projectId).name));
+      words.append(name, el('span', 'owc-head-sub', t ? headLine(t) : asDefault ? 'At his desk. Ask him anything.' : `Starting in ${chat.project(projectId).name}`));
       main.append(faceFor(t), words);
+      // He keeps a desk in the city: one click and you are standing in front of it.
+      if (chair && hooks.visitMaster) { const visit = link('Visit', 'visit-master'); visit.title = "Go to the Chairman's desk"; main.append(visit); }
     }
     head.append(main, controls);
   }
 
-  // ---------- the list: the default chat, then every project with its chats ----------
+  // ---------- the list: the Chairman, then every project with its chats ----------
   function rowFor(t: ChatThreadInfo, label = t.title) {
     const row = el('button', `owc-row${t.unread && t.status !== 'running' ? ' unread' : ''}${view === 'thread' && t.id === threadId ? ' on' : ''}`);
     row.type = 'button';
@@ -396,18 +414,18 @@ export function installChatDock(hooks: DockHooks): ChatDock {
 
   /** The whole list, into the window (when it is narrow) or the column beside the chat (when it is wide). */
   function listInto(wrap: HTMLElement) {
-    // The default chat comes first: one conversation that needs no project, the one the bar talks to.
+    // The Chairman comes first: the master agent, one conversation that needs no project, the one the bar talks to.
     const first = defaultId ? chat.thread(defaultId) : null;
     if (first) {
-      const row = rowFor(first, 'Default chat');
+      const row = rowFor(first, MASTER_NAME);
       row.classList.add('owc-default');
       wrap.append(row);
     } else {
       const row = el('button', `owc-row owc-default${view === 'thread' && !threadId && asDefault ? ' on' : ''}`);
       row.type = 'button';
       row.dataset.act = 'default';
-      row.title = 'One chat that needs no project. The bar talks to it.';
-      row.append(faceFor(null), el('span', 'owc-row-main', 'Default chat'), el('span', 'owc-row-sub', 'Ask anything'));
+      row.title = 'The master agent. He needs no project, and the bar talks to him.';
+      row.append(faceFor(null), el('span', 'owc-row-main', MASTER_NAME), el('span', 'owc-row-sub', 'At his desk'));
       wrap.append(row);
     }
     // Work elsewhere that waits for you is never out of sight.
@@ -703,9 +721,9 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       live.append(dot, el('span', 'owc-live-text', 'Waking an agent'));
       list.append(live);
     } else if (!threadId) {
-      // The default chat before its first message.
+      // The Chairman before his first message.
       const empty = el('div', 'owc-empty');
-      empty.append(el('h3', '', 'Your Default Chat'), el('p', '', 'One chat that needs no project. What you type into the small bar goes here too.'));
+      empty.append(el('h3', '', 'The Chairman'), el('p', '', 'The master agent. He needs no project, knows what every other chat is doing, and hears what you type into the small bar.'));
       for (const text of STARTERS) { const b = el('button', 'owc-starter', text); b.type = 'button'; b.dataset.act = 'starter'; empty.append(b); }
       list.append(empty);
     } else if (!msgs) {
@@ -944,9 +962,11 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       if (hooks.showResidents) popEl.append(option('Residents', 'residents', {}, false));
       popEl.append(option('Settings', 'all-settings', {}, false));
     } else if (pop === 'more') {
-      if (hooks.watch) popEl.append(option('Watch in the city', 'watch', {}, false));
-      // The default chat is the one the bar talks to: any chat can take that place, and it can be started over.
-      popEl.append(option('Rename', 'rename', {}, false), t && t.id === defaultId ? option('Start a new default chat', 'fresh-default', {}, false, 'This one stays in the list') : option('Make this the default chat', 'make-default', {}, false, 'The bar talks to it'));
+      const chair = !!t && t.id === defaultId;
+      if (chair && hooks.visitMaster) popEl.append(option('Visit the Chairman', 'visit-master', {}, false, 'Stand before his desk'));
+      else if (hooks.watch) popEl.append(option('Watch in the city', 'watch', {}, false));
+      // The Chairman's chat is the one the bar talks to: any chat can take that place, and it can be started over.
+      popEl.append(option('Rename', 'rename', {}, false), chair ? option('Start over with the Chairman', 'fresh-default', {}, false, 'This chat stays in the list') : option('Make this the Chairman\'s chat', 'make-default', {}, false, 'The bar talks to it'));
       popEl.append(option('Instructions', 'rules', {}, false), option('Customize', 'custom', {}, false), option('Delete chat', 'delete', {}, false));
     } else if (pop === 'delete') {
       popEl.append(el('p', 'owc-quiet', 'Delete this chat for good? The project folder is not touched.'));
@@ -978,7 +998,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     renderPop();
   }
 
-  /** Go to a page of the window. `fresh`: a thread page with no thread yet is the default chat about to start. */
+  /** Go to a page of the window. `fresh`: a thread page with no thread yet is the Chairman's chat about to start. */
   function show(next: View, id: string | null = threadId, fresh = false) {
     drafts.set(draftKey(), input.value);
     view = next;
@@ -1045,11 +1065,14 @@ export function installChatDock(hooks: DockHooks): ChatDock {
   }
   const setOpen = (on: boolean, focus = true) => setMode(on ? lastMode : 'min', focus);
 
-  /** The bar: what is typed there goes to the default chat, and the window opens on it. */
+  /** The bar: what is typed there goes to the Chairman, and the window opens on his chat. */
   function quickSend() {
     const text = quick.value.trim();
     quick.value = '';
     quick.blur();
+    tell(text);
+  }
+  function tell(text: string) {
     if (!text) { setOpen(true); return; }
     // Before the chats have loaded there is no telling which one is the default: the words wait in the box.
     if (!chat.loaded) { setOpen(true); input.value = text; grow(); return; }
@@ -1076,7 +1099,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       grow();
       if (!queued) renderThread();
       try {
-        await chat.send(id, text, how());
+        await chat.send(id, text, { ...how(), chair: id === defaultId });
       } catch (e) {
         if (threadId === id && view === 'thread') { input.value = text; grow(); problem = (e as Error).message; }
       }
@@ -1084,8 +1107,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       if (threadId === id && view === 'thread') { renderThread(); renderTools(); }
       return;
     }
-    // A new chat: show it at once, the agent's name arrives with the server's answer. The default chat's first
-    // message starts it, in no project.
+    // A new chat: show it at once. The Chairman's first message starts his chat, in no project.
     const first = view === 'thread' && !threadId && asDefault;
     const pid = first ? 'general' : projectId;
     starting = { text };
@@ -1096,7 +1118,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     threadId = null;
     render();
     try {
-      const t = await chat.create(pid, text, how());
+      const t = await chat.create(pid, text, { ...how(), chair: first });
       starting = null;
       if (first) { defaultId = t.id; remember(); }
       if (view === 'thread' && threadId === null) { asDefault = false; threadId = t.id; remember(); render(); input.focus({ preventScroll: true }); }
@@ -1227,6 +1249,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       }
       case 'steps': expanded.add(hit.dataset.key!); refreshMessage(hit.dataset.key!.split(':')[0]); break;
       case 'watch': setPop(null); if (t) hooks.watch?.(t.id); break;
+      case 'visit-master': if (pop) setPop(null); hooks.visitMaster?.(); break;
       case 'rename': pop = null; renaming = true; renderHead(); renderPop(); break;
       case 'delete': pop = 'delete'; renderPop(); break;
       case 'delete-yes': if (t) { const id = t.id; void chat.remove(id).catch((e: Error) => { problem = e.message; renderTools(); }); } break;
@@ -1451,5 +1474,11 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       setOpen(true);
       show('home', null);
     },
+    openMaster() {
+      const first = defaultId ? chat.thread(defaultId) : null;
+      setOpen(true);
+      if (first) show('thread', first.id); else show('thread', null, true);
+    },
+    tellMaster: (text) => tell(text.trim()),
   };
 }

@@ -14,7 +14,7 @@ export type ChatEvent =
 const GENERAL: ChatProject = { id: 'general', name: 'General', dir: null };
 
 /** How a message is sent: which model, how hard it thinks, whether it only plans, what it may touch. */
-export interface SendWith { model: string | null; access: ChatAccess; mode: ChatMode; options: ChatOptions }
+export interface SendWith { model: string | null; access: ChatAccess; mode: ChatMode; options: ChatOptions; /** To the Chairman: he is briefed on every other chat. */ chair?: boolean }
 
 async function call<T>(method: string, url: string, body?: unknown): Promise<T> {
   const res = await fetch(url, { method, headers: body === undefined ? undefined : { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });

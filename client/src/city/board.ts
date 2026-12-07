@@ -17,6 +17,8 @@ export interface BoardMember {
   thread: string | null;
   /** Met at street level, or in the meeting room when it is indoors (for the one being followed). */
   meet?: string;
+  /** Someone who stays at a desk in the building (the Chairman): there is nothing to follow, so his chat and the way in are always offered. */
+  visit?: string;
 }
 export interface BoardProject {
   /** The building's name: what `open` is called with. */
@@ -159,7 +161,14 @@ export class ProjectBoard {
         <div class="city-board-agents">${p.members.map((m) => {
           const current = m.id === this.focus.agent;
           // One of your chats: its chat is its details. Anyone else in the city has a page of their own.
-          const mine = current ? [m.thread ? act('m', m.id, 'chat', 'Open chat') : '', m.meet ? act('m', m.id, 'meet', 'Meet', m.meet) : '', m.thread ? '' : act('m', m.id, 'details', 'Details', 'Work details')].join('') : '';
+          const mine = m.visit ? [act('m', m.id, 'chat', 'Open chat'), act('m', m.id, 'meet', 'Visit', m.visit)].join('')
+            : current ? [m.thread ? act('m', m.id, 'chat', 'Open chat') : '', m.meet ? act('m', m.id, 'meet', 'Meet', m.meet) : '', m.thread ? '' : act('m', m.id, 'details', 'Details', 'Work details')].join('') : '';
+          if (m.visit) return `
+          <div class="city-board-agent current" data-tone="${m.tone}">
+            <button type="button" data-do="m|${esc(m.id)}|chat" title="Open the chat with the ${esc(m.name)}">
+              <i class="bot-chip" data-kind="${m.kind ?? 'other'}" style="--bot:${m.accent}"></i><b>${esc(m.name)}</b><small>${esc(m.doing)}</small>
+            </button><div class="city-board-do">${mine}</div>
+          </div>`;
           return `
           <div class="city-board-agent${current ? ' current' : ''}" data-tone="${m.tone}">
             <button type="button" data-agent="${esc(m.id)}" aria-pressed="${current}" title="${current ? 'Stop following' : 'Follow'} ${esc(m.name)}">
