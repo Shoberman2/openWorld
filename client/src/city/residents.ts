@@ -980,10 +980,10 @@ export class CityResidents {
         // From above, someone on the way to work or back is named even with a tower in the way: their tag is how you follow them.
         const going = overhead && (r.destination === 'work' || r.destination === 'home' || r.phase === 'Getting a prompt');
         const tint = `#${r.accent.toString(16).padStart(6, '0')}`;
-        this.labels.set(key, this.labelPosition, `<i class="bot-chip" data-agent="${esc(r.work.id)}" data-kind="${botFamily(r.accent)}" style="--bot:${tint}"></i>${esc(r.work.name)}<small>${r.phase === 'Meeting' && r.meeting ? esc(r.meeting.venue.handoff ? 'Delegation meetup' : r.meeting.venue.name) : r.phase}</small><i class="bot-pin" style="background:${tint}"></i>`,
+        this.labels.set(key, this.labelPosition, `<i class="bot-chip" data-agent="${esc(r.work.id)}" data-kind="${botFamily(r.accent)}" style="--bot:${tint}"></i><b>${esc(r.work.name)}</b><small>${r.phase === 'Meeting' && r.meeting ? esc(r.meeting.venue.handoff ? 'Delegation meetup' : r.meeting.venue.name) : r.phase}</small><i class="bot-pin" style="background:${tint}"></i>`,
           { cls: 'agent resident-label', maxDist: overhead ? Math.max(380, reach * 2.2) : 36, rank: overhead ? (going ? 3 : 2) : 0, always: going });
         if (!overhead && !inCar) this.interactions.add({
-          id: key, position: r.position, radius: 3.8, label: `Talk to ${r.work.name}`, sub: r.phase, action: () => this.inspect(id),
+          id: key, position: r.position, radius: 3.8, label: 'Open this chat', sub: `${r.work.name} · ${r.phase}`, action: () => this.inspect(id),
         });
         else this.interactions.remove(key);
       } else {

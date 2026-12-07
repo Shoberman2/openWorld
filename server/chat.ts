@@ -15,6 +15,7 @@ import type {
   ChatAccess, ChatEngineId, ChatFolder, ChatMessage, ChatMode, ChatModelOption, ChatModelSetting, ChatOptions, ChatPart, ChatProject,
   ChatState, ChatThread, ChatThreadInfo, ServerMsg,
 } from '../shared/types.ts';
+import { subject } from '../shared/subject.ts';
 import { HOME, logEvent, readJson, run, spawnProc, writeJson } from './config.ts';
 import { loopback } from './guard.ts';
 import { keyFor, keyedChatModels, providerStatuses, runner, runnerEnv } from './providers/index.ts';
@@ -647,7 +648,7 @@ async function startTurn(t: Stored, ask: Ask) {
   if (turns.has(t.id)) {
     // Still working: the message waits its turn, with the settings it was written under.
     const waiting = queues.get(t.id) ?? [];
-    if (waiting.length >= MAX_QUEUE) throw fail(429, `${MAX_QUEUE} messages are already waiting for ${t.agent}. Let some of them through first.`);
+    if (waiting.length >= MAX_QUEUE) throw fail(429, `${MAX_QUEUE} messages are already waiting in this chat. Let some of them through first.`);
     waiting.push({ ...ask, text, id: randomUUID() });
     queues.set(t.id, waiting);
     syncQueue(t);
@@ -665,7 +666,8 @@ async function startTurn(t: Stored, ask: Ask) {
   const userMessage: ChatMessage = { id: randomUUID(), role: 'user', ts: Date.now(), parts: [{ t: 'text', text }] };
   const reply: ChatMessage = { id: randomUUID(), role: 'assistant', ts: Date.now() + 1, parts: [], model: `${model.group} ${model.label}`.replace(/^(Claude|Grok|Gemini|OpenCode) \1/, '$1') };
   t.messages.push(userMessage, reply);
-  if (t.messages.length === 2) t.title = text.split('\n')[0].replace(/\s+/g, ' ').slice(0, 60) || 'New chat';
+  // A chat is called by the subject of the first thing it was asked.
+  if (t.messages.length === 2) t.title = subject(text);
   const turn: Turn = { thread: t, message: reply, proc: null, abort: new AbortController(), stopped: false, timer: null };
   turns.set(t.id, turn);
   broadcast({ type: 'chat:message', threadId: t.id, message: userMessage });

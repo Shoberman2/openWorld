@@ -193,6 +193,8 @@ body.overlooking-city .wlabel.project.tone-error .pmark { outline-color: #b4372f
 @keyframes city-mark-pulse { 0%, 100% { outline-offset: 1.5px; } 50% { outline-offset: 3px; } }
 @media (prefers-reduced-motion: reduce) { body.overlooking-city .wlabel.project.agent .pmark { animation: none; } }
 body.overlooking-city .wlabel.resident-label::before { display: none; }
+/* An agent's tag carries the subject of its chat, cut short so a long one never covers the street. */
+.wlabel.resident-label b { display: inline-block; max-width: 22ch; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; font-weight: inherit; }
 body.overlooking-city .wlabel.you::after, body.overlooking-city .bot-pin {
   content: ''; position: absolute; left: 50%; bottom: -13px; width: 9px; height: 9px; margin-left: -6px; border-radius: 50%;
   background: #1f7a4d; border: 2px solid #fff; box-shadow: 0 1px 4px rgba(20, 20, 15, .4);

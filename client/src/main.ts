@@ -1322,17 +1322,17 @@ async function start(where: CityId | GeoPlace) {
     if (e.kind !== 'thread' || !e.was || e.was.status !== 'running') return;
     const t = chat.thread(e.id);
     if (!t || t.status === 'running' || !t.unread) return;
-    const note = toast(`<b>${esc(t.agent)}</b> ${t.status === 'error' ? 'hit a problem' : 'replied'} in <b>${esc(chat.project(t.projectId).name)}</b> · ${esc(t.title)}`, 9000);
+    const note = toast(`<b>${esc(t.title)}</b> · ${t.status === 'error' ? 'hit a problem' : 'new reply'} in <b>${esc(chat.project(t.projectId).name)}</b>`, 9000);
     note.style.cursor = 'pointer';
     note.addEventListener('click', () => { note.remove(); dock?.open(t.id); });
     // And when OpenWorld is not the window in front: a desktop notification, if you asked for them.
-    if (notify(`${t.agent} ${t.status === 'error' ? 'hit a problem' : 'replied'}`, `${chat.project(t.projectId).name} · ${t.title}${t.preview ? `\n${t.preview.replace(/[*_`#]/g, '').slice(0, 140)}` : ''}`, `ow-chat-${t.id}`, () => dock?.open(t.id))) track('chat_notified', { error: t.status === 'error' });
+    if (notify(t.title, `${t.status === 'error' ? 'Hit a problem' : 'New reply'} in ${chat.project(t.projectId).name}${t.preview ? `\n${t.preview.replace(/[*_`#]/g, '').slice(0, 140)}` : ''}`, `ow-chat-${t.id}`, () => dock?.open(t.id))) track('chat_notified', { error: t.status === 'error' });
   });
   // The tab says what is going on, for when OpenWorld is one tab among many: replies waiting, then who is at work.
   const retitle = () => {
     const unread = DEMO ? [] : chat.unread;
     const working = (DEMO ? 0 : chat.working.length) + [...ctx.agents.values()].filter((a) => a.status === 'running' || a.status === 'preparing').length + (activity?.active.length ?? 0);
-    setTabTitle(working, unread.length, unread[0]?.agent ?? null);
+    setTabTitle(working, unread.length, unread[0]?.title ?? null);
   };
   retitle();
   setInterval(retitle, 2000);

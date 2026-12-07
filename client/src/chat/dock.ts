@@ -302,8 +302,8 @@ export function installChatDock(hooks: DockHooks): ChatDock {
   function renderBar() {
     const working = chat.working, unread = chat.unread;
     let state = '', words = '';
-    const fresh = unread.length === 1 ? `${unread[0].agent} replied` : `${unread.length} new replies`;
-    if (working.length === 1) { state = 'working'; words = `${working[0].agent} is ${(hooks.phase?.(working[0].id) ?? 'working').toLowerCase().replace(/^(at work|waiting for input|sleeping)$/, 'working')}`; }
+    const fresh = unread.length === 1 ? `New reply: ${unread[0].title}` : `${unread.length} new replies`;
+    if (working.length === 1) { state = 'working'; words = `${working[0].title}: ${(hooks.phase?.(working[0].id) ?? 'working').toLowerCase().replace(/^(at work|waiting for input|sleeping)$/, 'working')}`; }
     else if (working.length > 1) { state = 'working'; words = `${working.length} agents working`; }
     else if (unread.length) { state = unread.some((t) => t.status === 'error') ? 'error' : 'new'; words = fresh; }
     // Work going on and an answer waiting: both, so a reply is never hidden behind someone else's work.
@@ -359,9 +359,9 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       main.append(field);
       queueMicrotask(() => { field.focus(); field.select(); });
     } else {
-      // Who, in which project; under it, what they are doing.
-      const words = el('div', 'owc-head-words'), name = el('b', '', t?.agent ?? (asDefault ? 'Default chat' : 'New chat'));
-      if (t) name.append(el('small', '', t.id === defaultId ? 'Default chat' : chat.project(t.projectId).name));
+      // What the chat is about, in which project; under it, what its agent is doing.
+      const words = el('div', 'owc-head-words'), name = el('b', '', t ? (t.id === defaultId ? 'Default chat' : t.title) : asDefault ? 'Default chat' : 'New chat');
+      if (t && t.id !== defaultId) name.append(el('small', '', chat.project(t.projectId).name));
       words.append(name, el('span', 'owc-head-sub', t ? headLine(t) : asDefault ? 'Ask anything. It needs no project.' : `Starting in ${chat.project(projectId).name}`));
       main.append(faceFor(t), words);
     }
@@ -376,13 +376,12 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     row.dataset.id = t.id;
     // One line: the agent's face, what it was asked, and at the end what is going on.
     const status = statusOf(t);
-    const who = el('span', 'owc-sr', `${t.agent}: `);
     const main = el('span', 'owc-row-main', label);
     const sub = el('span', 'owc-row-sub', status.text);
     sub.dataset.sub = t.id;
     sub.dataset.tone = status.tone;
-    row.title = `${t.agent} · ${t.title}`;
-    row.append(faceFor(t), who, main, sub);
+    row.title = t.title;
+    row.append(faceFor(t), main, sub);
     return row;
   }
   /** A project's chats in a word or two, for the end of its line while it is folded shut. */
@@ -655,7 +654,8 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     const art = el('article', 'owc-msg bot');
     art.dataset.mid = m.id;
     const who = el('div', 'owc-who');
-    who.append(el('b', '', t?.agent ?? 'Agent'), document.createTextNode(m.model ?? ''));
+    // Which model answered (a chat can change model along the way).
+    who.append(el('b', '', m.model ?? 'Agent'));
     const box = el('div', 'owc-parts');
     partsInto(box, m, t, last);
     art.append(who, box);
@@ -676,7 +676,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       const art = bubble(q.text, true);
       art.classList.add('queued');
       const note = el('div', 'owc-note');
-      note.append(el('span', '', `Waiting for ${t!.agent} to finish`));
+      note.append(el('span', '', 'Waiting for this reply to finish'));
       const back = el('button', 'owc-link', 'Remove');
       back.type = 'button';
       back.dataset.act = 'unqueue';
@@ -828,7 +828,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     if (starting) send.disabled = true;
     tools.append(send);
     tools.dataset.state = queueing ? 'queue' : running ? 'run' : 'idle';
-    input.placeholder = view === 'home' ? `New chat in ${chat.project(projectId).name}` : t ? (running ? `Add a message for ${t.agent}` : `Message ${t.agent}`) : asDefault ? 'Ask anything' : 'Message';
+    input.placeholder = view === 'home' ? `New chat in ${chat.project(projectId).name}` : t ? (running ? 'Add a message' : 'Reply') : asDefault ? 'Ask anything' : 'Message';
     problemEl.hidden = !problem;
     problemEl.textContent = problem ?? '';
   }
