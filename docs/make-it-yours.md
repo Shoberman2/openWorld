@@ -40,7 +40,9 @@ Nothing here is a stable API. It is there so you can find out how a part behaves
 
 ## Draw A Character
 
-Every agent is a small bot built in code, in `client/src/city/bot.ts`. Each company's models share one character: `botAccent(provider, model)` picks the family's color, `botFamily(color)` names the family (`claude`, `openai`, `gemini`, `grok`, `local`, `other`), and the `kit` table in `makeBot` gives each family its head, colors and eyes, followed by its crest (the rays, the ring, the sparkles, the fin, the wind-up key). To add a family, give it a color in `botAccent`, a row in `kit` and a crest. The small faces on tags and in the chat are CSS, keyed by the same family name (`data-kind` in `client/src/city/overlook.css`). Keep characters original: no company logos or mascots.
+Every agent is a small character built in code, in `client/src/city/bot.ts`: one smooth body with a face drawn on it, the mark of the company whose model it runs on the belly and the back, and an antenna light that says what the work is doing. Each company's models share one character. `botAccent(provider, model)` picks the family's map color, `botFamily(color)` names the family (`claude`, `openai`, `gemini`, `grok`, `local`, `other`), and the `SUIT` table gives each family its body, limbs, hands, feet and eyes. The marks and their tile colors live in `client/src/city/brand.ts` (`BRANDS`), which also draws the small app icons on tags and in the chat.
+
+To add a family, give it a color in `botAccent`, a row in `SUIT` and an entry in `BRANDS`. A company's mark may be used for one thing only: to say whose model an agent runs on. Use the company's own drawing unchanged, in its own colors, and say where it came from in the pull request.
 
 ## Add A City
 
@@ -86,4 +88,4 @@ The chat bar and window are plain TypeScript and CSS, no framework: `client/src/
 - A new store interior in `client/src/rooms/stores.ts`.
 - A chat provider adapter in `server/providers/`.
 
-Open a pull request with a screenshot. Art must be your own or under a license that allows sharing, with no real brand logos (see the ground rules in [CONTRIBUTING.md](../CONTRIBUTING.md)).
+Open a pull request with a screenshot. Art must be your own or under a license that allows sharing. Real brand logos stay out, except an AI company's mark on its own agents (see the ground rules in [CONTRIBUTING.md](../CONTRIBUTING.md)).

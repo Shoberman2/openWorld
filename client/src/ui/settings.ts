@@ -2,7 +2,7 @@
 // readout that used to sit top left. Opens from the gear button, the Settings key, or the landing page.
 import { ACTIONS, RESERVED, keyName, keymap, type ActionGroup } from '../keymap.ts';
 import { prefs, setPref, onPrefs, applyQuality } from '../prefs.ts';
-import { lookLabels, type HudLocation } from './hud.ts';
+import { ATTRIBUTION, lookLabels, type HudLocation } from './hud.ts';
 import { openPanel, panelOpen, toast, type Panel } from './panel.ts';
 import { DEMO } from '../demo.ts';
 import { canNotify, setNotify } from '../background.ts';
@@ -257,6 +257,9 @@ function toggle(id: string, label: string, sub: string, on: boolean) {
 
 // ---------- Location ----------
 
+/** Whose map this is. It is also on the title screen. */
+const CREDITS = `<p class="st-credits"><b>Map credits</b> ${esc(ATTRIBUTION)} · Weather: Open-Meteo</p>`;
+
 function location(page: HTMLElement) {
   const loc = () => source?.location() ?? null;
   const render = () => {
@@ -272,8 +275,8 @@ function location(page: HTMLElement) {
           <dt>Weather</dt><dd data-f="weather">${esc(l.weather)}</dd>
         </dl>
       </div>
-      ${toggle('loc', 'Show this on screen', 'Keep the location panel in the top-left corner while you play.', prefs.showLocation)}`
-      : `<div class="st-empty">Your location shows here once you're in the world.</div>`;
+      ${toggle('loc', 'Show this on screen', 'Keep the location panel in the top-left corner, under the time and the weather, while you play.', prefs.showLocation)}${CREDITS}`
+      : `<div class="st-empty">Your location shows here once you're in the world.</div>${CREDITS}`;
   };
   // Refresh the numbers in place twice a second (the panel's text, not the whole page).
   const timer = window.setInterval(() => {

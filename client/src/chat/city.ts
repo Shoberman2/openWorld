@@ -152,7 +152,7 @@ export class ChatCity {
       const model = chat.model(t.model);
       const label = model ? `${model.group} ${model.label}`.replace(/^(\w+) \1/, '$1') : 'Agent';
       jobs.push({
-        id: `chat:${t.id}`, name: t.agent, provider: label, model: label, title: t.title, site, assignmentId: t.id,
+        id: `chat:${t.id}`, name: t.title, provider: label, model: label, title: t.title, site, assignmentId: t.id,
         state: t.status === 'running' ? 'running' : duty ? 'waiting' : 'idle', failed: t.status === 'error',
       });
     }
@@ -190,7 +190,7 @@ export class ChatCity {
       const [doing, tone]: [string, CrewMember['tone']] = t.status === 'running' ? (inside ? [t.lastAction || 'Working', 'work'] : ['On the way', 'way'])
         : t.status === 'error' ? ['Hit a problem', 'error']
         : onDuty(t, now) ? (inside ? [t.unread ? 'Done, waiting for you' : 'At the desk', 'wait'] : ['On the way to the desk', 'way']) : ['At home', 'rest'];
-      return { id: t.id, name: t.agent, title: t.title, doing, tone };
+      return { id: t.id, name: t.title, title: t.title, doing, tone };
     });
   }
 
@@ -201,28 +201,30 @@ export class ChatCity {
     const working = crew.filter((c) => c.tone === 'work');
     const first = working[0] ?? crew.find((c) => c.tone === 'error') ?? crew.find((c) => c.tone === 'way') ?? crew[0];
     if (!first) return null;
-    const clip = (s: string) => (s.length > 34 ? `${s.slice(0, 33).trimEnd()}…` : s);
-    if (first.tone === 'work') return { tone: 'work', words: `${working.length > 1 ? `${working.length} working · ` : ''}${first.name}: ${clip(first.doing)}` };
-    if (first.tone === 'error') return { tone: 'error', words: `${first.name} hit a problem` };
-    if (first.tone === 'way') return { tone: 'way', words: `${first.name} is on the way` };
-    return { tone: 'wait', words: first.doing === 'At the desk' ? `${first.name} is at the desk` : `${first.name} is done, waiting for you` };
+    const clip = (s: string, max = 34) => (s.length > max ? `${s.slice(0, max - 1).trimEnd()}…` : s);
+    // A chat goes by its subject, so the tag reads as the work being done, not as a person.
+    const about = clip(first.name, 30);
+    if (first.tone === 'work') return { tone: 'work', words: `${working.length > 1 ? `${working.length} working · ` : ''}${about}: ${clip(first.doing)}` };
+    if (first.tone === 'error') return { tone: 'error', words: `Hit a problem · ${about}` };
+    if (first.tone === 'way') return { tone: 'way', words: `On the way · ${about}` };
+    return { tone: 'wait', words: first.doing === 'At the desk' ? `At the desk · ${about}` : `Done, waiting for you · ${about}` };
   }
   locked(site: Site) { return this.isWorkplace(site) && !this.inside(site).length && !this.o.otherWork(site); }
 
   /** What the door says: who is in, or who has the key. */
   doorWords(site: Site): string | null {
     if (!this.isWorkplace(site)) return null;
-    const names = (list: string[]) => (list.length > 2 ? `${list.slice(0, 2).join(', ')} and ${list.length - 2} more` : list.join(' and '));
+    const count = (n: number) => `${n} agent${n === 1 ? '' : 's'}`;
     const here = this.inside(site);
     if (here.length) {
-      const busy = here.filter((x) => x.working).map((x) => x.thread.agent);
-      return busy.length ? `Open · ${names(busy)} working` : `Open · ${names(here.map((x) => x.thread.agent))} at the desk`;
+      const busy = here.filter((x) => x.working).length;
+      return busy ? `Open · ${count(busy)} working` : `Open · ${count(here.length)} at the desk`;
     }
     if (this.o.otherWork(site)) return 'Open';
     // Someone who answered while still on the road is coming in to wait at the desk all the same.
     const now = Date.now();
-    const due = this.threadsAt(site).filter((t) => onDuty(t, now)).map((t) => t.agent);
-    if (due.length) return `Locked · ${names(due)} on the way`;
+    const due = this.threadsAt(site).filter((t) => onDuty(t, now)).length;
+    if (due) return `Locked · ${count(due)} on the way`;
     return this.finished(site) ? 'Finished · chats are kept' : 'Locked · everyone has gone home';
   }
 

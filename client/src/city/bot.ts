@@ -1,11 +1,12 @@
-// The city's agents: small, friendly bots. A glossy white head with a screen for a face (eyes that blink,
-// look around, read and smile), a rounded body in the color of the model they run on, mitten hands, an
-// antenna whose light says what the work is doing, and a badge with their initial. Each one is built from
-// shared primitives on a simple joint hierarchy and animated here, procedurally: the stride follows the
-// ground actually covered (no sliding feet), and reading a prompt, hurrying, driving, waving, talking,
-// cheering and drooping are layers blended on top.
+// The city's agents: small, smooth characters in the colors of the company whose model they run on. One rounded
+// body with a face on it (eyes that blink, look around, read and smile), the company's mark on the belly and on
+// the back, mitten hands, and an antenna whose light says what the work is doing. Each one is built from shared
+// primitives on a simple joint hierarchy and animated here, procedurally: the stride follows the ground actually
+// covered (no sliding feet), and reading a prompt, hurrying, driving, waving, talking, cheering and drooping are
+// layers blended on top.
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { brandTexture } from './brand.ts';
 
 /** What the antenna light says: nothing to do, a prompt just came in, working, or waiting for you. */
 export type BotSignal = 'off' | 'prompt' | 'work' | 'wait';
@@ -48,7 +49,7 @@ export interface Bot {
 
 export interface BotLook { accent: number; seed: number; name: string }
 
-/** The color a model family wears: clay for Claude, green for OpenAI, blue for Gemini, graphite for Grok, steel for the rest. */
+/** The color a model family is marked with on the map (its route, its pin): clay for Claude, green for OpenAI, blue for Gemini, graphite for Grok, amber for local models, steel for the rest. */
 export function botAccent(provider: string, model?: string | null) {
   const s = `${provider} ${model ?? ''}`.toLowerCase();
   if (/claude|anthropic|fable|mythos|opus|sonnet|haiku/.test(s)) return 0xc4673f;
@@ -59,7 +60,7 @@ export function botAccent(provider: string, model?: string | null) {
   return 0x7d8a99;
 }
 
-/** The model family behind a bot. Each family is one character (see `kitFor`), so a glance tells whose agent it is. */
+/** The model family behind a bot. Each family is one character in its company's colors and mark (see `SUIT`), so a glance tells whose agent it is. */
 export type BotFamily = 'claude' | 'openai' | 'gemini' | 'grok' | 'local' | 'other';
 const FAMILY: Record<number, BotFamily> = { 0xc4673f: 'claude', 0x2f9a7c: 'openai', 0x3f7fd9: 'gemini', 0x3a4048: 'grok', 0xd29a2e: 'local' };
 /** The family a color from `botAccent` stands for. */
@@ -69,42 +70,14 @@ const HIP = 0.56, THIGH = 0.24, SHIN = 0.24, LEG = THIGH + SHIN;
 const TAU = Math.PI * 2;
 const damp = THREE.MathUtils.damp, lerp = THREE.MathUtils.lerp, clamp = THREE.MathUtils.clamp;
 
-function roundRect(w: number, h: number, r: number) {
-  const s = new THREE.Shape(), x = -w / 2, y = -h / 2;
-  s.moveTo(x + r, y);
-  s.lineTo(x + w - r, y); s.absarc(x + w - r, y + r, r, -Math.PI / 2, 0, false);
-  s.lineTo(x + w, y + h - r); s.absarc(x + w - r, y + h - r, r, 0, Math.PI / 2, false);
-  s.lineTo(x + r, y + h); s.absarc(x + r, y + h - r, r, Math.PI / 2, Math.PI, false);
-  s.lineTo(x, y + r); s.absarc(x + r, y + r, r, Math.PI, Math.PI * 1.5, false);
-  return s;
+const BEAN_R = 0.25, BEAN_Z = 0.88;
+/** A piece of the bean's skin, `w` meters around and `h` tall, facing forward, for a picture to lie on. */
+function patch(w: number, h: number) {
+  const arc = w / BEAN_R;
+  return new THREE.CylinderGeometry(BEAN_R + 0.004, BEAN_R + 0.004, h, 14, 1, true, -arc / 2, arc).scale(1, 1, BEAN_Z);
 }
-
-/** A six-sided head, flat on top, with crisp facets. */
-function hexHead() {
-  const g = new THREE.CylinderGeometry(0.255, 0.255, 0.36, 6).rotateX(Math.PI / 2).rotateZ(Math.PI / 6).toNonIndexed();
-  g.computeVertexNormals();
-  return g;
-}
-/** A four-pointed sparkle with sides that curve in. */
-function sparkle() {
-  const R = 0.078, c = 0.015, s = new THREE.Shape();
-  s.moveTo(0, R);
-  s.quadraticCurveTo(c, c, R, 0); s.quadraticCurveTo(c, -c, 0, -R); s.quadraticCurveTo(-c, -c, -R, 0); s.quadraticCurveTo(-c, c, 0, R);
-  return new THREE.ExtrudeGeometry(s, { depth: 0.024, bevelEnabled: false, curveSegments: 6 }).translate(0, 0, -0.012);
-}
-/** A swept-back fin that stands along the top of the head, its peak toward the back. */
-function fin() {
-  const s = new THREE.Shape();
-  s.moveTo(-0.16, 0); s.lineTo(0.13, 0); s.lineTo(-0.12, 0.14); s.closePath();
-  return new THREE.ExtrudeGeometry(s, { depth: 0.042, bevelEnabled: true, bevelThickness: 0.005, bevelSize: 0.005, bevelSegments: 1 }).translate(0, 0, -0.021).rotateY(-Math.PI / 2);
-}
-
-const FACE_W = 0.32, FACE_H = 0.2;
 let shared: ReturnType<typeof makeShared> | null = null;
 function makeShared() {
-  const face = new THREE.ShapeGeometry(roundRect(FACE_W, FACE_H, 0.07), 6);
-  const uv = face.attributes.uv as THREE.BufferAttribute, pos = face.attributes.position as THREE.BufferAttribute;
-  for (let i = 0; i < uv.count; i++) uv.setXY(i, pos.getX(i) / FACE_W + 0.5, pos.getY(i) / FACE_H + 0.5);
   const cardCanvas = document.createElement('canvas');
   cardCanvas.width = 128; cardCanvas.height = 84;
   const c = cardCanvas.getContext('2d')!;
@@ -115,28 +88,13 @@ function makeShared() {
   const cardTex = new THREE.CanvasTexture(cardCanvas);
   cardTex.colorSpace = THREE.SRGBColorSpace;
   return {
-    heads: [new RoundedBoxGeometry(0.46, 0.37, 0.4, 6, 0.16), new RoundedBoxGeometry(0.5, 0.34, 0.38, 6, 0.12), new RoundedBoxGeometry(0.42, 0.4, 0.4, 8, 0.195)],
-    headSize: [[0.46, 0.37, 0.4], [0.5, 0.34, 0.38], [0.42, 0.4, 0.4]],
-    // The characters' own parts: a faceted six-sided head, a hard-edged one, a boxy old-monitor one, and what each wears on top.
-    hexHead: hexHead(),
-    boxHead: new RoundedBoxGeometry(0.47, 0.35, 0.4, 3, 0.05),
-    tubeHead: new RoundedBoxGeometry(0.47, 0.41, 0.42, 4, 0.075),
-    ray: new THREE.CapsuleGeometry(0.0145, 0.05, 3, 8).translate(0, 0.07, 0),
-    halo: new THREE.TorusGeometry(0.14, 0.022, 10, 32).rotateX(Math.PI / 2),
-    sparkle: sparkle(),
-    fin: fin(),
-    sash: new THREE.TorusGeometry(0.205, 0.026, 8, 30).rotateX(Math.PI / 2).scale(1, 1, 0.9),
-    keyStem: new THREE.CylinderGeometry(0.013, 0.013, 0.1, 8).rotateX(Math.PI / 2).translate(0, 0, -0.05),
-    keyLoop: new THREE.TorusGeometry(0.04, 0.012, 8, 18),
-    visor: new THREE.ExtrudeGeometry(roundRect(0.37, 0.245, 0.09), { depth: 0.03, bevelEnabled: true, bevelThickness: 0.008, bevelSize: 0.008, bevelSegments: 2, curveSegments: 8 }),
-    face,
-    ear: new THREE.CylinderGeometry(0.066, 0.066, 0.05, 20).rotateZ(Math.PI / 2),
+    body: new THREE.CapsuleGeometry(BEAN_R, 0.34, 10, 28).scale(1, 1, BEAN_Z),
+    // Patches that lie on the body's curve: one for the face, one for the mark.
+    facePatch: patch(0.36, 0.225),
+    markPatch: patch(0.24, 0.24),
+    llamaEar: new THREE.CapsuleGeometry(0.045, 0.1, 4, 10).translate(0, 0.07, 0),
     stem: new THREE.CylinderGeometry(0.007, 0.01, 0.11, 8).translate(0, 0.055, 0),
     tip: new THREE.SphereGeometry(0.03, 14, 10),
-    neck: new THREE.CylinderGeometry(0.06, 0.07, 0.07, 14),
-    body: new THREE.CapsuleGeometry(0.2, 0.18, 8, 22).scale(1, 1, 0.86),
-    plate: new THREE.SphereGeometry(1, 20, 14).scale(0.14, 0.165, 0.045),
-    badge: new THREE.CircleGeometry(0.06, 24),
     ball: new THREE.SphereGeometry(1, 16, 12),
     upper: new THREE.CapsuleGeometry(0.042, 0.13, 4, 12).translate(0, -0.1, 0),
     fore: new THREE.CapsuleGeometry(0.046, 0.11, 4, 12).translate(0, -0.095, 0),
@@ -144,21 +102,15 @@ function makeShared() {
     thigh: new THREE.CapsuleGeometry(0.056, 0.13, 4, 12).translate(0, -0.12, 0),
     shin: new THREE.CapsuleGeometry(0.05, 0.13, 4, 12).translate(0, -0.12, 0),
     foot: new RoundedBoxGeometry(0.135, 0.09, 0.24, 4, 0.042).translate(0, -0.035, 0.045),
-    scarf: new THREE.TorusGeometry(0.105, 0.036, 8, 20).rotateX(Math.PI / 2),
-    scarfEnd: new RoundedBoxGeometry(0.07, 0.15, 0.03, 2, 0.012),
     caseBody: new RoundedBoxGeometry(0.085, 0.2, 0.3, 3, 0.025),
     caseHandle: new THREE.TorusGeometry(0.04, 0.008, 6, 12, Math.PI),
     card: new THREE.PlaneGeometry(0.27, 0.177),
-    shell: new THREE.MeshPhysicalMaterial({ color: 0xf3f4f5, roughness: 0.34, metalness: 0.02, clearcoat: 1, clearcoatRoughness: 0.1 }),
     joint: new THREE.MeshStandardMaterial({ color: 0x2a2f36, roughness: 0.5, metalness: 0.3 }),
-    visorMat: new THREE.MeshPhysicalMaterial({ color: 0x0b111c, roughness: 0.16, metalness: 0.35, clearcoat: 1, clearcoatRoughness: 0.03 }),
     leather: new THREE.MeshStandardMaterial({ color: 0x6d4a31, roughness: 0.55 }),
     metal: new THREE.MeshStandardMaterial({ color: 0xc9ced4, roughness: 0.3, metalness: 0.85 }),
-    cream: new THREE.MeshStandardMaterial({ color: 0xeadfc8, roughness: 0.85 }),
-    warm: new THREE.MeshPhysicalMaterial({ color: 0xf6ead8, roughness: 0.42, metalness: 0.02, clearcoat: 0.8, clearcoatRoughness: 0.16 }),
-    dark: new THREE.MeshPhysicalMaterial({ color: 0x15181d, roughness: 0.3, metalness: 0.25, clearcoat: 1, clearcoatRoughness: 0.08 }),
     cardMat: new THREE.MeshBasicMaterial({ map: cardTex, transparent: true, side: THREE.DoubleSide, depthWrite: false, toneMapped: false }),
     accents: new Map<number, THREE.MeshPhysicalMaterial>(),
+    decals: new Map<BotFamily, THREE.MeshStandardMaterial>(),
   };
 }
 function accentMat(S: ReturnType<typeof makeShared>, color: number) {
@@ -167,10 +119,34 @@ function accentMat(S: ReturnType<typeof makeShared>, color: number) {
   return m;
 }
 
-type Expr = 'calm' | 'happy' | 'focus' | 'read' | 'wow' | 'sad' | 'talk';
-const INK = '#eafcff';
+/** A company's mark printed on the body, in the brand's own ink. */
+function decalMat(S: ReturnType<typeof makeShared>, family: BotFamily) {
+  let m = S.decals.get(family);
+  if (!m) {
+    m = new THREE.MeshStandardMaterial({ map: brandTexture(family), transparent: true, roughness: 0.45, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    S.decals.set(family, m);
+  }
+  return m;
+}
+/**
+ * What each company's character wears: body, arms and legs, hands, feet, the color its face is drawn in, its cheeks
+ * and the shape of its eyes (0 round, 1 tall, 2 square, 3 slim). The colors are the brand's own, the clay a touch
+ * muted because the city's light warms it. A bot of no company wears its own color and no mark.
+ */
+const SUIT: Record<BotFamily, { body: number; limb: number; hand: number; foot: number; eye: string; cheek: string; eyes: number }> = {
+  claude: { body: 0xc77d63, limb: 0xc77d63, hand: 0xf0eee6, foot: 0x3d3929, eye: '#faf9f5', cheek: '#f3b49c', eyes: 0 },
+  openai: { body: 0xffffff, limb: 0xffffff, hand: 0x101010, foot: 0x101010, eye: '#0d0d0d', cheek: 'rgba(0,0,0,0)', eyes: 2 },
+  gemini: { body: 0xffffff, limb: 0xffffff, hand: 0x3186ff, foot: 0x3186ff, eye: '#3186ff', cheek: '#c9defe', eyes: 1 },
+  grok: { body: 0x0e0e10, limb: 0x0e0e10, hand: 0xffffff, foot: 0xffffff, eye: '#ffffff', cheek: 'rgba(0,0,0,0)', eyes: 3 },
+  local: { body: 0xffffff, limb: 0x101010, hand: 0xffffff, foot: 0x101010, eye: '#0d0d0d', cheek: 'rgba(0,0,0,0)', eyes: 0 },
+  other: { body: 0x7d8a99, limb: 0xf3f4f5, hand: 0xf3f4f5, foot: 0x2a2f36, eye: '#ffffff', cheek: 'rgba(0,0,0,0)', eyes: 0 },
+};
+const IDLE = 0x8a9099;
 
-function drawFace(c: CanvasRenderingContext2D, o: { expr: Expr; blink: boolean; gx: number; gy: number; mouth: number; style: number; cheek: string }) {
+type Expr = 'calm' | 'happy' | 'focus' | 'read' | 'wow' | 'sad' | 'talk';
+
+function drawFace(c: CanvasRenderingContext2D, o: { expr: Expr; blink: boolean; gx: number; gy: number; mouth: number; style: number; cheek: string; ink: string }) {
+  const INK = o.ink;
   c.clearRect(0, 0, 128, 80);
   c.fillStyle = INK; c.strokeStyle = INK; c.lineCap = 'round'; c.lineJoin = 'round';
   const ex = [40 + o.gx, 88 + o.gx], ey = 33 + o.gy;
@@ -214,30 +190,18 @@ export function makeBot(look: BotLook): Bot {
   const S = (shared ??= makeShared());
   const seed = look.seed >>> 0;
   const family = botFamily(look.accent);
-  const accent = accentMat(S, look.accent);
-  // One character per model family, told apart by silhouette before color:
-  //   claude  a round cream head with a little burst of rays over it, a clay body and a cream scarf
-  //   openai  a faceted six-sided white head under a floating green ring, a white body with green hands and feet
-  //   gemini  a wide head with twin antennas, each tipped with a four-pointed sparkle, and a blue body
-  //   grok    black all over with a hard-edged head, a white fin, a white sash, white hands and feet and slim eyes
-  //   local   a boxy cream head like an old monitor, an amber body and a wind-up key in its back
-  //   other   the plain bot: rounded white head, one antenna
-  const kit = {
-    claude: { head: S.heads[2], size: S.headSize[2], shell: S.warm, body: accent, plate: S.warm as THREE.Material | null, hand: S.warm, foot: S.joint, eyes: 0, idle: 0x8a9099 },
-    openai: { head: S.hexHead, size: [0.51, 0.442, 0.36], shell: S.shell, body: S.shell, plate: accent as THREE.Material | null, hand: accent, foot: accent, eyes: 2, idle: 0x8a9099 },
-    gemini: { head: S.heads[1], size: S.headSize[1], shell: S.shell, body: accent, plate: S.shell as THREE.Material | null, hand: S.shell, foot: S.joint, eyes: 1, idle: 0xa9c9ff },
-    grok: { head: S.boxHead, size: [0.47, 0.35, 0.4], shell: S.dark, body: accent, plate: null as THREE.Material | null, hand: S.shell, foot: S.shell, eyes: 3, idle: 0x8a9099 },
-    local: { head: S.tubeHead, size: [0.47, 0.41, 0.42], shell: S.warm, body: accent, plate: S.warm as THREE.Material | null, hand: S.warm, foot: S.joint, eyes: 0, idle: 0x8a9099 },
-    other: { head: S.heads[0], size: S.headSize[0], shell: S.shell, body: accent, plate: S.shell as THREE.Material | null, hand: S.shell, foot: S.joint, eyes: 0, idle: 0x8a9099 },
-  }[family];
-  const eyeStyle = kit.eyes;
-  const bodyMat = kit.body, plateMat = kit.plate, handMat = kit.hand, shellMat = kit.shell;
+  const suit = SUIT[family];
+  // A bot of no company (a cab driver, a teammate) wears its own color.
+  const own = new THREE.Color(look.accent);
+  const bodyMat = accentMat(S, family === 'other' ? look.accent : suit.body), limbMat = accentMat(S, suit.limb);
+  const handMat = accentMat(S, suit.hand), footMat = accentMat(S, suit.foot);
+  const ink = family === 'other' && own.r * 0.3 + own.g * 0.59 + own.b * 0.11 > 0.45 ? '#15181d' : suit.eye;
   const owned: { dispose(): void }[] = [];
   const root = new THREE.Group();
   root.name = 'bot';
   // The shape that shows through a building: every solid part again, in the bot's color, drawn only where something
   // stands in front of it. It is drawn after the city and before the bot itself, so the bot never shows through itself.
-  const glow = family === 'grok' ? new THREE.Color(0xffffff) : new THREE.Color(look.accent).lerp(new THREE.Color(0xffffff), 0.35);
+  const glow = family === 'grok' ? new THREE.Color(0xffffff) : own.clone().lerp(new THREE.Color(0xffffff), 0.35);
   const ghostMat = new THREE.MeshBasicMaterial({
     color: glow, opacity: 0, toneMapped: false, fog: false, depthFunc: THREE.GreaterDepth, depthWrite: false,
     blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
@@ -270,37 +234,16 @@ export function makeBot(look: BotLook): Bot {
 
   const hips = joint(root, 0, HIP, 0);
   const torso = joint(hips, 0, 0, 0);
-  add(S.body, bodyMat, torso, 0, 0.2, 0);
-  if (plateMat) add(S.plate, plateMat, torso, 0, 0.23, 0.15, false);
-  else { const sash = add(S.sash, S.shell, torso, 0, 0.22, 0, false); sash.rotation.z = 0.62; }
-
-  // The badge: their initial, so you can tell two bots of the same color apart.
-  const badgeCanvas = document.createElement('canvas');
-  badgeCanvas.width = badgeCanvas.height = 64;
-  const bc = badgeCanvas.getContext('2d')!;
-  const css = `#${new THREE.Color(look.accent).getHexString()}`;
-  const lightBadge = family === 'openai' || family === 'grok';
-  bc.fillStyle = lightBadge ? '#ffffff' : css;
-  bc.beginPath(); bc.arc(32, 32, 31, 0, TAU); bc.fill();
-  bc.fillStyle = lightBadge ? (family === 'grok' ? '#15181d' : css) : '#ffffff';
-  bc.font = '800 46px Geist, Inter, system-ui, sans-serif';
-  bc.textAlign = 'center'; bc.textBaseline = 'middle';
-  bc.fillText((look.name.trim()[0] ?? 'A').toUpperCase(), 32, 35);
-  const badgeTex = new THREE.CanvasTexture(badgeCanvas);
-  badgeTex.colorSpace = THREE.SRGBColorSpace;
-  const badgeMat = new THREE.MeshStandardMaterial({ map: badgeTex, roughness: 0.5 });
-  owned.push(badgeTex, badgeMat);
-  add(S.badge, badgeMat, torso, 0, 0.29, 0.196, false);
-
-  const neck = joint(torso, 0, 0.5, 0);
-  add(S.neck, S.joint, neck, 0, 0.01, 0);
-  const [hw, hh, hd] = kit.size;
-  const head = joint(neck, 0, 0.045, 0);
-  add(kit.head, shellMat, head, 0, hh / 2, 0);
-  const visor = add(S.visor, S.visorMat, head, 0, hh / 2 - 0.005, hd / 2 - 0.022, false);
-  // Grok looks out through a slit.
-  const slit = family === 'grok' ? 0.74 : 1;
-  visor.scale.y = slit;
+  // One smooth body in the company's color, its mark on the belly and, larger, on the back.
+  add(S.body, bodyMat, torso, 0, 0.36, 0);
+  if (family !== 'other') {
+    add(S.markPatch, decalMat(S, family), torso, 0, 0.25, 0, false);
+    const back = add(S.markPatch, decalMat(S, family), torso, 0, 0.36, 0, false);
+    back.rotation.y = Math.PI; back.scale.set(1.25, 1.25, 1.002);
+  }
+  // Ollama's llama keeps its ears.
+  if (family === 'local') for (const s of [-1, 1]) add(S.llamaEar, bodyMat, torso, s * 0.12, 0.72, 0).rotation.z = -s * 0.2;
+  // The face is drawn on the body. The head joint carries what stands on top and turns with the bot's gaze.
   const faceCanvas = document.createElement('canvas');
   faceCanvas.width = 128; faceCanvas.height = 80;
   const fc = faceCanvas.getContext('2d')!;
@@ -308,72 +251,22 @@ export function makeBot(look: BotLook): Bot {
   faceTex.colorSpace = THREE.SRGBColorSpace;
   const faceMat = new THREE.MeshBasicMaterial({ map: faceTex, transparent: true, toneMapped: false, depthWrite: false });
   owned.push(faceTex, faceMat);
-  add(S.face, faceMat, head, 0, hh / 2 - 0.005, hd / 2 + 0.019, false).scale.y = slit;
-  // The light that says what the bot is doing (see `signal`): the tip of its antenna, or for Grok its ears.
-  const tipMat = new THREE.MeshBasicMaterial({ color: kit.idle, toneMapped: false });
+  const face = add(S.facePatch, faceMat, torso, 0, 0.5, 0, false);
+  const head = joint(torso, 0, 0.545, 0);
+  // The light that says what the bot is doing (see `signal`): the tip of its antenna.
+  const tipMat = new THREE.MeshBasicMaterial({ color: IDLE, toneMapped: false });
   owned.push(tipMat);
-  for (const s of [-1, 1]) add(S.ear, family === 'grok' ? tipMat : accent, head, s * (hw / 2 + 0.006), hh / 2 - 0.01, 0);
-  // What stands on the head sways with the bot's steps. Gemini has two.
-  const antennas = (family === 'gemini' ? [-0.13, 0.13] : [0]).map((x) => joint(head, x, hh - 0.004, 0));
-  let windKey: THREE.Group | null = null;
-  // What each character's crest does by itself: it turns, faster while the bot is at work.
-  const lively: ((dt: number, rate: number) => void)[] = [];
-  if (family === 'claude') {
-    // A burst of short rays around the light: eight facing forward, one to the front and one to the back, so it reads from above too.
-    const [antenna] = antennas;
-    add(S.stem, S.joint, antenna);
-    add(S.tip, tipMat, antenna, 0, 0.125, 0);
-    const burst = joint(antenna, 0, 0.125, 0);
-    for (let k = 0; k < 8; k++) {
-      const ray = add(S.ray, accent, burst, 0, 0, 0, false);
-      ray.rotation.z = k * TAU / 8;
-      ray.scale.y = k % 2 ? 0.7 : 1;
-    }
-    for (const s of [-1, 1]) add(S.ray, accent, burst, 0, 0, 0, false).rotation.x = s * Math.PI / 2;
-    lively.push((dt, rate) => { burst.rotation.z -= dt * 0.5 * rate; });
-    add(S.scarf, S.cream, torso, 0, 0.475, 0.005);
-    const end = add(S.scarfEnd, S.cream, torso, 0.075, 0.39, 0.165, false); end.rotation.z = -0.14;
-  } else if (family === 'openai') {
-    // A ring that floats over the head, with the light in its middle.
-    const [antenna] = antennas;
-    const ring = add(S.halo, accent, antenna, 0, 0.115, 0);
-    add(S.tip, tipMat, antenna, 0, 0.115, 0);
-    // It tips round and round like a coin that is settling.
-    let turn = (seed % 60) / 10;
-    lively.push((dt, rate) => { turn += dt * 1.1 * rate; ring.rotation.set(0.2 * Math.cos(turn), 0, 0.2 * Math.sin(turn)); });
-  } else if (family === 'gemini') {
-    // Twins: two antennas, each tipped with a sparkle that is the light.
-    for (const [i, antenna] of antennas.entries()) {
-      add(S.stem, S.joint, antenna);
-      const twinkle = joint(antenna, 0, 0.165, 0);
-      add(S.sparkle, tipMat, twinkle, 0, 0, 0, false);
-      add(S.sparkle, tipMat, twinkle, 0, 0, 0, false).rotation.y = Math.PI / 2;
-      lively.push((dt, rate) => { twinkle.rotation.y += dt * (i ? -0.9 : 0.9) * rate; });
-    }
-  } else if (family === 'grok') {
-    // The fin crosses the head at a slant, so it reads as a slash from the front, the side and above.
-    const blade = add(S.fin, S.shell, antennas[0], 0, -0.002, 0);
-    blade.rotation.y = 0.72;
-    blade.scale.setScalar(1.25);
-  } else {
-    add(S.stem, S.joint, antennas[0]);
-    add(S.tip, tipMat, antennas[0], 0, 0.125, 0);
-  }
-  if (family === 'local') {
-    // A wind-up key in its back. It turns while the bot walks or types.
-    windKey = joint(torso, 0, 0.27, -0.165);
-    windKey.scale.setScalar(1.55);
-    add(S.keyStem, S.metal, windKey);
-    for (const s of [-1, 1]) add(S.keyLoop, S.metal, windKey, s * 0.042, 0, -0.105);
-  }
+  const antenna = joint(head, 0, 0.24, 0);
+  add(S.stem, S.joint, antenna);
+  add(S.tip, tipMat, antenna, 0, 0.125, 0);
 
   const arm = (s: number) => {
-    const shoulder = joint(torso, s * 0.25, 0.37, 0);
-    const ball = add(S.ball, S.joint, shoulder); ball.scale.setScalar(0.062);
-    add(S.upper, shellMat, shoulder);
+    const shoulder = joint(torso, s * 0.265, 0.37, 0);
+    add(S.ball, limbMat, shoulder).scale.setScalar(0.046);
+    add(S.upper, limbMat, shoulder);
     const elbow = joint(shoulder, 0, -0.2, 0);
-    const eb = add(S.ball, S.joint, elbow); eb.scale.setScalar(0.047);
-    add(S.fore, shellMat, elbow);
+    add(S.ball, limbMat, elbow).scale.setScalar(0.046);
+    add(S.fore, limbMat, elbow);
     const hand = joint(elbow, 0, -0.215, 0);
     add(S.hand, handMat, hand);
     return { shoulder, elbow, hand };
@@ -381,13 +274,13 @@ export function makeBot(look: BotLook): Bot {
   const armL = arm(1), armR = arm(-1);
   const leg = (s: number) => {
     const hip = joint(hips, s * 0.105, 0, 0);
-    const ball = add(S.ball, S.joint, hip); ball.scale.setScalar(0.068);
-    add(S.thigh, shellMat, hip);
+    add(S.ball, limbMat, hip).scale.setScalar(0.056);
+    add(S.thigh, limbMat, hip);
     const knee = joint(hip, 0, -THIGH, 0);
-    const kb = add(S.ball, S.joint, knee); kb.scale.setScalar(0.055);
-    add(S.shin, shellMat, knee);
+    add(S.ball, limbMat, knee).scale.setScalar(0.052);
+    add(S.shin, limbMat, knee);
     const ankle = joint(knee, 0, -SHIN, 0);
-    add(S.foot, kit.foot, ankle);
+    add(S.foot, footMat, ankle);
     return { hip, knee, ankle };
   };
   const legL = leg(1), legR = leg(-1);
@@ -411,7 +304,6 @@ export function makeBot(look: BotLook): Bot {
   const local = new THREE.Vector3();
   const signalColor = new THREE.Color(), accentColor = glow;
   let ghostOn = false;
-  const cheek = `#${new THREE.Color(look.accent).lerp(new THREE.Color(0xffffff), 0.25).getHexString()}`;
 
   const bot: Bot = {
     root, speed: 0, hurry: false, seated: false, steer: 0, carry: false, reading: false, talking: false, listening: false, typing: false, passenger: false, asleep: false,
@@ -544,20 +436,21 @@ export function makeBot(look: BotLook): Bot {
       const nod = nodAt >= 0 ? Math.sin(nodAt * TAU) * 0.2 : 0;
       head.rotation.set(headPitch - pitch * 0.7 + w.droop * 0.3 + nod + w.talk * Math.sin(t * 4.3) * 0.045 - w.cheer * 0.2,
         headYaw - torso.rotation.y * 0.8, w.listen * 0.1 + w.wave * 0.1 + Math.sin(t * 0.8) * 0.015);
+      // The face lies on the body, so it slides round and up or down toward what the bot is looking at.
+      face.rotation.y = clamp(head.rotation.y, -1.1, 1.1) * 0.3;
+      face.position.y = 0.5 - clamp(head.rotation.x, -0.6, 0.6) * 0.08;
 
       // The antenna springs along behind the body's bounce and turns.
       const vy = (hips.position.y - lastY) / dt, vyaw = (headYaw - lastYaw) / dt;
       lastY = hips.position.y; lastYaw = headYaw;
       antV += (-190 * antA - 9 * antV - vy * 14 - Math.min(bot.speed, 5) * 22) * dt; antA = clamp(antA + antV * dt, -0.7, 0.7);
       antW += (-190 * antB - 9 * antW - vyaw * 5) * dt; antB = clamp(antB + antW * dt, -0.7, 0.7);
-      for (const antenna of antennas) antenna.rotation.set(antA, 0, antB);
-      if (windKey && (moving || w.type > 0.5)) windKey.rotation.z += dt * (moving ? 2.4 + bot.speed : 1.6);
-      for (const move of lively) move(dt, bot.signal === 'work' || bot.signal === 'prompt' ? 3.2 : 1);
+      antenna.rotation.set(antA, 0, antB);
       const seen = bot.through > 0.02;
       if (seen !== ghostOn) { ghostOn = seen; for (const g of ghosts) g.visible = seen; }
       ghostMat.opacity = 0.62 * clamp(bot.through, 0, 1);
       const pulse = bot.asleep ? 0.35 + 0.2 * Math.sin(t * 1.2) : bot.signal === 'prompt' ? (Math.sin(t * 22) > 0 ? 1 : 0.15) : bot.signal === 'wait' ? 0.55 + 0.45 * Math.sin(t * 2.6) : bot.signal === 'work' ? 0.85 + 0.15 * Math.sin(t * 5) : 1;
-      signalColor.set(bot.signal === 'prompt' ? 0xffffff : bot.signal === 'wait' ? 0xffb238 : bot.signal === 'work' ? 0xffffff : kit.idle);
+      signalColor.set(bot.signal === 'prompt' ? 0xffffff : bot.signal === 'wait' ? 0xffb238 : bot.signal === 'work' ? 0xffffff : IDLE);
       if (bot.signal === 'work') signalColor.copy(accentColor);
       tipMat.color.copy(signalColor).multiplyScalar(pulse);
 
@@ -574,7 +467,7 @@ export function makeBot(look: BotLook): Bot {
       const key = `${expr}${blink ? 'b' : ''}${gx},${gy},${mouth}`;
       if (key !== faceKey) {
         faceKey = key;
-        drawFace(fc, { expr, blink, gx, gy, mouth, style: eyeStyle, cheek });
+        drawFace(fc, { expr, blink, gx, gy, mouth, style: suit.eyes, cheek: suit.cheek, ink });
         faceTex.needsUpdate = true;
       }
     },

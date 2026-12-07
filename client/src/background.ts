@@ -13,7 +13,7 @@ export function away() {
 /** What the tab says: replies waiting first, then how many are at work. Nothing going on: the plain name. */
 export function setTabTitle(working: number, replies: number, from: string | null) {
   const parts: string[] = [];
-  if (replies) parts.push(replies === 1 && from ? `${from} replied` : `${replies} new replies`);
+  if (replies) parts.push(replies === 1 && from ? `Reply: ${from}` : `${replies} new replies`);
   if (working) parts.push(`${working} working`);
   const next = parts.length ? `${replies ? `(${replies}) ` : ''}${parts.join(' · ')} · OpenWorld` : TITLE;
   if (document.title !== next) document.title = next;
