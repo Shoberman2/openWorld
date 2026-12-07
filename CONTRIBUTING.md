@@ -11,7 +11,7 @@ cp .env.example .env   # optional
 npm run dev            # http://localhost:5317 (API on :4317)
 ```
 
-You don't need any AI key to work on the world itself: without one, the people in the buildings read from a script. To exercise agent runs without spending anything, start the server with `OPENWORLD_FAKE_AGENTS=1 OPENWORLD_DRY_PR=1`.
+You don't need any AI key to work on the world itself: without one, the people in the buildings read from a script. To exercise agent runs without spending anything, start the server with `OPENWORLD_FAKE_AGENTS=1 OPENWORLD_DRY_PR=1`. `OPENWORLD_FAKE_CHAT=1` does the same for the chat bar: replies are scripted, and the agents still commute and work in the city.
 
 ## Before you open a pull request
 
@@ -29,6 +29,6 @@ You don't need any AI key to work on the world itself: without one, the people i
 
 ## Where things live
 
-See "How it's built" in [README.md](README.md). Good first areas: store interiors (`client/src/rooms/stores.ts`), landmarks (`client/src/earth/landmarks/`), and chat provider adapters (`server/providers/`).
+See "How it's built" in [README.md](README.md). Good first areas: a new starting city or a new look for the city (both walked through in [docs/make-it-yours.md](docs/make-it-yours.md)), store interiors (`client/src/rooms/stores.ts`), landmarks (`client/src/earth/landmarks/`), and chat provider adapters (`server/providers/`).
 
 By contributing you agree that your contributions are licensed under the MIT License in [LICENSE](LICENSE).
