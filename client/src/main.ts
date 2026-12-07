@@ -46,7 +46,7 @@ import { installCityPulse, towerParts } from './city/signals.ts';
 import { officeLevel, setOffices, setWorking, showOffices, updateWorkLight, workLight } from './city/worklight.ts';
 import { pulse } from './pulse.ts';
 import { CityResidents, type CityWork, type ResidentInfo } from './city/residents.ts';
-import { botAccent } from './city/bot.ts';
+import { botAccent, botFamily, makeBot } from './city/bot.ts';
 import { markHtml, projectColor, projectInitials } from './city/marks.ts';
 import { ProjectBoard, type BoardMember, type BoardProject, type BoardTone } from './city/board.ts';
 import { CityOverlook, type MapSpot } from './city/overlook.ts';
@@ -263,6 +263,12 @@ async function start(where: CityId | GeoPlace) {
     point: (key) => { labels.hot = key ? `b:${key}` : null; },
   }) : null;
   const cssColor = (n: number) => `#${n.toString(16).padStart(6, '0')}`;
+  /** The color of the bot that works a chat (which says whose model it runs on). */
+  const chatAccent = (id: string) => {
+    const body = residents?.snapshot.find((r) => r.id === `chat:${id}`);
+    const t = chat.thread(id), model = t ? chat.model(t.model) : null;
+    return body ? botAccent(body.provider, body.model) : botAccent(model?.group ?? '', `${model?.label ?? ''} ${t?.model ?? ''}`);
+  };
   /** Where the panels over the map are on screen (the chat, the list of projects, the residents, the small map): tags keep out from under them. */
   function panelBoxes() {
     const boxes: { x0: number; x1: number; y0: number; y1: number }[] = [];
@@ -285,20 +291,20 @@ async function start(where: CityId | GeoPlace) {
         if (c.tone === 'rest') continue;
         const body = roster.find((r) => r.id === `chat:${c.id}`);
         const out = body && !['At work', 'Waiting for input', 'Sleeping'].includes(body.phase);
-        members.push({ id: `chat:${c.id}`, name: c.name, doing: c.tone === 'way' && out ? body.phase : c.doing, tone: c.tone, accent: cssColor(botAccent(body?.provider ?? '', body?.model)), thread: c.id });
+        members.push({ id: `chat:${c.id}`, name: c.name, doing: c.tone === 'way' && out ? body.phase : c.doing, tone: c.tone, accent: cssColor(botAccent(body?.provider ?? '', body?.model)), kind: botFamily(botAccent(body?.provider ?? '', body?.model)), thread: c.id });
       }
       // Agents started elsewhere (coding runs) who have a body in the city and are on this project now.
       for (const r of roster) {
         if (r.site !== s || r.id.startsWith('chat:') || r.phase === 'Sleeping' || r.phase === 'Walking around' || r.phase.endsWith(' home')) continue;
         const inside = r.phase === 'At work' || r.phase === 'Waiting for input';
         const tone: BoardTone = r.phase === 'Waiting for input' || r.state === 'waiting' ? 'wait' : inside ? 'work' : 'way';
-        members.push({ id: r.id, name: r.name, doing: tone === 'wait' ? 'Waiting for you' : inside ? r.title || 'Working' : r.phase, tone, accent: cssColor(botAccent(r.provider, r.model)), thread: null });
+        members.push({ id: r.id, name: r.name, doing: tone === 'wait' ? 'Waiting for you' : inside ? r.title || 'Working' : r.phase, tone, accent: cssColor(botAccent(r.provider, r.model)), kind: botFamily(botAccent(r.provider, r.model)), thread: null });
       }
       // The one you follow is listed under its project whatever it is doing, with what you can do with it.
       if (followed && followed.site === s) {
         let m = members.find((x) => x.id === followed.id);
         if (!m) {
-          m = { id: followed.id, name: followed.name, doing: followed.phase, tone: 'rest', accent: cssColor(botAccent(followed.provider, followed.model)), thread: followed.id.startsWith('chat:') ? followed.id.slice(5) : null };
+          m = { id: followed.id, name: followed.name, doing: followed.phase, tone: 'rest', accent: cssColor(botAccent(followed.provider, followed.model)), kind: botFamily(botAccent(followed.provider, followed.model)), thread: followed.id.startsWith('chat:') ? followed.id.slice(5) : null };
           members.push(m);
         }
         m.meet = followed.indoors ? 'Enter meeting room' : 'Meet at street level';
@@ -874,6 +880,11 @@ async function start(where: CityId | GeoPlace) {
     const mine = chatCity?.work() ?? [];
     const busyOthers = ordered.filter((job) => job.state !== 'idle').length;
     residents.sync([...mine, ...ordered.slice(0, Math.max(busyOthers, (mine.length ? 20 : 16) - mine.length))]);
+    if (frameLater && overlook?.active && residents.snapshot.length) {
+      frameLater = false;
+      const frame = mapFrame();
+      overlook.reframe(frame.center, frame.reach);
+    }
   }
 
   async function enterAgentApartment(home: AgentApartment) {
@@ -1001,13 +1012,35 @@ async function start(where: CityId | GeoPlace) {
     if (!earth.atHome) await dropAt(earth.home.lat, earth.home.lon, place.title);
     if (!earth.atHome) return;
     player.setVehicle('foot');
-    // You in the middle, and far enough out to see every project of yours (the public ones when you have none yet).
-    const origin = player.position;
+    const frame = mapFrame();
+    overlook.open(frame.center, frame.reach);
+    frameLater = !frame.crew;
+    track('map_open', { projects: frame.projects });
+  }
+  /** The map opened before anyone had moved in: it is framed again once they have. */
+  let frameLater = false;
+  /**
+   * What the map opens on: your agents in the middle (where they work, and wherever those who are up are right now),
+   * or you when nobody lives here yet, and far enough out to see every project of yours (the public ones when you have none).
+   */
+  function mapFrame() {
+    const center = player.position.clone();
+    const crew = residents?.snapshot ?? [];
+    if (crew.length) {
+      let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+      const take = (p: { x: number; z: number }) => { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); z0 = Math.min(z0, p.z); z1 = Math.max(z1, p.z); };
+      // Those who are up: where they are and where they work. With everyone asleep, where they all work.
+      const up = crew.filter((r) => r.phase !== 'Sleeping');
+      for (const r of up.length ? up : crew) {
+        take(r.site.center);
+        if (up.length) take(r.position);
+      }
+      center.set((x0 + x1) / 2, center.y, (z0 + z1) / 2);
+    }
     const own = place.sites.filter((site) => !site.repo.showcase);
     let reach = 150;
-    for (const site of own.length ? own : place.sites) reach = Math.max(reach, Math.hypot(site.center.x - origin.x, site.center.z - origin.z) + 50);
-    overlook.open(origin, reach);
-    track('map_open', { projects: own.length });
+    for (const site of own.length ? own : place.sites) reach = Math.max(reach, Math.hypot(site.center.x - center.x, site.center.z - center.z) + 50);
+    return { center, reach, crew: crew.length, projects: own.length };
   }
 
   let activitySignature = JSON.stringify(activity);
@@ -1272,11 +1305,8 @@ async function start(where: CityId | GeoPlace) {
     phase: (id) => residents?.snapshot.find((r) => r.id === `chat:${id}`)?.phase ?? null,
     // The chat wears what the map wears: a project's mark, and the color of the bot that works a chat.
     mark: (pid) => { const site = chatCity?.site(pid), p = chat.project(pid); return markHtml(site && chatCity?.projectOf(site)?.id === p.id ? site.repo : chatRepo(p)); },
-    accent: (id) => {
-      const body = residents?.snapshot.find((r) => r.id === `chat:${id}`);
-      const t = chat.thread(id), model = t ? chat.model(t.model) : null;
-      return cssColor(body ? botAccent(body.provider, body.model) : botAccent(model?.group ?? '', `${model?.label ?? ''} ${t?.model ?? ''}`));
-    },
+    accent: (id) => cssColor(chatAccent(id)),
+    kind: (id) => botFamily(chatAccent(id)),
     watch: (id) => {
       const body = residents?.snapshot.find((r) => r.id === `chat:${id}`);
       const t = chat.thread(id), site = t ? chatCity?.site(t.projectId) : null;
@@ -1352,7 +1382,7 @@ async function start(where: CityId | GeoPlace) {
   let wxTimer = 0;
   const headingDeg = () => ((Math.atan2(Math.sin(player.yaw), -Math.cos(player.yaw)) * 180) / Math.PI + 360) % 360;
 
-  (window as unknown as { __ow: unknown }).__ow = { THREE, player, robot, dayNight, place, earth, ctx, enterBuilding, exitBuilding, engine, dropAt, photo, ride, residents, overlook, timeline, get generic() { return generic; }, get interior() { return interior; }, enterGeneric, exitGeneric, get waypoint() { return waypoint; }, setWaypointAt: (lat: number, lon: number, name: string) => { waypoint = { lat, lon, name }; }, autopilot, goHome, pulse: cityPulse.debug, lights: { set: setWorking, level: officeLevel, state: workLight }, openReview, studio, team };
+  (window as unknown as { __ow: unknown }).__ow = { THREE, player, robot, makeBot, botAccent, dayNight, place, earth, ctx, enterBuilding, exitBuilding, engine, dropAt, photo, ride, residents, overlook, timeline, get generic() { return generic; }, get interior() { return interior; }, enterGeneric, exitGeneric, get waypoint() { return waypoint; }, setWaypointAt: (lat: number, lon: number, name: string) => { waypoint = { lat, lon, name }; }, autopilot, goHome, pulse: cityPulse.debug, lights: { set: setWorking, level: officeLevel, state: workLight }, openReview, studio, team };
 
   // ---- VR (Meta Quest, WebXR): Enter VR button, controllers, wrist phone ----
   const xr = installXR({
@@ -1427,7 +1457,7 @@ async function start(where: CityId | GeoPlace) {
       }
       // From high above they are drawn larger than life, so the city reads as busy from the starting view.
       residents.update(dt, center, outside && !inReplay, isOverhead, isOverhead ? Math.max(350, overlook!.reach) : 350,
-        isOverhead ? THREE.MathUtils.clamp(overlook!.distance / 130, 1, 2.6) : 1,
+        isOverhead ? overlook!.figure : 1,
         isOverhead ? THREE.MathUtils.smoothstep(overlook!.distance, 45, 110) : 0);
       // Picked out on the map: they look up at you and wave.
       const picked = isOverhead ? overlook!.selected : null;

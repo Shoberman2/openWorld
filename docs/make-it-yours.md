@@ -31,9 +31,16 @@ __ow.engine.setLook('pixel');               // switch the look until the next re
 __ow.overlook.zoom = 300;                   // pull the map camera in (its distance from the spot it looks at)
 __ow.engine.pixel.uniforms.uVibe.value = 3; // turn the toy look's color up, live
 __ow.residents.snapshot.map((r) => `${r.name}: ${r.phase}`);               // who is doing what
+// On the street: stand a Gemini bot beside you (it moves once something calls its update)
+const b = __ow.makeBot({ accent: __ow.botAccent('Gemini', ''), seed: 1, name: 'Juniper' });
+b.root.position.copy(__ow.player.position).x += 1.5; __ow.engine.scene.add(b.root); b.update(0.016);
 ```
 
 Nothing here is a stable API. It is there so you can find out how a part behaves before you change its code.
+
+## Draw A Character
+
+Every agent is a small bot built in code, in `client/src/city/bot.ts`. Each company's models share one character: `botAccent(provider, model)` picks the family's color, `botFamily(color)` names the family (`claude`, `openai`, `gemini`, `grok`, `local`, `other`), and the `kit` table in `makeBot` gives each family its head, colors and eyes, followed by its crest (the rays, the ring, the sparkles, the fin, the wind-up key). To add a family, give it a color in `botAccent`, a row in `kit` and a crest. The small faces on tags and in the chat are CSS, keyed by the same family name (`data-kind` in `client/src/city/overlook.css`). Keep characters original: no company logos or mascots.
 
 ## Add A City
 

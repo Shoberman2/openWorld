@@ -45,6 +45,11 @@ const TURN = -0.55, TILT = 0.66;
 const SNUG = 420, WATCH = 640;
 /** Left alone this long (seconds), the view starts to turn slowly around the city: a full turn takes about eight minutes. */
 const IDLE_AFTER = 7, DRIFT = 0.013;
+/**
+ * Left alone on the whole city this long (seconds), the camera goes to see the agents: down beside one who is out on
+ * the street, along with them for a while, back up to the whole city, and on to the next.
+ */
+const TOUR_AFTER = 12, TOUR_VISIT = 15, TOUR_REST = 8;
 const STILL = matchMedia('(prefers-reduced-motion: reduce)');
 const HINT_KEY = 'ow.map.hint';
 
@@ -85,6 +90,14 @@ export class CityOverlook {
   private cameraTimer = 0;
   private lastEvent = 0;
   private autoIndex = 0;
+  /** Seconds since anything in the window was pressed, typed, scrolled or pointed at. */
+  private quiet = 0;
+  /** The agent the camera went to by itself (null when you picked them, or nobody is picked). */
+  private tourPick: string | null = null;
+  private tourLeft = 0;
+  private tourNext = 0;
+  /** Where the camera was when it left to see an agent, to come back to. */
+  private readonly tourFrom = new THREE.Vector3();
   private rewindAt: number | null = null;
   playing = false;
   private readonly director: HTMLButtonElement;
@@ -228,8 +241,15 @@ export class CityOverlook {
     this.hint = document.createElement('p');
     this.hint.className = 'city-map-hint';
     this.hint.hidden = true;
-    this.hint.textContent = matchMedia('(pointer: coarse)').matches ? 'Drag to move · Pinch to zoom · Tap a place to drop in' : 'Drag to move · Scroll to zoom · Click a place to drop in';
+    const coarse = matchMedia('(pointer: coarse)').matches;
+    this.hint.textContent = hasResidents
+      ? (coarse ? 'Drag to move · Pinch to zoom · Tap an agent to follow them' : 'Drag to move · Scroll to zoom · Click an agent to follow them')
+      : (coarse ? 'Drag to move · Pinch to zoom · Tap a place to drop in' : 'Drag to move · Scroll to zoom · Click a place to drop in');
     host.append(this.card, this.hint);
+    // Someone at the controls, anywhere in the window (typing in the chat counts): the camera does not leave by itself.
+    for (const type of ['pointerdown', 'pointermove', 'keydown', 'wheel'] as const) {
+      window.addEventListener(type, () => { this.quiet = 0; }, { capture: true, passive: true });
+    }
 
     // The map reads the pointer itself: one finger or the left button drags the ground, two fingers or
     // the wheel zoom, the right button (or Shift) turns the view. A click that didn't drag picks a place.
@@ -256,6 +276,8 @@ export class CityOverlook {
     canvas.addEventListener('pointermove', (event) => {
       // A pointer moving over the map is someone about to pick something: the view holds still for them.
       if (this.active) this.idle = Math.min(this.idle, IDLE_AFTER - 3);
+      // An agent (their figure or their tag) is something to click.
+      if (this.active && !this.pointers.size) canvas.style.cursor = this.agentAt(event.clientX, event.clientY) ? 'pointer' : '';
       const last = this.pointers.get(event.pointerId);
       if (!this.active || !last) return;
       const dx = event.clientX - last.x, dy = event.clientY - last.y;
@@ -303,6 +325,15 @@ export class CityOverlook {
   /** How far from the center there is something to see, in meters. */
   get reach() { return this.distance * 1.15; }
   /** How much the city reads as a model seen from above (0..1): not at all beside an agent in the street, fully once the camera is up. */
+  /**
+   * How much larger than life the agents are drawn on the map. From far up they keep about the same size on the
+   * screen (a figure on a model city, some 40 px tall in the middle of the view), and come down to life size as the camera comes down to them.
+   */
+  get figure() {
+    const d = this.distance;
+    return !this.active ? 1 : 1 + Math.max(0, d / 34 - 1) * THREE.MathUtils.smoothstep(d, 70, 220);
+  }
+
   get miniature() { return !this.active ? 0 : (1 - this.ride) * THREE.MathUtils.smoothstep(this.distance, 70, 240); }
 
   /** The residents list is put away until asked for (from the chat, or by picking someone on the map). */
@@ -387,6 +418,9 @@ export class CityOverlook {
     this.fit = Math.min(THREE.MathUtils.clamp(reach * 1.3, SNUG, WATCH), this.far);
     this.limit = THREE.MathUtils.clamp(reach * 1.6, 900, 4000);
     this.idle = 0;
+    this.quiet = 0;
+    this.tourPick = null;
+    this.tourLeft = 0;
     this.zoom = this.fit;
     this.distance = Math.min(this.fit, 46);
     this.rate = 2.6;
@@ -407,6 +441,17 @@ export class CityOverlook {
     }
   }
 
+  /** The city's agents arrived after the map opened: put them in the middle, unless the view has been moved since. */
+  reframe(home: THREE.Vector3, reach: number) {
+    if (!this.active || this.selected || this.spot || this.diving || this.zoom !== this.fit || this.goal.distanceTo(this.origin) > 1) return;
+    this.origin.copy(home);
+    this.goal.copy(home);
+    this.fit = Math.min(THREE.MathUtils.clamp(reach * 1.3, SNUG, WATCH), this.far);
+    this.limit = THREE.MathUtils.clamp(reach * 1.6, 900, 4000);
+    this.zoom = this.fit;
+    this.rate = 2;
+  }
+
   close() {
     if (!this.active) return;
     this.active = false;
@@ -423,6 +468,8 @@ export class CityOverlook {
     this.live();
     this.setAuto(false);
     this.canvas.style.touchAction = '';
+    this.canvas.style.cursor = '';
+    this.tourPick = null;
     document.body.classList.remove('overlooking-city');
   }
 
@@ -471,6 +518,7 @@ export class CityOverlook {
   /** Pick an agent to watch: down beside them when they are out on the street, over their building when they are inside. */
   private follow(id: string) {
     this.selected = id;
+    this.tourPick = null;
     const out = this.outdoors(this.roster.find((r) => r.id === id));
     this.zoom = out ? RIDE : 110;
     this.rideZoom = RIDE;
@@ -478,6 +526,41 @@ export class CityOverlook {
     this.turned = 99;
     this.rideCheck = 0;
     this.rate = 3.2;
+  }
+
+  /**
+   * Left alone on the whole city, the camera goes to see the agents by itself: down beside one who is out on the
+   * street, along with them for a while, then back up to where it was, and on to the next. Anything pressed, typed,
+   * scrolled or pointed at stops it where it is; it carries on when the window has been left alone again.
+   */
+  private tour(dt: number) {
+    this.quiet += dt;
+    const mine = this.selected !== null && this.selected === this.tourPick;
+    if (!mine) this.tourPick = null;
+    if (!this.hasResidents || STILL.matches || this.auto || this.diving || this.spot || this.rewindAt !== null || this.pointers.size
+      || (this.selected !== null && !mine) || this.quiet < TOUR_AFTER) return;
+    this.tourLeft -= dt;
+    if (mine) {
+      if (this.tourLeft > 0 && this.outdoors(this.roster.find((r) => r.id === this.selected))) return;
+      // Back up to the city.
+      this.selected = null;
+      this.tourPick = null;
+      this.goal.copy(this.tourFrom);
+      this.zoom = this.fit;
+      this.rate = 1.3;
+      this.tourLeft = TOUR_REST;
+      return;
+    }
+    // Only from the whole city: a view you moved in on is left as you put it.
+    if (this.tourLeft > 0 || this.zoom < this.fit * .9) return;
+    const out = this.roster.filter((r) => this.outdoors(r));
+    if (!out.length) { this.tourLeft = 2; return; }
+    const next = out[this.tourNext++ % out.length];
+    this.tourFrom.copy(this.goal);
+    this.follow(next.id);
+    this.tourPick = next.id;
+    this.rate = 1.3;
+    this.tourLeft = TOUR_VISIT;
   }
 
   /** Nothing between them and a camera that far out on that side. */
@@ -576,21 +659,44 @@ export class CityOverlook {
     return null;
   }
 
-  private pick(clientX: number, clientY: number) {
-    // An agent out on the street: follow them, as picking them from the list does.
+  /** The agent under a screen position: their tag, or their figure (drawn larger than life from far up). */
+  private agentAt(clientX: number, clientY: number) {
+    if (this.rewindAt !== null) return null;
+    for (const chip of document.querySelectorAll<HTMLElement>('#labels .resident-label [data-agent]')) {
+      const tag = chip.parentElement;
+      if (!tag || tag.style.display === 'none') continue;
+      const b = tag.getBoundingClientRect();
+      // The tag, and the pin under it.
+      if (clientX >= b.left - 4 && clientX <= b.right + 4 && clientY >= b.top - 4 && clientY <= b.bottom + 16) return chip.dataset.agent ?? null;
+    }
     const box = this.canvas.getBoundingClientRect();
-    if (this.rewindAt === null) for (const r of this.roster) {
+    const tall = 1.9 * this.figure;
+    let best: string | null = null, bestD = Infinity;
+    for (const r of this.roster) {
       if (r.phase === 'Sleeping' || r.phase === 'At work' || r.phase === 'Waiting for input') continue;
       this.v.copy(r.position).project(this.camera);
       if (this.v.z >= 1) continue;
-      const x = box.left + (this.v.x + 1) / 2 * box.width, y = box.top + (1 - this.v.y) / 2 * box.height;
-      if (Math.hypot(clientX - x, clientY - y - 8) < 22) {
-        this.pickNothing();
-        this.setAuto(false);
-        this.follow(r.id);
-        this.lastRoster = '';
-        return;
-      }
+      const fx = box.left + (this.v.x + 1) / 2 * box.width, fy = box.top + (1 - this.v.y) / 2 * box.height;
+      this.v.copy(r.position).setY(r.position.y + tall).project(this.camera);
+      const hx = box.left + (this.v.x + 1) / 2 * box.width, hy = box.top + (1 - this.v.y) / 2 * box.height;
+      // Anywhere on them, feet to head, with some room around it for a small figure.
+      const sx = hx - fx, sy = hy - fy, len = sx * sx + sy * sy;
+      const k = len ? THREE.MathUtils.clamp(((clientX - fx) * sx + (clientY - fy) * sy) / len, 0, 1) : 0;
+      const d = Math.hypot(clientX - (fx + sx * k), clientY - (fy + sy * k));
+      if (d < Math.max(22, Math.sqrt(len) * .4) && d < bestD) { best = r.id; bestD = d; }
+    }
+    return best;
+  }
+
+  private pick(clientX: number, clientY: number) {
+    // An agent out on the street: follow them, as picking them from the list does.
+    const agent = this.agentAt(clientX, clientY);
+    if (agent) {
+      this.pickNothing();
+      this.setAuto(false);
+      this.follow(agent);
+      this.lastRoster = '';
+      return;
     }
     const spot = this.spotAt(clientX, clientY);
     if (!spot) { this.pickNothing(); return; }
@@ -727,6 +833,7 @@ export class CityOverlook {
       this.clampGoal();
       this.center.x = this.goal.x; this.center.z = this.goal.z;
     }
+    this.tour(dt);
     const focus = this.roster.find((r) => r.id === this.selected);
     const tau = 1 - Math.exp(-dt * this.rate);
     // The one you picked steps inside: the camera lifts to their building, to see its lights. Out again: back down beside them.
@@ -739,7 +846,9 @@ export class CityOverlook {
     this.wasOut = out;
     const riding = out && this.zoom <= RIDE_FAR;
     if (!riding && this.zoom < NEAR) { this.zoom = focus ? 110 : 64; this.rate = 3; }
-    this.ride = THREE.MathUtils.damp(this.ride, riding ? 1 : 0, 3.5, dt);
+    // Going to see someone by itself, the camera stays up over the roofs until it is nearly with them.
+    const coming = !!focus && this.tourPick !== null;
+    this.ride = THREE.MathUtils.damp(this.ride, riding && (!coming || this.distance < RIDE_FAR * 2) ? 1 : 0, 3.5, dt);
     this.turned += dt;
     if (riding && focus && focus.heading !== undefined && this.turned > 8) {
       // Keep to the side that shows their face, unless a wall is in the way.
@@ -757,7 +866,9 @@ export class CityOverlook {
       const target = focus.phase === 'Sleeping' ? focus.home.roof : focus.phase === 'At work' || focus.phase === 'Waiting for input'
         ? focus.site.top : focus.position;
       this.target.copy(target);
-      this.center.lerp(this.target, 1 - Math.exp(-dt * 7));
+      // Going to see someone by itself, the camera takes its time over the city and only then keeps up with them.
+      const keep = this.tourPick ? THREE.MathUtils.lerp(7, 1.6, THREE.MathUtils.smoothstep(this.distance, this.zoom * 2, this.zoom * 12)) : 7;
+      this.center.lerp(this.target, 1 - Math.exp(-dt * keep));
       this.goal.copy(this.center);
     } else {
       this.center.x += (this.goal.x - this.center.x) * tau;
@@ -767,7 +878,10 @@ export class CityOverlook {
     // Tilting toward straight down raises the camera: it gives way before it reaches the clouds.
     if (this.zoom > this.far) this.zoom = this.far;
     // A car needs more room in the frame than someone on foot.
-    this.distance = THREE.MathUtils.lerp(this.distance, this.zoom * (riding && focus?.driving ? 1.5 : 1), tau);
+    let wanted = this.zoom * (riding && focus?.driving ? 1.5 : 1);
+    // ... and it comes down onto them as it arrives over them, not into the streets on the way there.
+    if (coming) wanted = Math.max(wanted, Math.min(this.fit, 2.6 * Math.hypot(this.target.x - this.center.x, this.target.z - this.center.z)));
+    this.distance = THREE.MathUtils.lerp(this.distance, wanted, tau);
     // Once a rise or a glide has settled, the camera answers the hand directly again.
     if (!this.diving && Math.abs(this.distance - this.zoom) < this.zoom * .03) this.rate = 7;
     if (this.diving) {

@@ -11,6 +11,8 @@ export interface BoardMember {
   tone: BoardTone;
   /** The bot's own color, as CSS. */
   accent: string;
+  /** Whose model it runs on (the bot's look), for its face. */
+  kind?: string;
   /** The chat to open for this agent, when it is one of yours. */
   thread: string | null;
   /** Met at street level, or in the meeting room when it is indoors (for the one being followed). */
@@ -161,7 +163,7 @@ export class ProjectBoard {
           return `
           <div class="city-board-agent${current ? ' current' : ''}" data-tone="${m.tone}">
             <button type="button" data-agent="${esc(m.id)}" aria-pressed="${current}" title="${current ? 'Stop following' : 'Follow'} ${esc(m.name)}">
-              <i class="bot-chip" style="--bot:${m.accent}"></i><b>${esc(m.name)}</b><small>${esc(m.doing)}</small>
+              <i class="bot-chip" data-kind="${m.kind ?? 'other'}" style="--bot:${m.accent}"></i><b>${esc(m.name)}</b><small>${esc(m.doing)}</small>
             </button>${current ? `<div class="city-board-do">${mine}</div>` : ''}
           </div>`;
         }).join('')}${p.members.length || p.place ? '' : `<p class="city-board-none">${p.finished ? 'Finished. Chats are kept.' : 'Nobody is in right now.'}</p>`}

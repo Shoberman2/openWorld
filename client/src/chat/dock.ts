@@ -32,6 +32,8 @@ export interface DockHooks {
   mark?(projectId: string): string;
   /** The color of the bot that works a chat, as CSS: the ring around its face, here and in the city. */
   accent?(threadId: string): string | null;
+  /** Whose model that bot runs on (claude, openai, gemini, grok, local, other): its face wears its bot's look. */
+  kind?(threadId: string): string | null;
 }
 
 export interface ChatDock {
@@ -290,6 +292,8 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     face.setAttribute('aria-hidden', 'true');
     const accent = t ? hooks.accent?.(t.id) : null;
     if (accent) face.style.setProperty('--bot', accent);
+    const kind = t ? hooks.kind?.(t.id) : null;
+    if (kind) face.dataset.kind = kind;
     return face;
   }
 
