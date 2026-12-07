@@ -86,7 +86,7 @@
 .lp-steps b { display: block; font-size: 15.5px; letter-spacing: -0.01em; }
 .lp-steps p { margin: 4px 0 0; font-size: 14px; line-height: 1.5; color: var(--muted); }
 
-/* ---- the three cities */
+/* ---- the four cities */
 .lp-section { max-width: var(--lp-max); margin: 0 auto; padding: 88px var(--lp-gut) 0; }
 .lp-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 20px 32px; margin-bottom: 28px; }
 .lp-head h2 { margin: 0; text-transform: none; color: var(--text); font-size: clamp(26px, 3vw, 36px); line-height: 1.1; letter-spacing: -0.03em; font-weight: 750; }
@@ -94,7 +94,7 @@
 .lp-muted { color: var(--muted); margin: 0; }
 .lp-bad { color: var(--bad); margin: 0; }
 
-.lp-cities { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
+.lp-cities { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 20px; }
 .lp-city { position: relative; display: flex; flex-direction: column; align-items: stretch; gap: 0; padding: 0; overflow: hidden; border: 0; border-radius: 20px;
   background: #121826; color: var(--text); text-align: left; font: inherit; cursor: pointer; transition: transform .2s ease, box-shadow .2s ease, background .2s; }
 /* The picture is the city's own map, drawn small and shown with hard pixels like the world itself. */
@@ -118,6 +118,10 @@
 .lp-attr { font-size: 11.5px; opacity: .65; line-height: 1.6; }
 
 /* ---- small screens */
+/* Four cards across get too narrow to read: two rows of two. */
+@media (max-width: 1100px) {
+  .lp-cities { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 @media (max-width: 900px) {
   .lp-steps { grid-template-columns: 1fr; gap: 10px; }
   .lp-cities { grid-template-columns: minmax(0, 1fr); gap: 16px; }

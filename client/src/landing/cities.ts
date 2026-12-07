@@ -1,9 +1,9 @@
-// The three places a city can start: a made-up island that needs no map, and two real downtowns.
+// The four places a city can start: a made-up island that needs no map, and three real downtowns.
 import type { GeoPlace } from '../../../shared/types.ts';
 import { DEFAULT_CITY } from '../../../shared/defaultCity.ts';
 
 export interface CityChoice {
-  id: 'default' | 'nyc' | 'sf';
+  id: 'default' | 'nyc' | 'sf' | 'tokyo';
   name: string;
   line: string;
   place: GeoPlace;
@@ -27,9 +27,14 @@ export const CITY_CHOICES: CityChoice[] = [
     line: 'The Financial District from the real map, with the hills and the bay.',
     place: { name: 'Financial District', label: 'Financial District, San Francisco, United States', lat: 37.7936, lon: -122.3989, countryCode: 'us', kind: 'quarter' },
   },
+  {
+    id: 'tokyo', name: 'Tokyo', zoom: 16,
+    line: 'Shibuya from the real map, starting at the scramble crossing under its big screens.',
+    place: { name: 'Shibuya Crossing', label: 'Shibuya Crossing, Tokyo, Japan', lat: 35.6595, lon: 139.7005, countryCode: 'jp', kind: 'square' },
+  },
 ];
 
-/** Which of the three a place belongs to: anywhere within about 30 km of one counts as that city. */
+/** Which of the four a place belongs to: anywhere within about 30 km of one counts as that city. */
 export function choiceFor(p: { lat: number; lon: number } | null | undefined): CityChoice | null {
   if (!p || !Number.isFinite(p.lat) || !Number.isFinite(p.lon)) return null;
   for (const c of CITY_CHOICES) {

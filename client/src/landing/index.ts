@@ -12,7 +12,7 @@ import './landing.css';
 const WORLD_KEY = 'openworld.place';
 const store = (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } };
 
-/** Where the player last started, if that was in one of the three cities (the Default City the first time). */
+/** Where the player last started, if that was in one of the four cities (the Default City the first time). */
 function lastStart(): GeoPlace {
   try {
     const saved = localStorage.getItem(WORLD_KEY);
@@ -94,7 +94,7 @@ export function installLanding(opts: { onStart: (where: CityId | GeoPlace) => vo
 
   <section class="lp-section" id="lp-places">
     <div class="lp-head">
-      <div><h2>Choose Your City</h2><p>Three places to work from. Your projects become its buildings, and your agents live and work there.</p></div>
+      <div><h2>Choose Your City</h2><p>Four places to work from. Your projects become its buildings, and your agents live and work there.</p></div>
     </div>
     <div class="lp-cities" id="lp-cities">${CITY_CHOICES.map((c) => `
       <button type="button" class="lp-city" data-city="${c.id}">
@@ -161,7 +161,7 @@ export function installLanding(opts: { onStart: (where: CityId | GeoPlace) => vo
     pic.classList.add('own');
   }
 
-  // ---- the three cities
+  // ---- the four cities
   // A city you have started in before keeps the exact spot you chose there: your buildings stand around it.
   const placeOf = (c: CityChoice) => (choiceFor(first)?.id === c.id ? first : c.place);
   const current = choiceFor(saved?.start && typeof saved.start !== 'string' ? saved.start : first)?.id;
