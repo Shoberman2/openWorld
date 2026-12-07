@@ -156,7 +156,8 @@ export class ProjectBoard {
         </button>${open ? `
         <div class="city-board-agents">${p.members.map((m) => {
           const current = m.id === this.focus.agent;
-          const mine = current ? [m.thread ? act('m', m.id, 'chat', 'Open chat') : '', m.meet ? act('m', m.id, 'meet', 'Meet', m.meet) : '', act('m', m.id, 'details', 'Details', 'Work details')].join('') : '';
+          // One of your chats: its chat is its details. Anyone else in the city has a page of their own.
+          const mine = current ? [m.thread ? act('m', m.id, 'chat', 'Open chat') : '', m.meet ? act('m', m.id, 'meet', 'Meet', m.meet) : '', m.thread ? '' : act('m', m.id, 'details', 'Details', 'Work details')].join('') : '';
           return `
           <div class="city-board-agent${current ? ' current' : ''}" data-tone="${m.tone}">
             <button type="button" data-agent="${esc(m.id)}" aria-pressed="${current}" title="${current ? 'Stop following' : 'Follow'} ${esc(m.name)}">

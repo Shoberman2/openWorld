@@ -75,7 +75,8 @@
 .city-view-list small { display: block; font-size: 15px; color: var(--r-ink2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .city-view-roster [hidden], .city-view-roster[hidden] { display: none; }
 body.overlooking-city #click-to-look, body.overlooking-city #prompt { visibility: hidden; }
-body.overlooking-city #hud .ow-tp-btn, body.overlooking-city .ow-look { display: none; }
+/* The compass is for walking the streets: from above it says nothing, so the map goes without it. */
+body.overlooking-city #hud .ow-tp-btn, body.overlooking-city .ow-look, body.overlooking-city .ow-cwrap { display: none; }
 .resident-label small, .resident-home small { color: #ddddd0; }
 @media (max-width: 660px) {
   .city-view-roster { top: auto; bottom: 115px; max-height: 36dvh; padding: 12px; }

@@ -946,9 +946,9 @@ async function start(where: CityId | GeoPlace) {
   }
 
   function inspectResident(id: string) {
-    // An agent from the chat: talking to it is the chat itself.
+    // An agent from the chat: talking to it is the chat itself. On the map it opens beside the city, which stays up.
     const thread = threadOf(id);
-    if (thread && dock) { closePanel(); overlook?.close(); dock.open(thread); return; }
+    if (thread && dock) { closePanel(); dock.open(thread); return; }
     const resident = residents?.snapshot.find((r) => r.id === id);
     if (!resident) return;
     const panel = openPanel({ title: resident.name, subtitle: esc(resident.provider) });
