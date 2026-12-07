@@ -1020,22 +1020,22 @@ async function start(where: CityId | GeoPlace) {
   /** The map opened before anyone had moved in: it is framed again once they have. */
   let frameLater = false;
   /**
-   * What the map opens on: your agents in the middle (where they work, and wherever those who are up are right now),
+   * What the map opens on: your agents in the middle (wherever those who are up are right now; where they work when all are asleep),
    * or you when nobody lives here yet, and far enough out to see every project of yours (the public ones when you have none).
    */
   function mapFrame() {
     const center = player.position.clone();
     const crew = residents?.snapshot ?? [];
     if (crew.length) {
-      let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
-      const take = (p: { x: number; z: number }) => { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); z0 = Math.min(z0, p.z); z1 = Math.max(z1, p.z); };
-      // Those who are up: where they are and where they work. With everyone asleep, where they all work.
+      // The middle of those who are up: where each one is right now (their building, for those at a desk). With everyone asleep, the middle of where they work.
       const up = crew.filter((r) => r.phase !== 'Sleeping');
+      let x = 0, z = 0;
       for (const r of up.length ? up : crew) {
-        take(r.site.center);
-        if (up.length) take(r.position);
+        const at = !up.length || r.phase === 'At work' || r.phase === 'Waiting for input' ? r.site.center : r.position;
+        x += at.x; z += at.z;
       }
-      center.set((x0 + x1) / 2, center.y, (z0 + z1) / 2);
+      const n = (up.length ? up : crew).length;
+      center.set(x / n, center.y, z / n);
     }
     const own = place.sites.filter((site) => !site.repo.showcase);
     let reach = 150;
