@@ -87,8 +87,6 @@ function pickVoice(): SpeechSynthesisVoice | null {
 
 export class Voice {
   state: VoiceState = { phase: 'idle', loading: null, level: 0, hearing: false, talking: false, keeping: false };
-  /** The Chairman was asked by voice and has not answered yet: his answer is read aloud. */
-  expecting = false;
   /** Which model is hearing and where it runs, once it is up; and the last thing it heard, with how long that took. */
   engine: { model: string; device: 'gpu' | 'cpu' } | null = null;
   last: { text: string; ms: number } | null = null;
@@ -101,6 +99,7 @@ export class Voice {
   private take: Take | null = null;
   private turn = 0;
   private speech = 0;
+  private speechTimer: ReturnType<typeof setTimeout> | undefined;
   private quiet: (() => void)[] = [];
   private levelAt = 0;
 
@@ -122,11 +121,14 @@ export class Voice {
     this.listeners.forEach((f) => f(this.state));
   }
 
-  /** The Speak button and its key: start, or finish what is being said, or give up. */
+  /**
+   * The Speak button and its key. Off: start. One sentence at a time: a second press while you talk means
+   * "that is all". Left on (keep listening), or at any other moment: turn the microphone off.
+   */
   toggle() {
-    const { phase, hearing } = this.state;
+    const { phase, hearing, keeping } = this.state;
     if (phase === 'idle') void this.begin();
-    else if (phase === 'listening' && hearing && this.take) this.take.finish();
+    else if (phase === 'listening' && hearing && !keeping && this.take) this.take.finish();
     else this.end();
   }
 
@@ -139,7 +141,17 @@ export class Voice {
     this.take = null;
     this.ear?.close();
     this.ear = null;
+    // Nothing waits on a sentence that will not be used.
+    for (const give of this.waiting.values()) give(null);
+    this.waiting.clear();
     this.set({ phase: 'idle', level: 0, hearing: false, keeping: false });
+  }
+
+  /** Something broke while the microphone was on: say so, and turn it off. */
+  private broke(e: unknown) {
+    if (this.state.phase === 'idle') return;
+    this.h.note(esc(this.problem(e)), 9000);
+    this.end();
   }
 
   private async begin() {
@@ -153,15 +165,16 @@ export class Voice {
     }
     if (turn !== this.turn) { ear.close(); return; }
     this.ear = ear;
+    ear.onLost = () => { if (turn === this.turn) { this.h.note('The microphone went away. Press Speak to try again.', 7000); this.end(); } };
     const keeping = prefs.voiceKeep;
     this.set({ keeping });
-    const model = this.model();
-    model.catch(() => {});
     this.h.track?.('voice_start', { keeping });
     try {
+      // The model starts loading while you talk. If it cannot start, the microphone does not stay on for nothing.
+      this.model().catch((e) => { if (turn === this.turn) this.broke(e); });
       while (turn === this.turn) {
         // Never listen to its own voice.
-        await this.spoken();
+        while (this.state.talking) await this.spoken();
         if (turn !== this.turn) return;
         this.set({ phase: 'listening', level: 0, hearing: false });
         const take = ear.take({
@@ -177,7 +190,8 @@ export class Voice {
           this.set({ phase: 'thinking', level: 0, hearing: false });
           // One sentence at a time: the microphone is closed while it is worked out, unless it was left on.
           if (!keeping) { ear.close(); this.ear = null; }
-          await model;
+          await this.model();
+          if (turn !== this.turn) return;
           const text = await this.hear(audio);
           if (turn !== this.turn) return;
           await this.act(text ?? '', keeping);
@@ -199,7 +213,7 @@ export class Voice {
     return `Speech could not start. ${m.slice(0, 160)}`;
   }
 
-  /** The speech model: asked for on the first press, kept for the session. */
+  /** The speech model: asked for on the first press, kept for the session, started again if it died. */
   private model(): Promise<void> {
     if (this.ready) return this.ready;
     const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
@@ -209,20 +223,21 @@ export class Voice {
     const slow = setTimeout(() => {
       if (this.state.loading !== null && this.state.loading < 0.9) this.h.note('Getting the speech model. This happens once. It runs on this computer, and nothing you say is sent anywhere.', 9000);
     }, 2500);
+    let up = false;
     const ready = new Promise<void>((resolve, reject) => {
       const fail = (message: string) => {
         clearTimeout(slow);
-        if (this.worker === worker) { this.worker = null; this.ready = null; }
+        if (this.worker === worker) { this.worker = null; this.ready = null; this.engine = null; this.set({ loading: null }); }
         worker.terminate();
-        for (const give of this.waiting.values()) give(null);
-        this.waiting.clear();
-        this.set({ loading: null });
-        reject(new Error(message));
+        const e = new Error(message);
+        reject(e);
+        // It was up and then died: whoever is talking to it finds out now, not at the next sentence.
+        if (up) this.broke(e);
       };
       worker.onmessage = (ev: MessageEvent<FromWorker>) => {
         const m = ev.data;
         if (m.kind === 'progress') this.set({ loading: m.part });
-        else if (m.kind === 'ready') { clearTimeout(slow); this.engine = { model: m.model, device: m.device }; this.set({ loading: null }); this.h.track?.('voice_ready', { model: m.model, device: m.device }); resolve(); }
+        else if (m.kind === 'ready') { up = true; clearTimeout(slow); this.engine = { model: m.model, device: m.device }; this.set({ loading: null }); this.h.track?.('voice_ready', { model: m.model, device: m.device }); resolve(); }
         else if (m.kind === 'heard') { this.last = { text: m.text, ms: m.ms }; this.waiting.get(m.id)?.(m.text); this.waiting.delete(m.id); this.h.track?.('voice_heard', { ms: m.ms }); }
         else if (m.id !== undefined) { this.waiting.get(m.id)?.(null); this.waiting.delete(m.id); }
         else fail(m.message);
@@ -235,17 +250,23 @@ export class Voice {
     return ready;
   }
 
+  /** One sentence to words. Null when the model is gone, or does not answer in a minute. */
   private hear(audio: Float32Array): Promise<string | null> {
+    const worker = this.worker;
+    if (!worker) return Promise.resolve(null);
     const id = ++this.asked;
     return new Promise((resolve) => {
-      this.waiting.set(id, resolve);
-      this.worker?.postMessage({ kind: 'hear', id, audio } satisfies ToWorker, [audio.buffer]);
+      const late = setTimeout(() => { if (this.waiting.delete(id)) resolve(null); }, 60000);
+      this.waiting.set(id, (text) => { clearTimeout(late); resolve(text); });
+      worker.postMessage({ kind: 'hear', id, audio } satisfies ToWorker, [audio.buffer]);
     });
   }
 
   private async act(text: string, keeping: boolean) {
+    // Left on at any point of this sentence (the setting may have changed while it was said) counts as left on.
+    const open = keeping || prefs.voiceKeep;
     if (isNothing(text)) {
-      if (!keeping) this.h.note('I did not catch that. Press Speak and try again.');
+      if (!open) this.h.note('I did not catch that. Press Speak and try again.');
       return;
     }
     const heard = understand(text, this.h.known());
@@ -257,13 +278,6 @@ export class Voice {
       this.say(`Try: ${EXAMPLES.slice(0, 3).join('. ')}.${this.h.ask ? ' Or ask me anything.' : ''}`);
       return;
     }
-    if (intent && intent.do === 'ask' && intent.project !== null) {
-      const ok = this.h.askProject?.(intent.project, intent.text) ?? false;
-      this.h.note(ok ? `<b>${esc(intent.project)}</b> · ${esc(intent.text)}` : `<b>${esc(text)}</b> · Chats start in the app.`);
-      if (ok) this.say(`Sent to ${intent.project}.`);
-      this.h.track?.('voice_command', { do: 'ask', ok });
-      return;
-    }
     if (intent && intent.do !== 'ask') {
       let out: Outcome;
       try { out = await this.h.run(intent); } catch { out = { ok: false, say: 'That did not work.' }; }
@@ -272,38 +286,47 @@ export class Voice {
       this.h.track?.('voice_command', { do: intent.do, ok: out.ok });
       return;
     }
-    // Not a command. With the microphone left on, only what is addressed to the Chairman reaches him:
-    // a room has other voices in it.
-    if (keeping && !heard.addressed) return;
+    // From here on the words are for a model. With the microphone left on, a room has other voices in it:
+    // nothing reaches any model, in any chat, unless it was addressed to the Chairman by name.
+    if (open && !heard.addressed) return;
+    if (intent && intent.project !== null) {
+      const ok = this.h.askProject?.(intent.project, intent.text) ?? false;
+      this.h.note(ok ? `<b>${esc(intent.project)}</b> · ${esc(intent.text)}` : `<b>${esc(text)}</b> · Chats start in the app.`);
+      if (ok) this.say(`Sent to ${intent.project}.`);
+      this.h.track?.('voice_command', { do: 'ask', ok });
+      return;
+    }
     const words = intent ? intent.text : heard.text;
     if (!words) return;
     if (!this.h.ask) {
       this.h.note(`<b>${esc(text)}</b> · On this page, voice moves around the city and changes its time, weather and look. In the app, the Chairman answers everything else.`, 9000);
       return;
     }
-    this.expecting = true;
     this.h.ask(words, heard.addressed || !!intent);
-    this.h.track?.('voice_ask', { keeping });
+    this.h.track?.('voice_ask', { keeping: open });
   }
 
-  /** The Chairman answered: read it, when he was asked aloud. */
-  reply(text: string) {
-    if (!this.expecting) return;
-    this.expecting = false;
-    this.say(forSpeech(text));
-  }
+  /** An answer to what was asked aloud: read it. */
+  reply(text: string) { this.say(forSpeech(text)); }
 
   /** Read something aloud (when spoken replies are on). */
   say(text: string) {
     if (!prefs.voiceReplies || prefs.muted || typeof speechSynthesis === 'undefined' || typeof SpeechSynthesisUtterance === 'undefined') return;
     const parts = stretches(text);
     if (!parts.length) return;
-    speechSynthesis.cancel();
+    // What was being said gives way, but whoever waits for quiet keeps waiting: this is not quiet.
+    clearTimeout(this.speechTimer);
+    try { speechSynthesis.cancel(); } catch { /* no speech here */ }
     const id = ++this.speech;
-    // Left on, the microphone would hear this: what it holds is dropped, and it listens again after.
-    if (this.state.keeping && !this.state.hearing) this.take?.cancel();
+    // Left on, the microphone would hear this. Whatever it holds is dropped, mid-sentence or not, and it listens again after.
+    if (this.state.keeping) this.take?.cancel();
     const voice = pickVoice();
-    const over = () => { if (id !== this.speech) return; this.set({ talking: false }); this.quiet.splice(0).forEach((f) => f()); };
+    const over = () => {
+      if (id !== this.speech) return;
+      clearTimeout(this.speechTimer);
+      this.set({ talking: false });
+      this.quiet.splice(0).forEach((f) => f());
+    };
     this.set({ talking: true });
     parts.forEach((part, i) => {
       const u = new SpeechSynthesisUtterance(part);
@@ -314,13 +337,15 @@ export class Voice {
       if (i === parts.length - 1) { u.onend = over; u.onerror = over; }
       speechSynthesis.speak(u);
     });
-    // A browser that never reports the end must not hold the microphone shut forever.
-    setTimeout(over, 4000 + text.length * 90);
+    // A browser that never reports the end must not hold the microphone shut forever: after a generous wait
+    // the talking is cut off, so that what the microphone hears next is not this.
+    this.speechTimer = setTimeout(() => { if (id === this.speech) this.hush(); }, 6000 + text.length * 110);
   }
 
   /** Stop talking. */
   hush() {
     this.speech++;
+    clearTimeout(this.speechTimer);
     try { speechSynthesis.cancel(); } catch { /* no speech here */ }
     if (this.state.talking) this.set({ talking: false });
     this.quiet.splice(0).forEach((f) => f());

@@ -4,7 +4,7 @@
 // The app serves these files itself and never loads speech code from another site at run time: this page can
 // start your agents, so what runs in it is pinned here, by checksum.
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -31,6 +31,8 @@ mkdirSync(dir, { recursive: true });
 for (const [name, { from, sha: want }] of Object.entries(FILES)) {
   const file = join(dir, name);
   if (existsSync(file) && sha(readFileSync(file)) === want) continue;
+  // A copy that is not the pinned one is not served, whether or not a good one can be fetched now.
+  rmSync(file, { force: true });
   try {
     const res = await fetch(from);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);

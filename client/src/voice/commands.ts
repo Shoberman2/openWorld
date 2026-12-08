@@ -102,18 +102,19 @@ export function nameOf<T>(said: string, items: T[], label: (item: T) => string):
   const offer = (item: T, score: number) => {
     if (score < bestScore) { best = item; bestScore = score; tie = false; } else if (score === bestScore && item !== best) tie = true;
   };
-  const saidWords = words(said);
+  const saidWords = words(said), partial: T[] = [];
   for (const item of items) {
     const name = compact(label(item));
     if (!name) continue;
     if (name === want) { offer(item, 0); continue; }
     const d = distance(want, name);
     if (want.length >= 4 && d <= Math.floor(Math.max(want.length, name.length) / 4)) { offer(item, d); continue; }
-    // Part of the name, said in full words: enough when no other name has them.
+    // Part of the name, said in full words: enough only when no other name has them too.
     const has = words(label(item));
-    if (saidWords.some((w) => w.length >= 4) && saidWords.every((w) => has.includes(w))) offer(item, 10 + has.length - saidWords.length);
+    if (saidWords.some((w) => w.length >= 4) && saidWords.every((w) => has.includes(w))) partial.push(item);
   }
-  return tie ? null : best;
+  if (best !== null) return tie ? null : best;
+  return partial.length === 1 ? partial[0] : null;
 }
 
 const POLITE = /^(?:(?:please|can you|could you|would you|will you|i want to|i want you to|i'd like to|i would like to|let's|lets|now|just|go ahead and|ok|okay|hey|so) )+/;
@@ -130,7 +131,7 @@ const RULES: Rule[] = [
   // Where you stand.
   [/^(?:show|open|see|go to|go back to|back to|switch to|give me|take me to)?\s*(?:me )?(?:the )?(?:world map|globe|world)$/, () => ({ do: 'open', what: 'world' })],
   [/^(?:show|open|see|go to|go back to|back to|switch to|give me|take me to)?\s*(?:me )?(?:the )?(?:whole |entire |full )?(?:city map|city view|map view|map|overview|city|bird's eye view|birds eye view|view from above)$/, () => ({ do: 'view', to: 'map' })],
-  [/^(?:zoom out|(?:show|see) (?:me )?(?:everything|everyone|the whole city))$/, () => ({ do: 'view', to: 'map' })],
+  [/^(?:zoom out|(?:show|see) (?:me )?the whole city)$/, () => ({ do: 'view', to: 'map' })],
   [/^(?:show|open|see|go to|go back to|back to|switch to|give me|take me to|put me on|go down to)?\s*(?:me )?(?:the )?(?:street view|straight view|street level|streets|street|ground level|ground|first person view|first person)$/, () => ({ do: 'view', to: 'street' })],
   [/^(?:zoom in|walk around|look around)$/, () => ({ do: 'view', to: 'street' })],
   [/^(?:go|take me|bring me|head|fly|return|back)?\s*(?:back )?(?:to )?(?:my )?home$/, () => ({ do: 'home' })],
@@ -176,7 +177,7 @@ export function understand(said: string, known: Known): Understood {
   if (!text) return done(null);
 
   // "Ask the Chairman …" is for him, whatever follows.
-  const toChair = text.match(/^(?:ask|tell)\s+(?:the\s+)?chairman\s*(?:to\s+|[,:]\s*)?(.+)$/i);
+  const toChair = text.match(/^(?:ask|tell)\s+(?:the\s+)?chairman\b[,:]?\s+(?:to\s+)?(\S.*)$/i);
   if (toChair) return { intent: { do: 'ask', project: null, text: capital(toChair[1].trim()) }, addressed: true, text: capital(toChair[1].trim()) };
 
   // "Ask Storefront to …", "In Storefront, …": a new chat in that project, in your words.

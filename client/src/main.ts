@@ -63,7 +63,7 @@ import { loadShowcase, visitWord } from './showcase.ts';
 import { installChatDock, masterThreadId, MASTER_NAME, type ChatDock } from './chat/dock.ts';
 import { installBrandChips } from './city/brand.ts';
 import { installDemoDock } from './chat/demoDock.ts';
-import { chat } from './chat/store.ts';
+import { chat, type ChatMessage } from './chat/store.ts';
 import { ChatCity, buildingName, chatRepo, threadOf } from './chat/city.ts';
 import { buildBoardroom } from './rooms/boardroom.ts';
 import { Voice, type Outcome } from './voice/index.ts';
@@ -1453,33 +1453,43 @@ async function start(where: CityId | GeoPlace) {
       default: return no('');
     }
   }
-  /** The chat that was asked aloud last (null while it is still being started). */
-  let voiceAsked: string | null = null;
+  /** What was asked aloud and has not been answered yet: the words, and the chat they went to (null while that chat is being started). */
+  let voicePending: { thread: string | null; text: string; at: number } | null = null;
   const voice: Voice | null = Voice.supported ? new Voice({
     known: () => ({
       projects: [...new Set([...place.sites.map((s) => s.repo.name), ...(DEMO ? [] : chat.projects.map((p) => p.name))])],
       chats: DEMO ? [] : chat.threads.filter((t) => t.id !== masterThreadId()).map((t) => ({ id: t.id, title: t.title })),
     }),
     run: obey,
-    ask: DEMO ? undefined : (text, chairman) => { voiceAsked = dock?.hear(text, chairman) ?? null; },
+    ask: DEMO ? undefined : (text, chairman) => { voicePending = { thread: dock?.hear(text, chairman) ?? null, text, at: Date.now() }; },
     askProject: DEMO ? undefined : (name, text) => { const p = chatProjectNamed(name); return !!p && !!dock?.askProject(p.id, text); },
     note: (html, ms) => { toast(html, ms); },
     track,
   }) : null;
   input.onPress('KeyH', () => { if (voice && !photo.active && !studio.busy) voice.toggle(); });
-  // What was asked aloud is answered aloud, when the answer lands.
+  // What was asked aloud is answered aloud: the answer to those very words, in the chat they went to, read once.
+  const sameWords = (x: string, y: string) => x.replace(/\s+/g, ' ').trim() === y.replace(/\s+/g, ' ').trim();
+  const wordsOf = (m: ChatMessage) => m.parts.map((part) => (part.t === 'text' ? part.text : '')).join('\n').trim();
   if (voice && !DEMO) chat.on((e) => {
-    if (e.kind !== 'thread' || !voice.expecting) return;
-    // The words started a chat: this is it.
-    if (voiceAsked === null && !e.was) voiceAsked = e.id;
-    if (e.id !== voiceAsked || e.was?.status !== 'running') return;
+    const asked = voicePending;
+    if (e.kind !== 'thread' || !asked || e.was?.status !== 'running') return;
+    if (Date.now() - asked.at > 20 * 60 * 1000) { voicePending = null; return; }
+    // A chat those words started has no name yet: any chat that finishes is looked at, and only its words decide.
+    if (asked.thread && e.id !== asked.thread) return;
     const t = chat.thread(e.id);
     if (!t || t.status === 'running') return;
-    if (t.status === 'error') { voice.reply('I hit a problem. It is in the chat.'); return; }
     void chat.read(t.id).then((full) => {
-      const last = [...full.messages].reverse().find((m) => m.role === 'assistant');
-      voice.reply(last?.parts.map((part) => (part.t === 'text' ? part.text : '')).join('\n').trim() || 'Done.');
-    }).catch(() => { voice.expecting = false; });
+      // Asked again since, or answered already.
+      if (voicePending !== asked) return;
+      // The turn that just ended answered the last thing said before it. When that is not what was asked aloud
+      // (the chat was busy and these words waited their turn), the answer is still to come.
+      const at = full.messages.map((m) => m.role).lastIndexOf('assistant');
+      const answer = at > 0 ? full.messages[at] : null;
+      const question = at > 0 ? full.messages.slice(0, at).reverse().find((m) => m.role === 'user') : null;
+      if (!answer || !question || !sameWords(wordsOf(question), asked.text)) return;
+      voicePending = null;
+      voice.reply(answer.error || t.status === 'error' ? 'I hit a problem. It is in the chat.' : wordsOf(answer) || 'Done.');
+    }).catch(() => { /* The chat could not be read: the answer is on screen, and the next thing asked starts over. */ });
   });
 
   // ---- Chat (Enter): any model, in any project, from the corner of the city ----

@@ -69,6 +69,10 @@ function load(): Bindings {
   try {
     const saved = JSON.parse(localStorage.getItem(STORE) || '{}') as Bindings;
     for (const [id, slots] of Object.entries(saved)) if (byId.has(id) && Array.isArray(slots)) b[id] = [slots[0] ?? null, slots[1] ?? null];
+    // Speak arrived later, on H: it gives way when the player had already put that key on something else.
+    if (!('speak' in saved)) {
+      b.speak = b.speak.map((k) => (k && Object.entries(saved).some(([id, slots]) => byId.has(id) && Array.isArray(slots) && slots.includes(k)) ? null : k)) as [string | null, string | null];
+    }
   } catch { /* private mode or bad JSON: defaults */ }
   return b;
 }

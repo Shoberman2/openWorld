@@ -73,6 +73,8 @@ test('everything else is not a command, and keeps its words for the Chairman', (
     'Ask Jordan to send the invoice',
     'Night shifts are killing the team',
     'Show me how the pipeline handles retries',
+    'Show me everything',
+    "Tell the chairmanship committee we're ready",
   ]) assert.equal(means(said), null, said);
   const heard = understand('Chairman, what is everyone working on?', known);
   assert.equal(heard.intent, null);
@@ -93,4 +95,6 @@ test('a name must be clear to be picked', () => {
   assert.equal(nameOf('mobile', ['Mobile App', 'Web App'], (n) => n), 'Mobile App');
   assert.equal(nameOf('storefrount', ['Storefront'], (n) => n), 'Storefront');
   assert.equal(nameOf('x', ['Storefront'], (n) => n), null);
+  // Two chats have the word: neither is picked, however short one of them is.
+  assert.equal(nameOf('checkout', ['Rewrite Checkout', 'Checkout Regression Investigation'], (n) => n), null);
 });

@@ -48,8 +48,12 @@ export function micProblem(e: unknown): string {
 
 export class Ear {
   private sink: ((block: Float32Array) => void) | null = null;
+  private gone: (() => void) | null = null;
+  /** The microphone went away (unplugged, or taken back by the system). */
+  onLost: (() => void) | null = null;
   private constructor(private stream: MediaStream, private ctx: AudioContext, private node: AudioWorkletNode) {
     node.port.onmessage = (ev: MessageEvent<Float32Array>) => this.sink?.(ev.data);
+    for (const track of stream.getAudioTracks()) track.addEventListener('ended', () => { this.gone?.(); this.onLost?.(); });
   }
 
   static supported() {
@@ -58,8 +62,9 @@ export class Ear {
 
   static async open(): Promise<Ear> {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    let ctx: AudioContext | null = null;
     try {
-      const ctx = new AudioContext();
+      ctx = new AudioContext();
       const url = URL.createObjectURL(new Blob([TAP], { type: 'text/javascript' }));
       try { await ctx.audioWorklet.addModule(url); } finally { URL.revokeObjectURL(url); }
       const node = new AudioWorkletNode(ctx, 'ow-ear', { numberOfInputs: 1, numberOfOutputs: 0, channelCount: 1 });
@@ -68,11 +73,14 @@ export class Ear {
       return new Ear(stream, ctx, node);
     } catch (e) {
       stream.getTracks().forEach((t) => t.stop());
+      void ctx?.close().catch(() => {});
       throw e;
     }
   }
 
   close() {
+    this.onLost = null;
+    this.gone?.();
     this.sink = null;
     this.node.port.onmessage = null;
     this.node.disconnect();
@@ -90,9 +98,18 @@ export class Ear {
     let settle!: (v: Float32Array | null) => void;
     const done = new Promise<Float32Array | null>((r) => { settle = r; });
 
+    // The clock on the wall backs up the count of blocks: a microphone that stops sending must not hold a take open.
+    const t0 = performance.now();
+    let spokeAt = 0;
+    const watch = setInterval(() => {
+      const now = performance.now();
+      if (started < 0 ? patience > 0 && now - t0 > (patience + 1.5) * 1000 : now - spokeAt > 30000) end(started >= 0);
+    }, 500);
     const end = (keep: boolean) => {
       if (over) return;
       over = true;
+      clearInterval(watch);
+      this.gone = null;
       this.sink = null;
       o.level?.(0);
       if (!keep || started < 0) { settle(null); return; }
@@ -117,7 +134,7 @@ export class Ear {
       if (loud) { loudRun++; lastLoud = at; } else loudRun = 0;
       if (started < 0) {
         // Two loud blocks in a row is a voice; one is a door, a key, a cough.
-        if (loudRun >= 2) { started = at - 1; o.speaking?.(); }
+        if (loudRun >= 2) { started = at - 1; spokeAt = performance.now(); o.speaking?.(); }
         else {
           waited += seconds;
           // Nothing said yet: keep only the last second, so a long wait costs no memory.
@@ -131,6 +148,7 @@ export class Ear {
       if ((at - lastLoud) * seconds >= pause || (at - started) * seconds >= 27) end(true);
     };
 
+    this.gone = () => end(false);
     return { done, finish: () => end(true), cancel: () => end(false) };
   }
 }

@@ -1501,13 +1501,24 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     tellMaster: (text) => tell(text.trim()),
     hear(text, chairman) {
       const words = text.trim();
+      // Sending empties the box: what was typed there and not yet sent is put back.
+      const speak = () => {
+        const typed = input.value;
+        void send(words);
+        if (typed.trim() && !input.value) { input.value = typed; drafts.set(draftKey(), typed); grow(); renderTools(); }
+      };
       if (!chairman && root.classList.contains('open') && (view === 'thread' || view === 'home')) {
         const id = view === 'thread' ? threadId : null;
-        void send(words);
+        speak();
         return id;
       }
-      tell(words);
-      return defaultId && chat.thread(defaultId) ? defaultId : null;
+      // Before the chats have loaded there is no telling which one is his: the words wait in the box, as typed ones do.
+      if (!chat.loaded) { tell(words); return null; }
+      const first = defaultId ? chat.thread(defaultId) : null;
+      setOpen(true);
+      if (first) show('thread', first.id); else show('thread', null, true);
+      speak();
+      return first ? first.id : null;
     },
     askProject(id, text) {
       if (!chat.loaded || starting || !text.trim() || !chat.projects.some((p) => p.id === id)) return false;
