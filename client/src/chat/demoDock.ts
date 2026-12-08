@@ -4,11 +4,11 @@ import './dock.css';
 import { REPO_URL } from '../demo.ts';
 import { onPrefs, prefs } from '../prefs.ts';
 
-export function installDemoDock(hooks: { freeCursor(): void }) {
+export function installDemoDock(hooks: { freeCursor(): void; /** The Speak button (voice/button.ts). */ speak?(status: (words: string | null) => void): HTMLElement }) {
   const root = document.createElement('div');
   root.className = 'ow-chat';
   root.innerHTML = `
-    <button type="button" class="owc-bar" aria-expanded="false"><span class="owc-bar-text">Ask anything</span></button>
+    <div class="owc-bar owc-bar-demo"><button type="button" class="owc-bar-main" aria-expanded="false"><span class="owc-bar-text">Ask anything</span></button></div>
     <section class="owc-panel owc-demo" hidden aria-label="Chat">
       <header class="owc-head"><h2>Chat</h2><button type="button" class="owc-link" data-act="close">Close</button></header>
       <div class="owc-body">
@@ -24,7 +24,10 @@ export function installDemoDock(hooks: { freeCursor(): void }) {
     </section>`;
   document.body.append(root);
   document.body.classList.add('has-chat');
-  const bar = root.querySelector<HTMLButtonElement>('.owc-bar')!;
+  const bar = root.querySelector<HTMLElement>('.owc-bar')!;
+  const main = bar.querySelector<HTMLButtonElement>('.owc-bar-main')!;
+  const words = main.querySelector<HTMLElement>('.owc-bar-text')!, ASK = words.textContent;
+  if (hooks.speak) bar.append(hooks.speak((now) => { words.textContent = now ?? ASK; root.classList.toggle('hearing', !!now); }));
   const panel = root.querySelector<HTMLElement>('.owc-panel')!;
 
   const theme = () => { root.dataset.theme = prefs.chatTheme === 'dark' ? 'dark' : 'light'; };
@@ -37,11 +40,11 @@ export function installDemoDock(hooks: { freeCursor(): void }) {
     // Its neighbors in that corner step aside, as they do for the app's chat window (dock.css).
     document.body.classList.toggle('chat-docked', on);
     bar.hidden = on;
-    bar.setAttribute('aria-expanded', String(on));
+    main.setAttribute('aria-expanded', String(on));
     panel.hidden = !on;
     if (on) { hooks.freeCursor(); panel.querySelector<HTMLElement>('.owc-send')?.focus({ preventScroll: true }); }
   };
-  bar.addEventListener('click', () => setOpen(true));
+  main.addEventListener('click', () => setOpen(true));
   root.addEventListener('click', (ev) => { if ((ev.target as HTMLElement).closest('[data-act="close"]')) setOpen(false); });
   root.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') { ev.stopPropagation(); setOpen(false); } });
   // The wheel belongs to the note while the cursor is over it (the world zooms otherwise).

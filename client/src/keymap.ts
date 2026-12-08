@@ -37,6 +37,7 @@ export const ACTIONS: Action[] = [
   { id: 'timelapse', label: 'Time-lapse', group: 'World', code: 'KeyL', defaults: ['KeyL'] },
   { id: 'clock', label: 'Skip 3 hours ahead', group: 'World', code: 'KeyT', defaults: ['KeyT'] },
   { id: 'settings', label: 'Settings', group: 'World', code: 'KeyK', defaults: ['KeyK'] },
+  { id: 'speak', label: 'Speak', hint: 'Say what the city should do, or ask the Chairman', group: 'World', code: 'KeyH', defaults: ['KeyH'] },
   { id: 'v-foot', label: 'On foot', hint: 'Get off · bail out', group: 'Vehicles', code: 'Digit1', defaults: ['Digit1'] },
   { id: 'v-skate', label: 'Skateboard', group: 'Vehicles', code: 'Digit2', defaults: ['Digit2'] },
   { id: 'v-bike', label: 'Bike', group: 'Vehicles', code: 'Digit3', defaults: ['Digit3'] },
@@ -68,6 +69,10 @@ function load(): Bindings {
   try {
     const saved = JSON.parse(localStorage.getItem(STORE) || '{}') as Bindings;
     for (const [id, slots] of Object.entries(saved)) if (byId.has(id) && Array.isArray(slots)) b[id] = [slots[0] ?? null, slots[1] ?? null];
+    // Speak arrived later, on H: it gives way when the player had already put that key on something else.
+    if (!('speak' in saved)) {
+      b.speak = b.speak.map((k) => (k && Object.entries(saved).some(([id, slots]) => byId.has(id) && Array.isArray(slots) && slots.includes(k)) ? null : k)) as [string | null, string | null];
+    }
   } catch { /* private mode or bad JSON: defaults */ }
   return b;
 }

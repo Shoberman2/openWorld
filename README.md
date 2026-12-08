@@ -54,7 +54,7 @@ To work on the code instead, you also need **git**:
 ```bash
 git clone https://github.com/Shoberman2/openWorld.git
 cd openWorld
-npm install      # also downloads the two character rigs (see Credits)
+npm install      # also downloads the two character rigs and the speech recognizer (see Credits)
 npm run dev
 ```
 
@@ -161,6 +161,16 @@ OpenWorld is a place to work with your models, with the city as the screen. The 
 
 Chats are saved in `~/.openworld/chat` and stay on this computer. **Settings → Display & sound** has a light or dark chat, and **Customize** in the chat's menu has the same choice next to how see-through the window is. Fill the screen to give long replies a reading column.
 
+### Talk to the city
+
+Press **Speak** in the chat bar (or **H**) and say what you want. You stop talking and it acts: there is nothing to press after.
+
+- **The city does what it is told.** "Show the map", "Street view", "Make it night", "Set the time to sunset", "Let it snow", "Stop the rain", "Go to Storefront", "Enter Mobile App", "Go outside", "Visit the Chairman", "Open settings", "Show the agents", "Pixel mode", "Dark mode", "Mute", "Fly the plane". "What can I say?" lists more.
+- **Everything else is for the Chairman.** A sentence that is not a command goes to him as you said it, and his answer is read aloud. With a chat open, the **Speak** under its message box talks to that chat instead.
+- **Work for one project** starts a chat there: "Ask Storefront to fix the checkout page".
+- **Keep listening** (Settings → Display & sound → Voice) leaves the microphone on until you press the button again or say "Stop listening". Commands still work as they are; to reach the Chairman, start with his name ("Chairman, what is everyone working on?"), so that a room full of other voices does not end up in a chat. **Spoken replies**, in the same place, turns the reading aloud off.
+- **Your voice stays on your computer.** It is turned into words here, by Whisper running in the app through Transformers.js: on the graphics card where there is one (about half a second a sentence), on the processor where there is not. The first press downloads the speech model once (about 136 MB, or 41 MB without a graphics card) from Hugging Face. Nothing you say is sent anywhere; only the words you meant for a model go to that model, like anything you type. On a Mac, the first press asks for the microphone.
+
 ### The city as a map
 
 A city opens on the map with the whole downtown in view: far enough up to see every project at once, close enough to watch the streets, the cranes and the windows. It is made to be left on a screen. Your agents are in the middle: the view centers on those who are up and about, wherever they are right now, or on where they work when all are asleep (on you, the black **You** tag, when nobody lives here yet). From far up the agents are drawn larger than life, like figures on a model city, and come down to life size as the camera comes down to them.
@@ -228,7 +238,7 @@ The local control bridge uses the host's SSHCode CLI and requests a short-lived 
 
 ### The web demo
 
-`npm run build:web` builds a public, read-only version for Vercel (every push to `main` deploys it, through `vercel.json`; or by hand with `vercel deploy --prebuilt --prod`): the real planet and the city of famous open-source projects, with no GitHub, agents, keys or saved data on the server (`server/demo.ts`). `npm run demo` runs the same thing locally on port 4400. No model can be connected to a web page, so the chat bar there opens a short note with the download. Set `OPENWORLD_SHOWCASE_TOKEN` (a GitHub token with no scopes) on the host so the showcase's live numbers don't hit GitHub's 60-requests-an-hour limit.
+`npm run build:web` builds a public, read-only version for Vercel (every push to `main` deploys it, through `vercel.json`; or by hand with `vercel deploy --prebuilt --prod`): the real planet and the city of famous open-source projects, with no GitHub, agents, keys or saved data on the server (`server/demo.ts`). `npm run demo` runs the same thing locally on port 4400. No model can be connected to a web page, so the chat bar there opens a short note with the download. **Speak** works there for the city itself (the view, the time, the weather, the look, a project to go to); questions are the Chairman's, in the app. Set `OPENWORLD_SHOWCASE_TOKEN` (a GitHub token with no scopes) on the host so the showcase's live numbers don't hit GitHub's 60-requests-an-hour limit.
 
 ### Straight to the boardroom
 
@@ -287,6 +297,7 @@ The relay never sees your GitHub token, your AI keys, your code or your agents, 
 | **M** | Map, and teleport to your buildings |
 | Tab | City directory: waypoint or fast travel to any project |
 | K | Settings (rebind any key there) |
+| H | Speak: say what the city should do, or ask the Chairman |
 | V | The city map, or back to the street |
 | B | First or third person (on the street) |
 | F | Photo mode |
@@ -376,6 +387,8 @@ Want to help, or to make the city your own? See [CONTRIBUTING.md](CONTRIBUTING.m
 Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, © OpenMapTiles (served by OpenFreeMap); terrain © Mapterhorn, Copernicus; imagery Sentinel-2 cloudless 2016 by EOX (CC BY 4.0); weather from Open-Meteo (CC BY 4.0); place search by Nominatim. Built with three.js, Vite, Express and ws; every npm dependency is MIT, ISC or BSD-3-Clause.
 
 The two character rigs (`Xbot.glb`, `Soldier.glb`) come from the [three.js examples](https://github.com/mrdoob/three.js/tree/dev/examples/models/gltf) and were made with Adobe Mixamo. Mixamo allows them in games but not redistribution of the raw files, so they aren't in this repository: `npm install` downloads them (`npm run models` to retry), and the game loads them from the same place if they're missing. The water normal map (`client/public/textures/waternormals.jpg`) is from the three.js examples (MIT).
+
+Speech is recognized by [Transformers.js](https://github.com/huggingface/transformers.js) (Apache 2.0) on [ONNX Runtime](https://github.com/microsoft/onnxruntime) (MIT), running OpenAI's [Whisper](https://github.com/openai/whisper) models (MIT) as converted by the ONNX community on Hugging Face. The two libraries are not in this repository either: `npm install` downloads them from npm into `client/public/speech/`, pinned by checksum (`npm run speech` fetches them again), and the app serves them itself.
 
 The marks on the agents (Claude, ChatGPT, Gemini, Grok, Ollama) are trademarks of Anthropic, OpenAI, Google, xAI and Ollama. They are used only to show whose model an agent is running on, and OpenWorld is not affiliated with or endorsed by any of them. The drawings come from the [Lobe Icons](https://github.com/lobehub/lobe-icons) set.
 

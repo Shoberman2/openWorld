@@ -6,6 +6,11 @@ Mapterhorn / Copernicus; Sentinel-2 cloudless imagery by EOX (CC BY 4.0);
 weather from Open-Meteo (CC BY 4.0); the character rigs in client/public/models
 come from the three.js examples (Mixamo). See README.md, "Credits".
 
+Speech recognition, fetched by scripts/fetch-speech.mjs and shipped with the
+built app in client/public/speech: Transformers.js (Apache License 2.0,
+Hugging Face) and ONNX Runtime (MIT License, Microsoft). The Whisper models
+they run (MIT License, OpenAI) are downloaded by the app from Hugging Face.
+
 The marks of AI companies drawn on the agents (client/src/city/brand.ts) are
 trademarks of their owners: Claude (Anthropic), ChatGPT (OpenAI), Gemini
 (Google), Grok (xAI) and Ollama. They are used only to show whose model an

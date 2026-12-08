@@ -9,6 +9,7 @@ import { canNotify, setNotify } from '../background.ts';
 import { esc } from '../interact.ts';
 import { agentsTab } from './agentKeys.ts';
 import { teamTab } from '../team/settingsTab.ts';
+import { Ear } from '../voice/ear.ts';
 import './settings.css';
 
 type Tab = 'controls' | 'agents' | 'team' | 'display' | 'location';
@@ -211,7 +212,15 @@ function display(page: HTMLElement) {
           <div class="st-vol"><input type="range" min="0" max="100" step="1" value="${Math.round(prefs.volume * 100)}" aria-label="Volume"><output>${Math.round(prefs.volume * 100)}%</output></div>
         </div>
         ${toggle('mute', 'Mute', 'Silence everything.', prefs.muted)}
-      </section>`;
+      </section>
+      ${Ear.supported() ? `<section class="st-group">
+        <h4>Voice</h4>
+        <div class="st-row">
+          <div class="st-act"><b>Speak</b><span>Press Speak in the chat bar${keymap.keys('speak')[0] ? `, or ${keymap.label('speak')},` : ''} and say what you want: "Show the map", "Make it night", "Let it snow", "Go to" a project by name${DEMO ? '' : ', "Visit the Chairman". Anything else goes to the Chairman'}. Your voice is turned into words on this computer and is never sent anywhere. The first time, it downloads a speech model.</span></div>
+        </div>
+        ${toggle('voice-replies', 'Spoken replies', DEMO ? 'What was done is said aloud.' : "What was done, and the Chairman's answer to what you asked aloud, are read to you.", prefs.voiceReplies)}
+        ${toggle('voice-keep', 'Keep listening', DEMO ? 'The microphone stays on after you press Speak, until you press it again or say "Stop listening".' : 'The microphone stays on after you press Speak, until you press it again or say "Stop listening". To ask the Chairman while it is on, start with his name: "Chairman, what is everyone working on?"', prefs.voiceKeep)}
+      </section>` : ''}`;
   };
   const onClick = (e: MouseEvent) => {
     const t = (e.target as HTMLElement).closest<HTMLElement>('[data-toggle],[data-q],[data-style],[data-start],[data-chat]');
@@ -224,6 +233,8 @@ function display(page: HTMLElement) {
     if (id === 'loc') setPref('showLocation', !prefs.showLocation);
     else if (id === 'look') lookLabels.on = !lookLabels.on;
     else if (id === 'mute') setPref('muted', !prefs.muted);
+    else if (id === 'voice-replies') setPref('voiceReplies', !prefs.voiceReplies);
+    else if (id === 'voice-keep') setPref('voiceKeep', !prefs.voiceKeep);
     else if (id === 'notify') {
       const on = !prefs.notify;
       void setNotify(on).then((problem) => {

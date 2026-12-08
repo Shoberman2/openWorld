@@ -10,6 +10,7 @@ vite.log
 .claude/worktrees/
 *.log
 client/public/models/*.glb
+client/public/speech/
 .vercel/
 client/dist-demo
 
