@@ -18,6 +18,7 @@ import { assignHousenumbers, landmarkZones, type LandmarkClaim } from '../landma
 // ---- NYC: real deck heights for the East River suspension bridges
 import { realDecks } from './nyc-bridges.ts';
 import { westBridgeDeck, westClimate } from '../cities/west.ts'; // ---- West Coast
+import { meetRoads, type MeetRoad } from './meet.ts';
 
 const EMPTY: Layers = { extent: 4096, buffer: 0, polys: {}, lines: {}, points: {} };
 const DRIVE = new Set(['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'minor', 'service', 'busway']);
@@ -531,7 +532,7 @@ export async function buildChunk(job: ChunkJob): Promise<{ out: ChunkOut; transf
   if (lod === 0) assignHousenumbers(layers, footprints, S);
 
   // ---------------------------------------------------------------- roads
-  const roads: { pts: number[]; keys: string[]; spec: RoadSpec; cls: string; sub: string; bridge: boolean; layer: number; oneway: boolean; service: string }[] = [];
+  const roads: (MeetRoad & { spec: RoadSpec; cls: string; sub: string; bridge: boolean; layer: number; oneway: boolean; service: string })[] = [];
   for (const f of layers.lines.transportation ?? []) {
     const p = f.props;
     const cls = str(p.class), sub = str(p.subclass), brunnel = str(p.brunnel);
@@ -543,8 +544,14 @@ export async function buildChunk(job: ChunkJob): Promise<{ out: ChunkOut; transf
       if (num(p.oneway) === -1) piece = reversed(piece);
       const keys: string[] = [];
       for (let q = 0; q < piece.length; q += 2) keys.push(nodeKey(piece[q], piece[q + 1]));
-      roads.push({ pts: toM(piece), keys, spec, cls, sub, bridge: brunnel === 'bridge', layer: num(p.layer), oneway, service: str(p.service) });
+      const bridge = brunnel === 'bridge';
+      roads.push({ pts: toM(piece), keys, spec, cls, sub, bridge, layer: num(p.layer), oneway, service: str(p.service), deck: bridge ? 100 + num(p.layer) : 0, join: spec.drive });
     }
+  }
+  // Streets that cross or end on each other with no shared point in the map data become junctions too.
+  if (lod === 0) {
+    meetRoads(roads, size, (x, zz) => nodeKey(x / S, zz / S));
+    for (let q = roads.length - 1; q >= 0; q--) if (roads[q].keys.length < 2) roads.splice(q, 1);
   }
   // Node use: shared vertices are intersections.
   const use = new Map<string, number>();

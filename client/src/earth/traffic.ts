@@ -6,7 +6,7 @@ import { makeTypes, pickType, type CarType, type TypeId } from '../traffic.ts';
 import { quality, shared } from '../engine.ts';
 import { carPaintMaterial } from '../carPaint.ts';
 import { Crowd, type CrowdMember } from './crowd.ts';
-import { along, approachGroup, signalState, type NEdge, type NNode, type RoadNet } from './net.ts';
+import { along, approachGroup, curbLane, curbOffset, junctionReach, laneOffset, roadsAt, signalState, type NEdge, type NNode, type RoadNet, type Way } from './net.ts';
 
 // Paint like the game's procedural cars: real-world whites, greys and blacks, plus the dusty reds,
 // teals, beiges and sage greens its pickups and jeeps wear.
@@ -20,8 +20,8 @@ function paint() {
   return PAINT[0][0];
 }
 
-/** A car type, or the bicycle (with its rider), which shares the lanes with them. */
-type VType = Omit<CarType, 'id'> & { id: TypeId | 'bike' };
+/** A car type, or the bicycle (with its rider), which shares the lanes with them; or someone's own car, which its owner draws. */
+type VType = Omit<CarType, 'id'> & { id: TypeId | 'bike' | 'ride' };
 
 /** Paint a piece one color (vertex colors; the instance color stays white for bikes). */
 function tint(g: THREE.BufferGeometry, c: number) {
@@ -73,17 +73,115 @@ function bikeType(): VType {
 const NO_BIKES = new Set(['motorway', 'trunk']);
 
 interface Leg { e: NEdge; dir: 1 | -1 }
+/**
+ * A car's turn at a junction, kept from before it drives in until its tail is out the other side: meanwhile nothing
+ * whose way crosses its own goes. `pts`: its way through (x, z), from the line it waits at to clear of the junction.
+ */
+interface Hold {
+  car: Car; n: NNode; inLeg: Leg; inLane: number; outLeg: Leg; outLane: number; pts: number[];
+  /** The car has reached this junction's roads; and, once it has left the road it took out of it, how far past the junction that road's end is. */
+  entered: boolean; past: number;
+  /** Taken together with the junction before it (too close to stand between): its light is not waited for again. */
+  linked: boolean;
+}
+/**
+ * A car that has stood at a junction's line a while, kept out by the cars crossing its way: from then on nobody new
+ * goes across its way, so it gets its turn (the car turning across a stream of oncoming traffic, the one from a side street).
+ */
+interface Claim {
+  car: Car; n: NNode; since: number; seen: number; pts: number[];
+  /** Set when what it waits for is room on the road beyond (this road, this lane), not the crossing cars. */
+  out: Leg | null; lane: number;
+}
 interface Car {
   type: VType; idx: number;
   leg: Leg; next: Leg | null;
+  /** The roads after `next`, where they are settled already: a ride's whole way, or the way on from a link too short to stand on. */
+  after: Leg[];
   lane: number; s: number; speed: number; max: number;
   pos: THREE.Vector3; heading: number; pitch: number;
   live: boolean;
   paint: THREE.Color;
+  holds: Hold[];
+  /** Seconds it has waited at a junction for room on the road beyond. */
+  stuck: number;
+  /** Seconds it has stood without moving at all. */
+  idle: number;
+  /** Seconds it has stood at a junction's line with other cars crossing its way, and its claim to go next once that has been long. */
+  wait: number;
+  claim: Claim | null;
+  ride: Guest | null;
 }
 
+/**
+ * Someone's own car on the road (an agent's, a taxi): it keeps to the same lanes, lights and right of way as the
+ * rest of the traffic, along a way it is given, and its owner draws it where this says it is.
+ */
+export interface Ride {
+  readonly pos: THREE.Vector3;
+  heading: number;
+  speed: number;
+  /** Meters driven so far. */
+  run: number;
+  /** Standing at the curb where it starts, driving, stopped where its way ends; or its road is no longer there. */
+  state: 'curb' | 'road' | 'parked' | 'lost';
+  /** Set by its owner: pull out as soon as the lane is clear. */
+  go: boolean;
+  /** Its length as it is drawn (its owner may draw it larger than life from high above): the room it takes in its lane. */
+  length: number;
+  /** Counts the steps the traffic has taken it. */
+  tick: number;
+}
+interface Guest extends Ride { width: number; from: number; to: number; at: number; last: number; through: boolean; car: Car }
+
 const endNode = (l: Leg) => (l.dir > 0 ? l.e.b : l.e.a);
+const startNode = (l: Leg) => (l.dir > 0 ? l.e.a : l.e.b);
 const lanesOf = (l: Leg) => (l.dir > 0 ? l.e.lanesF : l.e.lanesB);
+const same = (a: Leg, b: Leg) => a.e === b.e && a.dir === b.dir;
+const key = (l: Leg, lane: number) => `${l.e.id}:${l.dir}:${lane}`;
+const smooth = (k: number) => { const t = Math.min(1, Math.max(0, k)); return t * t * (3 - 2 * t); };
+/** A car's tail is out of a junction once it is this far past its middle. */
+const outReach = (n: NNode, e: NEdge) => junctionReach(n, e) - 2;
+/** How fast someone's own car drives, and the meters over which it swings out from the curb and back in. */
+const RIDE_SPEED = 8.6, PULL = 9;
+/** How far from the road's edge a car stands at the curb. */
+export const CURB_GAP = 0.35;
+/** How near two cars' ways through a junction may run: a car's width and a little air. */
+const CLEAR = 2.4;
+/** The extra room a long vehicle takes as it swings through a turn. */
+const swing = (c: Car) => Math.max(0, c.type.length - 5.5) * 0.25;
+/** The room a standing car takes in a queue beyond its own length, and the clear road a new car needs ahead and behind. */
+const QUEUE_GAP = 2.5, SPAWN_GAP = 12;
+/** Seconds a car stands at the line, kept out by crossing cars, before it is its turn next. */
+const CLAIM_AFTER = 4;
+/** A turn kept this long without being taken is given up for a moment, so two cars waiting on each other come unstuck. */
+const CLAIM_FOR = 30;
+/** A car that has not moved at all for this long leaves the road: nothing may stand for good. */
+const GIVE_UP = 90;
+/** With more than this share of the cars standing still, the streets are full. */
+const PACKED = 0.36;
+const NO_SHAPE = new THREE.BufferGeometry(), NO_PAINT = new THREE.Color(0xffffff);
+
+function pointGap(px: number, pz: number, ax: number, az: number, bx: number, bz: number) {
+  const dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz;
+  const t = l2 > 0 ? Math.min(1, Math.max(0, ((px - ax) * dx + (pz - az) * dz) / l2)) : 0;
+  return Math.hypot(px - ax - dx * t, pz - az - dz * t);
+}
+/** How near two straight stretches come to each other (0 where they cross). */
+function stretchGap(ax: number, az: number, bx: number, bz: number, cx: number, cz: number, dx: number, dz: number) {
+  const turn = (px: number, pz: number, qx: number, qz: number, rx: number, rz: number) => (qx - px) * (rz - pz) - (qz - pz) * (rx - px);
+  const a = turn(cx, cz, dx, dz, ax, az), b = turn(cx, cz, dx, dz, bx, bz), c = turn(ax, az, bx, bz, cx, cz), d = turn(ax, az, bx, bz, dx, dz);
+  if (a * b < 0 && c * d < 0) return 0;
+  return Math.min(pointGap(ax, az, cx, cz, dx, dz), pointGap(bx, bz, cx, cz, dx, dz), pointGap(cx, cz, ax, az, bx, bz), pointGap(dx, dz, ax, az, bx, bz));
+}
+/** How near two ways (x, z, x, z, ...) come to each other. */
+function pathGap(a: number[], b: number[]) {
+  let best = Infinity;
+  for (let i = 0; i + 3 < a.length; i += 2) for (let j = 0; j + 3 < b.length; j += 2) {
+    best = Math.min(best, stretchGap(a[i], a[i + 1], a[i + 2], a[i + 3], b[j], b[j + 1], b[j + 2], b[j + 3]));
+  }
+  return best;
+}
 
 export class EarthTraffic {
   group = new THREE.Group();
@@ -101,6 +199,27 @@ export class EarthTraffic {
   private nearEdges: NEdge[] = [];
   private nearAt = -1;
   private nearV = -1;
+  /** Everyone on the road this step, lane by lane, back to front. */
+  private lanes = new Map<string, Car[]>();
+  /** The cars with a turn at each junction, and those who have waited long enough to be next. */
+  private boxes = new Map<NNode, Hold[]>();
+  private claims = new Map<NNode, Claim[]>();
+  private frame = 0;
+  /** The way through the junction a car last asked for. */
+  private asked: number[] = [];
+  /** Where a car last found no room: the junction before that road, the road and the lane. */
+  private full: { n: NNode; out: Leg; lane: number } | null = null;
+  /** The share of cars standing still (smoothed), and how many new cars may come in now (fewer the fuller the streets are). */
+  private crowd = 0;
+  private fill = 0;
+  /** Someone stands at the point the traffic is centered on, and cars stop for them. Nobody does while the city is watched from above. */
+  afoot = true;
+  /** Cars that are someone's own (agents' cars, taxis): on the same road as the rest, drawn by their owners. */
+  private guests: Car[] = [];
+  /** Those of them standing at a curb this step: where, and how far out from the road's middle their near side is. */
+  private parked: { car: Car; e: NEdge; dir: 1 | -1; s: number; length: number; inner: number }[] = [];
+  private tv = new THREE.Vector3();
+  private tv2 = new THREE.Vector3();
   /** How many of the cars are on the road (the rest wait hidden): lowered for slow GPUs and VR. */
   budget: number;
   /** How many of the bikes ride here (by country: lots in Amsterdam); the rest wait hidden. */
@@ -131,7 +250,7 @@ export class EarthTraffic {
       const type = this.types.find((t) => t.id === tid)!;
       const idx = used[tid]++;
       const color = new THREE.Color(tid === 'taxi' || tid === 'bus' || tid === 'bike' ? 0xffffff : paint());
-      this.cars.push({ type, idx, leg: null!, next: null, lane: 0, s: 0, speed: 0, max: type.speed * (0.75 + Math.random() * 0.35), pos: new THREE.Vector3(), heading: 0, pitch: 0, live: false, paint: color });
+      this.cars.push({ type, idx, leg: null!, next: null, after: [], lane: 0, s: 0, speed: 0, max: type.speed * (0.75 + Math.random() * 0.35), pos: new THREE.Vector3(), heading: 0, pitch: 0, live: false, paint: color, holds: [], stuck: 0, idle: 0, wait: 0, claim: null, ride: null });
       this.bodies.get(tid)!.setColorAt(idx, color);
     }
   }
@@ -152,8 +271,49 @@ export class EarthTraffic {
     }
   }
 
-  private spawn(c: Car, around: THREE.Vector3, rMin: number, rMax: number) {
+  // ---- order on the road: one lane each, the car ahead, the lights, and whose turn it is at a junction ----
+
+  private list(c: Car) {
+    const k = key(c.leg, c.lane);
+    let a = this.lanes.get(k);
+    if (!a) this.lanes.set(k, (a = []));
+    a.push(c);
+  }
+
+  /** Off the road: whatever it was holding at a junction is free again. */
+  private retire(c: Car) {
     c.live = false;
+    c.after.length = 0;
+    c.stuck = c.wait = c.idle = 0;
+    this.unclaim(c);
+    this.release(c, 0);
+  }
+
+  private unclaim(c: Car) {
+    const q = c.claim;
+    if (!q) return;
+    c.claim = null;
+    const list = this.claims.get(q.n);
+    if (!list) return;
+    const at = list.indexOf(q);
+    if (at >= 0) list.splice(at, 1);
+    if (!list.length) this.claims.delete(q.n);
+  }
+
+  /** Gives up a car's places in junctions, from the `from`-th it holds on. */
+  private release(c: Car, from: number) {
+    for (let i = c.holds.length - 1; i >= from; i--) {
+      const h = c.holds[i], list = this.boxes.get(h.n);
+      if (!list) continue;
+      const at = list.indexOf(h);
+      if (at >= 0) list.splice(at, 1);
+      if (!list.length) this.boxes.delete(h.n);
+    }
+    c.holds.length = Math.min(c.holds.length, from);
+  }
+
+  private spawn(c: Car, around: THREE.Vector3, rMin: number, rMax: number) {
+    this.retire(c);
     // Candidates come from a spatial index; refreshed a few times a second, not per car.
     if (this.time - this.nearAt > 0.5 || this.nearV !== this.net.version) {
       this.nearEdges = this.net.near(around.x, around.z, 360, 'drive');
@@ -161,9 +321,10 @@ export class EarthTraffic {
     }
     const edges = this.nearEdges;
     if (!edges.length) return;
+    const bike = c.type.id === 'bike', half = c.type.length / 2;
     for (let tries = 0; tries < 30; tries++) {
       const e = edges[Math.floor(Math.random() * edges.length)];
-      if (c.type.id === 'bike' && NO_BIKES.has(e.cls)) continue;
+      if (bike && NO_BIKES.has(e.cls)) continue;
       const s = Math.random() * e.len;
       along(e, s, this.tmp);
       const d = Math.hypot(this.tmp.x - around.x, this.tmp.z - around.z);
@@ -172,14 +333,22 @@ export class EarthTraffic {
       if (e.lanesF > 0) dirs.push(1);
       if (e.lanesB > 0) dirs.push(-1);
       if (!dirs.length) continue;
-      c.leg = { e, dir: dirs[Math.floor(Math.random() * dirs.length)] };
-      c.lane = c.type.id === 'bike' ? lanesOf(c.leg) - 1 : Math.floor(Math.random() * lanesOf(c.leg));
-      c.s = c.leg.dir > 0 ? s : e.len - s;
-      c.next = this.choose(c.leg, c.type.id === 'bike');
+      const leg: Leg = { e, dir: dirs[Math.floor(Math.random() * dirs.length)] };
+      const lane = bike ? lanesOf(leg) - 1 : Math.floor(Math.random() * lanesOf(leg));
+      const at = leg.dir > 0 ? s : e.len - s;
+      // Never inside a junction, or so near one that it could not stop for it.
+      if (at < outReach(startNode(leg), e) + half + 2 || e.len - at < junctionReach(endNode(leg), e) + half + 6) continue;
+      // Never onto another car, or right in front of one.
+      const k = key(leg, lane), list = this.lanes.get(k);
+      if (list?.some((o) => o.live && same(o.leg, leg) && Math.abs(o.s - at) < (o.type.length + c.type.length) / 2 + SPAWN_GAP)) continue;
+      c.leg = leg; c.lane = lane; c.s = at;
+      c.next = this.choose(leg, bike);
       c.speed = c.max * 0.6;
       this.target(c, c.pos);
       c.heading = this.headingOf(c);
       c.live = true;
+      if (!list) this.lanes.set(k, [c]);
+      else { let i = 0; while (i < list.length && list[i].s < at) i++; list.splice(i, 0, c); }
       return;
     }
   }
@@ -187,18 +356,19 @@ export class EarthTraffic {
   private choose(l: Leg, bike = false): Leg | null {
     const n = endNode(l);
     const arrive = this.travelTangent(l, l.e.len - 0.1);
-    const opts: { leg: Leg; w: number }[] = [];
+    const opts: { leg: Leg; w: number }[] = [], spare: { leg: Leg; w: number }[] = [];
     for (const e of n.edges) {
       if (!e.drive || !e.alive || (e === l.e && n.edges.length > 1)) continue;
       const dir: 1 | -1 = e.a === n ? 1 : -1;
       if ((dir > 0 ? e.lanesF : e.lanesB) <= 0) continue;
-      if (e.cls === 'service' && Math.random() < 0.85) continue;
       if (bike && NO_BIKES.has(e.cls)) continue;
       const leg = { e, dir };
       const t = this.travelTangent(leg, 0.1);
       const dot = arrive.x * t.x + arrive.z * t.z;
-      opts.push({ leg, w: 0.15 + Math.max(0, dot) ** 2 * 2.5 });
+      // Service roads are mostly passed by, but they are a way on when there is no other.
+      (e.cls === 'service' && Math.random() < 0.85 ? spare : opts).push({ leg, w: 0.15 + Math.max(0, dot) ** 2 * 2.5 });
     }
+    if (!opts.length) opts.push(...spare);
     if (!opts.length) return null;
     let r = Math.random() * opts.reduce((a, o) => a + o.w, 0);
     for (const o of opts) { r -= o.w; if (r <= 0) return o.leg; }
@@ -210,13 +380,36 @@ export class EarthTraffic {
     return { x: this.tmp.tx * l.dir, z: this.tmp.tz * l.dir };
   }
 
+  /** The lane a car takes on the road it turns onto. */
+  private laneOn(c: Car, l: Leg, from: number) {
+    if (c.ride) return curbLane(l.e, l.dir, this.driveLeft);
+    return c.type.id === 'bike' ? lanesOf(l) - 1 : Math.min(from, lanesOf(l) - 1);
+  }
+
+  /** How far right of the road's middle line the car runs (seen the way it travels). */
   private lateral(c: Car) {
-    const e = c.leg.e, lanes = lanesOf(c.leg);
-    const laneW = Math.min(3.3, e.width / Math.max(1, e.lanesF + e.lanesB));
+    const e = c.leg.e, dir = c.leg.dir, side = this.driveLeft ? -1 : 1;
+    let off = laneOffset(e, dir, c.lane, this.driveLeft);
     // Bikes hug the curb side of their lane.
-    const curb = c.type.id === 'bike' ? laneW * 0.32 : 0;
-    if (e.lanesB === 0 || e.lanesF === 0) return (c.lane - (lanes - 1) / 2) * laneW + (this.driveLeft ? -curb : curb);
-    return (this.driveLeft ? -1 : 1) * (laneW * (c.lane + 0.5) + curb);
+    if (c.type.id === 'bike') off += side * Math.min(3.3, e.width / Math.max(1, e.lanesF + e.lanesB)) * 0.32;
+    const r = c.ride;
+    let atCurb = 0;
+    if (r) {
+      // Someone's own car swings out from the curb where it starts, and back in to the curb where it stops.
+      let k = r.at === 0 ? 1 - smooth((c.s - r.from) / PULL) : 0;
+      if (r.at === r.last && !r.through) k = Math.max(k, smooth(1 - (r.to - c.s) / PULL));
+      if (k > 0) off += (curbOffset(e, dir, this.driveLeft, r.width, CURB_GAP) - off) * k;
+      atCurb = k;
+    }
+    // Round a car standing at the curb, as far as its own side of the road allows (a car at the curb itself stays there).
+    if (atCurb < 1) for (const p of this.parked) {
+      if (p.e !== e || p.dir !== dir || p.car === c) continue;
+      const d = Math.abs(c.s - p.s) - (p.length + c.type.length) / 2;
+      if (d > 7) continue;
+      const need = side * off + (c.type.id === 'bike' ? 0.3 : r ? r.width / 2 : 0.92) + 0.3 - p.inner;
+      if (need > 0) off -= side * Math.min(need, 1.4) * (1 - smooth(d / 7)) * (1 - atCurb);
+    }
+    return off;
   }
 
   private target(c: Car, out: THREE.Vector3) {
@@ -232,60 +425,455 @@ export class EarthTraffic {
     return Math.atan2(t.x, t.z);
   }
 
+  /** A point on a lane's middle line, `s` meters along its road, added to `out` (x, z). */
+  private lanePt(l: Leg, lane: number, s: number, out: number[]) {
+    along(l.e, l.dir > 0 ? s : l.e.len - s, this.tmp);
+    const off = laneOffset(l.e, l.dir, lane, this.driveLeft);
+    out.push(this.tmp.x - this.tmp.tz * l.dir * off, this.tmp.z + this.tmp.tx * l.dir * off);
+  }
+
+  /** The car nearest the start of a lane (other than `c`). */
+  private firstOn(l: Leg, lane: number, c: Car) {
+    const list = this.lanes.get(key(l, lane));
+    if (list) for (const o of list) if (o !== c && o.live && o.lane === lane && same(o.leg, l)) return o;
+    return null;
+  }
+
+  /** One of the roads on a car's way: the one it is on (0), the next (1), and those settled after it. */
+  private legAt(c: Car, i: number): Leg | null {
+    return i === 0 ? c.leg : i === 1 ? c.next : c.after[i - 2] ?? null;
+  }
+
+  /**
+   * The road from the start of the `i`-th road on a car's way up to the next junction on it: bends and plain joins
+   * in between are simply road. Its length, the last road of it, that junction (null: none close ahead, or its way ends),
+   * and how much of its far end a car must keep clear of.
+   */
+  private stretch(c: Car, i: number) {
+    let last = i, leg = this.legAt(c, i)!, len = leg.e.len;
+    // How far ahead it looks is counted from the car itself when this is the road it is on.
+    const behind = i === 0 ? c.s : 0;
+    for (;;) {
+      let next = this.legAt(c, last + 1);
+      if (!next && !c.ride && last >= 1 && (next = this.choose(leg, c.type.id === 'bike'))) c.after[last - 1] = next;
+      const n = endNode(leg), junction = n.signal || roadsAt(n) >= 3;
+      if (!next) return { last, len, gate: null, clear: junction ? junctionReach(n, leg.e) : 0 };
+      if (junction || lanesOf(next) < lanesOf(leg)) return { last, len, gate: n, clear: junctionReach(n, leg.e) };
+      if (len - behind > 90 || last - i > 5) return { last, len, gate: null, clear: 0 };
+      last++; leg = next; len += leg.e.len;
+    }
+  }
+
+  /** How far a car still is from a junction it has a turn at (Infinity: not on its way to it any more). */
+  private short(h: Hold) {
+    const c = h.car;
+    if (same(c.leg, h.inLeg)) return h.inLeg.e.len - c.s;
+    let d = c.leg.e.len - c.s;
+    for (let i = 1; i < 8; i++) {
+      const l = this.legAt(c, i);
+      if (!l) break;
+      d += l.e.len;
+      if (same(l, h.inLeg)) return d;
+    }
+    return Infinity;
+  }
+
+  /** What is left of a car's way through a junction, from its tail on. Null: it is through. */
+  private rest(h: Hold): number[] | null {
+    const c = h.car, onOut = same(c.leg, h.outLeg);
+    if (onOut || h.past > 0) {
+      h.entered = true;
+      const tail = (onOut ? 0 : h.past) + c.s - c.type.length / 2 - (c.speed / 6 + 0.3);
+      if (tail >= outReach(h.n, h.outLeg.e)) return null;
+      if (tail <= 0) return h.pts.slice(2);
+      const out: number[] = [];
+      this.lanePt(h.outLeg, h.outLane, Math.min(tail, h.outLeg.e.len), out);
+      out.push(h.pts[6], h.pts[7]);
+      return out;
+    }
+    if (same(c.leg, h.inLeg)) {
+      h.entered = true;
+      const out: number[] = [];
+      this.lanePt(h.inLeg, h.inLane, Math.max(c.s - c.type.length / 2 - (c.speed / 6 + 0.3), h.inLeg.e.len - junctionReach(h.n, h.inLeg.e) - 6), out);
+      out.push(h.pts[2], h.pts[3], h.pts[4], h.pts[5], h.pts[6], h.pts[7]);
+      return out;
+    }
+    return h.entered ? null : h.pts;
+  }
+
+  /** Is another car's way through this junction in the way of this one (which is `toNode` meters short of it)? */
+  private blocked(n: NNode, pts: number[], c: Car, inLeg: Leg, inLane: number, outLeg: Leg, outLane: number, toNode: number) {
+    const list = this.boxes.get(n);
+    if (list) for (const h of list) {
+      if (h.car === c) continue;
+      if (same(h.inLeg, inLeg) && h.inLane === inLane) {
+        // One behind the other in the same lane to the same lane: they simply follow. And whoever is in front goes first.
+        if (same(h.outLeg, outLeg) && h.outLane === outLane) continue;
+        // A car still coming up behind this one waits for it; one already in the junction is checked like any other.
+        const d = this.short(h);
+        if (d > toNode && d < Infinity) continue;
+      }
+      const rest = this.rest(h);
+      if (rest && pathGap(pts, rest) < CLEAR + swing(c) + swing(h.car)) return true;
+    }
+    // Nor across the way of a car that has waited longer for its turn here.
+    const claims = this.claims.get(n);
+    if (claims) for (const q of claims) {
+      if (q.out || q.car === c || (c.claim && c.claim.since <= q.since)) continue;
+      if (pathGap(pts, q.pts) < CLEAR) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Is there room for a car to stand on the road beyond a junction (the `first` to `last` roads on its way), clear of
+   * the junctions at both its ends, behind everyone on it and everyone already headed for it?
+   */
+  private room(c: Car, first: number, last: number, lane: number, n: NNode, usable: number) {
+    let used = c.type.length + QUEUE_GAP, at = lane;
+    const out = this.legAt(c, first)!;
+    const bound = (o: Car) => o.holds.some((h) => h.n === n && same(h.outLeg, out));
+    for (let i = first; i <= last; i++) {
+      const leg = this.legAt(c, i)!;
+      if (i > first) at = this.laneOn(c, leg, at);
+      const list = this.lanes.get(key(leg, at));
+      if (list) for (const o of list) if (o !== c && o.live && o.lane === at && same(o.leg, leg) && !bound(o)) used += o.type.length + QUEUE_GAP;
+    }
+    const coming = this.boxes.get(n);
+    if (coming) for (const h of coming) if (h.car !== c && h.outLane === lane && same(h.outLeg, out)) used += h.car.type.length + QUEUE_GAP;
+    // Whoever has waited longer for room here is let in first (a long bus would otherwise never find a gap its size).
+    const waiting = this.claims.get(n);
+    if (waiting) for (const q of waiting) {
+      if (!q.out || q.car === c || q.lane !== lane || !same(q.out, out) || (c.claim && c.claim.since <= q.since)) continue;
+      used += q.car.type.length + QUEUE_GAP;
+    }
+    if (used > usable) this.full = { n, out, lane };
+    return used <= usable;
+  }
+
+  /**
+   * Asks for the junction at the end of the `j`-th road on a car's way (`toNode` meters off), and with it any junction
+   * so close beyond that the car could not stand between the two.
+   * 0: it is this car's turn. 1: another car's way crosses its own. 2: no room on the road beyond (it would stand in the junction).
+   */
+  private enter(c: Car, j: number, toNode: number): 0 | 1 | 2 {
+    const got: Hold[] = [];
+    let lane = c.lane;
+    for (let i = 1; i <= j; i++) lane = this.laneOn(c, this.legAt(c, i)!, lane);
+    for (let k = 0; ; k++) {
+      const inLeg = this.legAt(c, j)!, outLeg = this.legAt(c, j + 1)!, n = endNode(inLeg), inLane = lane;
+      const outLane = this.laneOn(c, outLeg, inLane), pts: number[] = [];
+      this.lanePt(inLeg, inLane, Math.max(j ? 0 : c.s, inLeg.e.len - junctionReach(n, inLeg.e) - 6), pts);
+      this.lanePt(inLeg, inLane, inLeg.e.len, pts);
+      this.lanePt(outLeg, outLane, 0, pts);
+      this.lanePt(outLeg, outLane, Math.min(outLeg.e.len, outReach(n, outLeg.e) + c.type.length + 1), pts);
+      if (!k) this.asked = pts;
+      if (this.blocked(n, pts, c, inLeg, inLane, outLeg, outLane, toNode)) return 1;
+      got.push({ car: c, n, inLeg, inLane, outLeg, outLane, pts, entered: j === 0, past: 0, linked: k > 0 });
+      // The road beyond, as far as the next junction: can the car stand on it clear of both?
+      const road = this.stretch(c, j + 1);
+      const usable = road.len - outReach(n, outLeg.e) - road.clear, own = c.type.length + QUEUE_GAP;
+      if (usable >= own) {
+        if (!this.room(c, j + 1, road.last, outLane, n, usable)) return 2;
+        break;
+      }
+      if (!road.gate || k >= 2) {
+        // Too short to stand on and no junction to take with it: only when nobody else is on it.
+        if (!this.room(c, j + 1, road.last, outLane, n, own)) return 2;
+        break;
+      }
+      // Too short to stand on: the junction after it is taken in the same go.
+      lane = outLane;
+      for (let i = j + 2; i <= road.last; i++) lane = this.laneOn(c, this.legAt(c, i)!, lane);
+      toNode += road.len;
+      j = road.last;
+    }
+    for (const h of got) {
+      c.holds.push(h);
+      const list = this.boxes.get(h.n);
+      if (list) list.push(h); else this.boxes.set(h.n, [h]);
+    }
+    return 0;
+  }
+
+  // ---- someone's own car (an agent's, a taxi): the same road, the same rules, along a way it is given ----
+
+  /** Puts a car at the curb where its way starts. It pulls out once `go` is set and its lane is clear. */
+  ride(way: Way, length: number, width: number): Ride {
+    const steps = way.steps;
+    const type: VType = { id: 'ride', length, speed: RIDE_SPEED, body: NO_SHAPE, lights: NO_SHAPE };
+    const g: Car = {
+      type, idx: -1, leg: steps[0], next: steps[1] ?? null, after: steps.slice(2), lane: 0, s: way.from, speed: 0, max: RIDE_SPEED,
+      pos: new THREE.Vector3(), heading: 0, pitch: 0, live: false, paint: NO_PAINT, holds: [], stuck: 0, idle: 0, wait: 0, claim: null, ride: null,
+    };
+    const r: Guest = {
+      pos: g.pos, heading: 0, speed: 0, run: 0, state: 'curb', go: false, length, tick: 0,
+      width, from: way.from, to: way.to, at: 0, last: steps.length - 1, through: !!way.through, car: g,
+    };
+    g.ride = r;
+    let sound = steps.length > 0;
+    for (let i = 0; i < steps.length; i++) {
+      const l = steps[i];
+      if (!l.e.alive || lanesOf(l) <= 0 || (i > 0 && startNode(l) !== endNode(steps[i - 1]))) sound = false;
+    }
+    if (!sound) { r.state = 'lost'; return r; }
+    r.to = Math.min(r.to, steps[r.last].e.len);
+    g.lane = curbLane(g.leg.e, g.leg.dir, this.driveLeft);
+    this.place(g, 0);
+    r.heading = g.heading;
+    this.guests.push(g);
+    return r;
+  }
+
+  /** The car is gone from the road (its owner put it away). */
+  unride(ride: Ride) {
+    const g = (ride as Guest).car;
+    this.retire(g);
+    const i = this.guests.indexOf(g);
+    if (i >= 0) this.guests.splice(i, 1);
+  }
+
+  /** One step of a ride while nobody is watching the road (the time away from a hidden tab): it simply covers the ground. */
+  coast(ride: Ride, dt: number) {
+    const r = ride as Guest, g = r.car;
+    if (r.state === 'lost' || r.state === 'parked' || !r.go) return;
+    if (!g.leg.e.alive) { this.lose(g); return; }
+    r.state = 'road';
+    g.live = true;
+    this.release(g, 0);
+    for (let step = RIDE_SPEED * dt; step > 0;) {
+      const left = (g.next ? g.leg.e.len : r.to) - g.s;
+      if (step < left) { g.s += step; r.run += step; break; }
+      step -= Math.max(0, left); r.run += Math.max(0, left);
+      if (!g.next) { g.s = r.to; this.park(g); break; }
+      if (!g.next.e.alive) { this.lose(g); return; }
+      g.s = 0; g.leg = g.next; g.lane = this.laneOn(g, g.leg, g.lane); g.next = g.after.shift() ?? null; r.at++;
+    }
+    this.place(g, 0);
+    r.heading = g.heading;
+    r.speed = g.speed = r.state === 'road' ? RIDE_SPEED : 0;
+  }
+
+  private lose(g: Car) { g.ride!.state = 'lost'; g.speed = 0; this.retire(g); }
+  private park(g: Car) { g.ride!.state = 'parked'; g.speed = 0; this.retire(g); }
+
+  /** A ride's place in this step: standing at the curb (the rest steer round it), or in its lane with everyone else. */
+  private admit(g: Car) {
+    const r = g.ride!;
+    r.tick++;
+    g.type.length = r.length;
+    if (r.state === 'lost') return;
+    if (!g.leg.e.alive) { this.lose(g); return; }
+    if (r.state === 'curb' && r.go && this.clearToPull(g)) { r.state = 'road'; g.live = true; }
+    if (r.state === 'road') { this.list(g); return; }
+    if (r.through && r.state === 'parked') return;
+    const inner = (this.driveLeft ? -1 : 1) * curbOffset(g.leg.e, g.leg.dir, this.driveLeft, r.width, CURB_GAP) - r.width / 2;
+    this.parked.push({ car: g, e: g.leg.e, dir: g.leg.dir, s: g.s, length: r.length, inner });
+  }
+
+  /** May a car at the curb pull out now? Not into, or right in front of, a car in its lane. */
+  private clearToPull(g: Car) {
+    const list = this.lanes.get(key(g.leg, g.lane));
+    if (list) for (const o of list) {
+      const d = o.s - g.s, room = (o.type.length + g.type.length) / 2;
+      if (d < room + 6 && d > -(room + 8 + o.speed * 2.5)) return false;
+    }
+    // Near the start of its road: nor in front of a car about to turn onto it.
+    if (g.s < 30) for (const group of [this.cars, this.guests]) for (const o of group) {
+      if (o !== g && o.live && o.next && same(o.next, g.leg) && o.leg.e.len - o.s + g.s < (o.type.length + g.type.length) / 2 + 8 + o.speed * 2.5) return false;
+    }
+    // Already past the line of the junction ahead: only once the junction is its own.
+    const n = endNode(g.leg);
+    if (g.next && (n.signal || roadsAt(n) >= 3) && g.leg.e.len - g.s - junctionReach(n, g.leg.e) - g.type.length / 2 < 0 && !g.holds.some((h) => h.n === n)) return this.enter(g, 0, g.leg.e.len - g.s) === 0;
+    return true;
+  }
+
+  /** Where a ride is drawn: on its way (the swing to and from the curb included), facing the way it moves. */
+  private place(g: Car, dt: number) {
+    const at = this.target(g, this.tv), s = g.s;
+    g.s = Math.min(s + 1.2, g.leg.e.len);
+    const on = this.target(g, this.tv2);
+    g.s = s;
+    const dx = on.x - at.x, dz = on.z - at.z;
+    const want = dx * dx + dz * dz > 0.01 ? Math.atan2(dx, dz) : this.headingOf(g);
+    if (!dt || g.pos.distanceToSquared(at) > 400) { g.pos.copy(at); g.heading = want; return; }
+    g.pos.x = THREE.MathUtils.damp(g.pos.x, at.x, 6, dt);
+    g.pos.z = THREE.MathUtils.damp(g.pos.z, at.z, 6, dt);
+    g.pos.y = THREE.MathUtils.damp(g.pos.y, at.y, 10, dt);
+    const dh = want - g.heading;
+    g.heading += Math.atan2(Math.sin(dh), Math.cos(dh)) * Math.min(1, dt * 5);
+  }
+
   update(dt: number, player: THREE.Vector3) {
     this.time += dt;
-    const lanes = new Map<string, Car[]>();
-    const key = (l: Leg, lane: number) => `${l.e.id}:${l.dir}:${lane}`;
-    let bikes = 0;
+    this.frame++;
+    // A claim lasts only while its car is still at the line asking.
+    for (const [n, list] of this.claims) {
+      for (let i = list.length - 1; i >= 0; i--) {
+        const q = list[i];
+        if (q.car.live && q.seen >= this.frame - 1) continue;
+        list.splice(i, 1);
+        if (q.car.claim === q) q.car.claim = null;
+      }
+      if (!list.length) this.claims.delete(n);
+    }
+    const lanes = this.lanes;
+    lanes.clear();
+    const idle: Car[] = [];
+    let bikes = 0, on = 0, standing = 0;
     for (let i = 0; i < this.cars.length; i++) {
       const c = this.cars[i];
-      if (i >= this.budget || (c.type.id === 'bike' && bikes++ >= this.bikesWanted)) { c.live = false; continue; }
-      if (c.live && !c.leg.e.alive) c.live = false;
-      if (!c.live) { this.spawn(c, player, 50, 330); continue; }
-      const k = key(c.leg, c.lane);
-      let a = lanes.get(k); if (!a) lanes.set(k, (a = [])); a.push(c);
+      if (i >= this.budget || (c.type.id === 'bike' && bikes++ >= this.bikesWanted)) { if (c.live) this.retire(c); continue; }
+      if (c.live && !c.leg.e.alive) this.retire(c);
+      if (c.live) { this.list(c); on++; if (c.speed < 0.3) standing++; } else idle.push(c);
     }
+    // Streets that are filling up take fewer new cars, and none once they are full, until they flow again
+    // (a tight street grid holds fewer cars than a wide one).
+    this.crowd += ((on ? standing / on : 0) - this.crowd) * Math.min(1, dt / 5);
+    // (Never so few that the streets look empty: below a third of the usual number, cars come in whatever the queues.)
+    this.fill = this.crowd < PACKED - 0.2 || on < this.budget / 3 ? 24 : Math.min(24, this.fill + Math.max(0, PACKED - this.crowd) * 50 * dt);
+    this.parked.length = 0;
+    for (const g of this.guests) this.admit(g);
     for (const list of lanes.values()) list.sort((a, b) => a.s - b.s);
-    const tv = new THREE.Vector3();
+    // New cars come in a few at a time, each where there is room for it.
+    for (let i = 0; i < idle.length && this.fill >= 1; i++, this.fill--) this.spawn(idle[i], player, 50, 330);
+    // A car that is through a junction gives it up.
+    for (const [n, list] of this.boxes) {
+      for (let i = list.length - 1; i >= 0; i--) {
+        const h = list[i];
+        if (h.car.live && this.rest(h)) continue;
+        list.splice(i, 1);
+        const at = h.car.holds.indexOf(h);
+        if (at >= 0) h.car.holds.splice(at, 1);
+      }
+      if (!list.length) this.boxes.delete(n);
+    }
+    const tv = this.tv;
     for (const list of lanes.values()) {
       for (let i = 0; i < list.length; i++) {
         const c = list[i];
-        const len = c.leg.e.len;
+        if (!c.live) continue;
+        const len = c.leg.e.len, half = c.type.length / 2, ride = c.ride, bike = c.type.id === 'bike';
         let limit = c.max;
         if (c.leg.e.cls === 'minor' || c.leg.e.cls === 'service') limit = Math.min(limit, 9);
-        const ahead = list[i + 1];
-        let gap = Infinity;
-        if (ahead) gap = ahead.s - c.s - (ahead.type.length + c.type.length) / 2;
-        else if (c.next) {
-          const nl = lanes.get(key(c.next, Math.min(c.lane, lanesOf(c.next) - 1)));
-          if (nl?.length) gap = len - c.s + nl[0].s - (nl[0].type.length + c.type.length) / 2;
+        const toEnd = len - c.s;
+        // The next junction on its way: bends and plain joins before it are simply road.
+        const road = c.next && toEnd < 70 ? this.stretch(c, 0) : null;
+        // The car ahead: in this lane, or the last one into the lane this car is headed for.
+        let lead: Car | null = list[i + 1] ?? null, leadAt = 0, gap = Infinity;
+        if (lead) gap = lead.s - c.s - (lead.type.length + c.type.length) / 2;
+        else {
+          let far = toEnd, lane = c.lane;
+          for (let q = 1; far < 60; q++) {
+            const l = this.legAt(c, q);
+            if (!l) break;
+            lane = this.laneOn(c, l, lane);
+            const o = this.firstOn(l, lane, c);
+            if (o) { lead = o; leadAt = q; gap = far + o.s - (o.type.length + c.type.length) / 2; break; }
+            far += l.e.len;
+          }
         }
         if (gap < 20) limit = Math.min(limit, Math.max(0, (gap - 2.5) * 0.9));
-        const n: NNode = endNode(c.leg);
-        const toEnd = len - c.s;
-        if (n.signal && toEnd < 45) {
-          const st = signalState(n.phase, approachGroup(n, c.leg.e), this.time);
-          const stop = toEnd - (n.maxW / 2 + 3) - c.type.length / 2;
-          if ((st === 'r' || (st === 'y' && stop > 9)) && stop > -0.5) limit = Math.min(limit, Math.max(0, stop * 0.6));
-        } else if (n.edges.length >= 3 && toEnd < 16 && c.next && c.next.e !== c.leg.e) {
-          const a = this.travelTangent(c.leg, len - 0.1), b = this.travelTangent(c.next, 0.1);
-          if (a.x * b.x + a.z * b.z < 0.7) limit = Math.min(limit, 5.5);
+        if (c.next) {
+          const n = road?.gate ?? null, toNode = road ? road.len - c.s : 0;
+          if (n && road && toNode < 70) {
+            const j = road.last, inLeg = this.legAt(c, j)!, outLeg = this.legAt(c, j + 1)!;
+            // How far it is from standing at the junction's line.
+            const stop = toNode - junctionReach(n, inLeg.e) - half;
+            let mine = -1;
+            for (let h = 0; h < c.holds.length; h++) if (c.holds[h].n === n) { mine = h; break; }
+            let red = false;
+            if (n.signal && stop > -0.5 && !(mine >= 0 && c.holds[mine].linked)) {
+              const st = signalState(n.phase, approachGroup(n, inLeg.e), this.time);
+              red = st === 'r' || (st === 'y' && stop > 9);
+            }
+            if (red && mine >= 0) { this.release(c, mine); mine = -1; }
+            if (mine < 0) {
+              // It asks for the junction once it is near enough that it would otherwise have to brake, and never past a car that is still waiting for it.
+              let go = !red && stop < Math.max(6, c.speed / 0.6 + 2) && !(lead && leadAt <= j && !lead.holds.some((h) => h.n === n));
+              if (go) {
+                const answer = this.enter(c, j, toNode);
+                go = answer === 0;
+                if (go) { c.wait = 0; this.unclaim(c); }
+                else if (c.speed < 0.5 && stop < 3 && (c.wait += dt) > CLAIM_AFTER) {
+                  // Kept waiting at the line: it is next. By crossing cars: nobody new goes across its way.
+                  // For room on the road beyond: nobody who came later takes that room first.
+                  const at = answer === 2 && this.full ? this.full : null, node = at ? at.n : n;
+                  let q = c.claim;
+                  if (q && this.time - q.since > CLAIM_FOR && !q.out) {
+                    // It had its turn for a long while and could not take it: others go first for a moment.
+                    this.unclaim(c);
+                    c.wait = 0;
+                  } else {
+                    if (!q || q.n !== node || (q.out ? !at || !same(q.out, at.out) || q.lane !== at.lane : !!at)) {
+                      const since = q ? q.since : this.time - c.wait;
+                      this.unclaim(c);
+                      q = c.claim = { car: c, n: node, since, seen: 0, pts: this.asked, out: at ? at.out : null, lane: at ? at.lane : 0 };
+                      const waiting = this.claims.get(node);
+                      if (waiting) waiting.push(q); else this.claims.set(node, [q]);
+                    }
+                    q.seen = this.frame;
+                    q.pts = this.asked;
+                  }
+                }
+                if (answer !== 2) c.stuck = 0;
+                else if ((c.stuck += dt) > 8 && !ride) {
+                  // No room where it meant to go, for a long while: it goes another way.
+                  if (j === 0) { c.next = this.choose(c.leg, bike); c.after.length = 0; } else c.after.length = j - 1;
+                  c.stuck = 3;
+                }
+              }
+              if (!go) limit = Math.min(limit, Math.max(0, stop * 0.6));
+            }
+            // Slow for the corner.
+            if (j > 0 && toNode < 16 && outLeg.e !== inLeg.e) {
+              const a = this.travelTangent(inLeg, inLeg.e.len - 0.1), b = this.travelTangent(outLeg, 0.1);
+              if (a.x * b.x + a.z * b.z < 0.7) limit = Math.min(limit, 5.5);
+            }
+          }
+          const next = c.next, n0: NNode = endNode(c.leg);
+          if (next && next.e === c.leg.e) {
+            // Turning right round at a dead end.
+            if (toEnd < 12) limit = Math.min(limit, 4);
+          } else if (next && n0.edges.length >= 3 && toEnd < 16) {
+            const a = this.travelTangent(c.leg, len - 0.1), b = this.travelTangent(next, 0.1);
+            if (a.x * b.x + a.z * b.z < 0.7) limit = Math.min(limit, 5.5);
+          }
+        } else if (ride) {
+          // The end of its way: it eases in to the curb.
+          if (!ride.through) limit = Math.min(limit, Math.sqrt(4.8 * Math.max(0, ride.to - c.s)) + 0.25);
+        } else {
+          // Nowhere to go on from here: it rolls to the end of its road (to the line, where that is a junction) and leaves the road there.
+          const n0 = endNode(c.leg), left = toEnd - (n0.signal || roadsAt(n0) >= 3 ? junctionReach(n0, c.leg.e) + half : 0);
+          if (left < 0.4) { this.retire(c); continue; }
+          if (left < 12) limit = Math.min(limit, Math.max(1.2, left * 0.5));
         }
-        if (!c.next && toEnd < 12) limit = Math.min(limit, toEnd * 0.5);
         this.target(c, tv);
         const fx = Math.sin(c.heading), fz = Math.cos(c.heading);
         const dx = player.x - tv.x, dz = player.z - tv.z;
         const fwd = dx * fx + dz * fz, side = Math.abs(dx * fz - dz * fx);
-        if (fwd > 0 && fwd < 12 + c.type.length / 2 && side < 1.8 && Math.abs(player.y - tv.y) < 2) limit = Math.min(limit, Math.max(0, fwd - c.type.length / 2 - 2));
-        const accel = limit > c.speed ? 3 : 9;
+        if (this.afoot && fwd > 0 && fwd < 12 + c.type.length / 2 && side < 1.8 && Math.abs(player.y - tv.y) < 2) limit = Math.min(limit, Math.max(0, fwd - c.type.length / 2 - 2));
+        const accel = limit > c.speed ? (ride ? 2.7 : 3) : 9;
         c.speed += THREE.MathUtils.clamp(limit - c.speed, -accel * dt, accel * dt);
-        c.s += c.speed * dt;
+        if (c.speed > 0.3) c.idle = 0;
+        else if ((c.idle += dt) > GIVE_UP && !ride) { this.retire(c); continue; }
+        const step = c.speed * dt;
+        c.s += step;
+        if (ride) {
+          ride.run += step;
+          if (!c.next && c.s >= ride.to - 0.12) { c.s = ride.to; this.park(c); continue; }
+        }
         if (c.s >= len) {
-          if (!c.next || !c.next.e.alive) { c.live = false; continue; }
+          const to = c.next;
+          if (!to || !to.e.alive) { if (ride) this.lose(c); else this.retire(c); continue; }
+          // Leaving a road out of a junction: its tail may still be in the junction behind.
+          for (const h of c.holds) { if (h.past > 0) h.past += len; else if (same(c.leg, h.outLeg)) h.past = len; }
           c.s -= len;
-          c.leg = c.next;
-          c.lane = c.type.id === 'bike' ? lanesOf(c.leg) - 1 : Math.min(c.lane, lanesOf(c.leg) - 1);
-          c.next = this.choose(c.leg, c.type.id === 'bike');
+          c.leg = to;
+          c.wait = 0;
+          c.lane = this.laneOn(c, to, c.lane);
+          c.next = c.after.shift() ?? (ride ? null : this.choose(to, bike));
+          if (ride) ride.at++;
         }
       }
     }
@@ -325,6 +913,13 @@ export class EarthTraffic {
           lights.push(c.pos.x + fx * a, c.pos.y + 1.1, c.pos.z + fz * a, 13, 0.95 * headK, 0.93 * headK, 0.85 * headK);
         }
       }
+    }
+    for (const g of this.guests) {
+      const r = g.ride!;
+      if (r.state === 'lost') continue;
+      this.place(g, r.state === 'road' ? dt : 0);
+      r.heading = g.heading;
+      r.speed = g.speed;
     }
     for (const id of this.bodies.keys()) {
       const b = this.bodies.get(id)!, li = this.lights.get(id)!;

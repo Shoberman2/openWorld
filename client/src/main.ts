@@ -1718,6 +1718,8 @@ async function start(where: CityId | GeoPlace) {
       if (overlook) overlook.ceiling = engine.atmo.clouds.base - 90;
       nowBar?.update();
       dayNight.update(dt, center);
+      // From the map there is nobody standing at the middle of the view for the cars to stop for.
+      if (earth) earth.traffic.afoot = !isOverhead;
       place.update(dt, time, center);
       // From above, the sun's shadows cover everything in view: towers shade their neighbors, and the city has depth.
       if (isOverhead) dayNight.shadowReach = THREE.MathUtils.clamp(overlook!.distance * .85, 150, 1100);
