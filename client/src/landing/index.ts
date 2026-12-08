@@ -1,5 +1,5 @@
 import { signInWithGitHub } from '../githubLogin.ts';
-import { REPO_URL } from '../demo.ts';
+import { DEMO, REPO_URL } from '../demo.ts';
 import type { CityId, GeoPlace, Me, Repo } from '../../../shared/types.ts';
 import { api, track } from '../api.ts';
 import { esc } from '../interact.ts';
@@ -7,6 +7,7 @@ import { CITY_CHOICES, choiceFor, type CityChoice } from './cities.ts';
 import type { TileReq, TileRes } from '../ui/tilemap.worker.ts';
 import { armResume, loadPostcard, loadSession, sessionAgo } from '../session.ts';
 import { openSettings } from '../ui/settings.ts';
+import { onPrefs, prefs } from '../prefs.ts';
 import './landing.css';
 
 const WORLD_KEY = 'openworld.place';
@@ -26,76 +27,128 @@ function lastStart(): GeoPlace {
 /** The city a start belongs to, by name: "New York City" for Times Square. */
 const cityOf = (p: GeoPlace) => choiceFor(p)?.name ?? p.name;
 
-const ICON = {
-  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>',
-  arrow: '<path d="M5 12h14M13 6l6 6-6 6"/>',
-  gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
-};
-const icon = (k: keyof typeof ICON) => `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[k]}</svg>`;
+const DEMO_URL = 'https://openworld-phi.vercel.app';
+const MAC_URL = `${REPO_URL}/releases/latest`;
+const doc = (path: string) => `${REPO_URL}/blob/main/${path}`;
+const guide = (anchor: string) => `${REPO_URL}#${anchor}`;
 
-const STEPS = [
-  ['Your work becomes a place', 'Every repo is a real building. CI, pull requests and issues show up on it live.'],
-  ['Every agent lives here', 'Claude, Codex, Gemini, Grok or any model through OpenCode take tasks at the desks, on your own keys. Work from Copilot and other agents shows up in the building it changed.'],
-  ['Step in and steer', 'Hand off a task, answer a question, review the diff and ship, from the lobby or the chat bar.'],
+/** One idea each: a statement, a line or two, then a picture of the app doing it. */
+const SAYS: { id?: string; title: string; body: string; said?: string[]; img: string; tall?: number; alt: string }[] = [
+  {
+    id: 'lp-how', title: 'Every Chat Is An Agent With A Desk',
+    body: 'Start a chat and someone takes a taxi to work. The chat\u2019s title is the name on the map, so you can see who is doing what from across the city.',
+    img: 'agents', alt: 'The city from above. Each working chat is named over the street its agent is on, and the list in the corner shows who is on the way.',
+  },
+  {
+    title: 'One Chairman Runs The Room',
+    body: 'He knows what every other chat is working on. Ask him from the bar at the top, or walk into his boardroom and ask him there.',
+    img: 'chairman', alt: 'The Chairman at a wooden desk in a candlelit boardroom lined with books.',
+  },
+  {
+    title: 'Say It And The City Does It',
+    body: 'Press Speak and talk. Your voice is turned into words on your computer.',
+    said: ['Make it night.', 'Let it snow.', 'Go to Storefront.', 'Visit the Chairman.'],
+    img: 'voice', alt: 'A street corner at night with snow falling, after asking for night and snow aloud.',
+  },
+  {
+    title: 'Your Models, Your Keys, Your Machine',
+    body: 'Claude, Codex, Gemini, Grok or a local model, on the login you already pay for. Each agent wears the colors of the model doing the work.',
+    img: 'models', tall: 874, alt: 'Five agents side by side on a street, each in the colors and mark of the model it runs on.',
+  },
+];
+
+/** Asked for real, answered from the README. */
+const QUESTIONS: [string, string][] = [
+  ['Is it free?', 'Yes. OpenWorld HQ is open source under the MIT license. You bring your own Claude, Codex, Gemini or Grok login, an API key or a local model, and pay them as you already do.'],
+  ['Do I need GitHub?', 'No. The city starts out filled with famous open-source projects you can walk into. Connect GitHub and your own repositories move in as buildings, with their pull requests, issues and CI.'],
+  ['Where do my chats and keys go?', 'They stay on your computer, in a folder of your own. A key is sent only to the service it belongs to, and your GitHub token only talks to GitHub.'],
+  ['What does the microphone hear?', 'Speech is turned into words on your computer. A command changes the city and goes nowhere else. Only what you say to the Chairman or into a chat is sent to your model, like anything you type.'],
+  ['Does it run on Windows or Linux?', 'The download is for Mac. On Linux and Windows (WSL) it runs from a terminal with one command: npx openworld-hq.'],
+  ['What is the web demo missing?', 'The chat. In a browser you can explore the city, change the time and the weather and talk to it. Your own agents work in the Mac app, or when you run it yourself.'],
+];
+
+const FOOT: [string, [string, string][]][] = [
+  ['Product', [['Download for Mac', MAC_URL], ['Web demo', DEMO_URL], ['Releases', `${REPO_URL}/releases`]]],
+  ['Guides', [['Quick start', guide('quick-start')], ['Connect your AI', guide('connect-your-ai')], ['Talk to the city', guide('talk-to-the-city')], ['Controls', guide('controls')], ['Make it yours', doc('docs/make-it-yours.md')]]],
+  ['Project', [['GitHub', REPO_URL], ['Issues', `${REPO_URL}/issues`], ['Contributing', doc('CONTRIBUTING.md')], ['Security', doc('SECURITY.md')]]],
+  ['Legal', [['License', doc('LICENSE')], ['Third-party notices', doc('NOTICE')], ['Credits', guide('credits')]]],
 ];
 
 export function installLanding(opts: { onStart: (where: CityId | GeoPlace) => void; onInbox?: () => void }) {
   const root = document.getElementById('title')!;
   root.classList.add('landing');
+  const theme = () => { root.dataset.theme = prefs.chatTheme === 'dark' ? 'dark' : 'light'; };
+  theme();
+  onPrefs(theme);
   let me: Me | null = null;
   let cards: { stop(): void } | null = null;
 
   root.innerHTML = `
-  <nav class="lp-nav">
-    <a class="lp-brand" href="#lp-top"><span class="lp-mark">OW</span><span>OpenWorld HQ</span></a>
-    <a class="lp-navlink" href="#lp-places">Cities</a>
-    <a class="lp-navlink lp-navset" href="#" id="lp-nav-settings">${icon('gear')}<span>Settings</span></a>
-    ${opts.onInbox ? '<a class="lp-navlink lp-navset" href="#" id="lp-inbox"><span>Agent control</span></a>' : ''}
+  <nav class="lp-nav" aria-label="Main">
+    <a class="lp-brand" href="#lp-top">OpenWorld HQ</a>
+    <div class="lp-links" id="lp-links">
+      <a href="#lp-how">How it works</a>
+      <a href="#lp-places">Cities</a>
+      <a href="#lp-faq">Questions</a>
+      <a href="#" id="lp-nav-settings">Settings</a>
+      ${opts.onInbox ? '<a href="#" id="lp-inbox">Agent control</a>' : ''}
+    </div>
     <div id="gh-status" class="lp-gh">Connecting to GitHub…</div>
+    <button type="button" class="lp-pill lp-solid lp-sm" id="lp-nav-go" disabled></button>
+    <button type="button" class="lp-pill lp-ghost lp-sm lp-menu" id="lp-menu" aria-expanded="false" aria-controls="lp-links">Menu</button>
   </nav>
 
   <header class="lp-hero" id="lp-top">
     <picture class="lp-hero-img">
-      <source media="(max-width: 700px)" srcset="/landing/hero-sm.webp">
-      <img src="/landing/hero.webp" alt="The OpenWorld site engineer in a hard hat in an HQ lobby, beside a shelf of pull-request parcels and the reception desk" fetchpriority="high">
+      <source media="(max-width: 700px)" srcset="/landing/city-sm.webp">
+      <img src="/landing/city.webp" alt="The whole island city from above at midday, with a few towers downtown and the sea around it" fetchpriority="high">
     </picture>
     <div class="lp-hero-copy">
-      <p class="lp-eyebrow">An interactive virtual workspace</p>
-      <h1>Walk into your work.</h1>
-      <p class="lp-lede">A living world where your work and your AI agents actually live. Your repos are real buildings, with Claude, Codex and every other agent working inside. Watch the work happen, hand off tasks and ship without leaving.</p>
+      <h1>Watch Your AI Team Work</h1>
+      <p class="lp-lede">Every chat is an agent with a desk, in a city you can leave on your screen.</p>
       <div class="lp-cta">
-        <button id="lp-resume" class="lp-play hidden" disabled><span class="lp-two"><span>Continue where you left off</span><small id="lp-resume-sub"></small></span>${icon('arrow')}</button>
-        <button id="play" class="lp-play" disabled><span id="play-label">Enter New York</span>${icon('arrow')}</button>
-        <a class="lp-ghost" href="#lp-places">Choose a city</a>
+        <button type="button" id="lp-resume" class="lp-pill lp-solid hidden" disabled>Continue where you left off</button>
+        <button type="button" id="play" class="lp-pill lp-solid" disabled><span id="play-label">Enter Default City</span></button>
+        ${DEMO
+          ? `<a class="lp-pill lp-ghost" href="${MAC_URL}" target="_blank" rel="noopener">Download for Mac</a>`
+          : '<a class="lp-pill lp-ghost" id="lp-choose" href="#lp-places">Choose a city</a>'}
       </div>
-      <div id="gh-login" class="lp-ghlogin hidden">
-        <button id="gh-login-btn" class="lp-ghost" type="button">Sign in with GitHub</button>
-        <p id="gh-login-code" class="lp-repos" aria-live="polite"></p>
-      </div>
-      <form id="token-form" class="lp-token hidden">
-        <input id="token-input" type="password" placeholder="Paste a GitHub token (repo scope)" autocomplete="off" />
-        <button type="submit">Connect</button>
-      </form>
-      <p id="lp-repos" class="lp-repos"></p>
-      <p id="lp-showcase" class="lp-repos lp-showcase hidden"></p>
-      <div id="lp-setup" class="lp-setup hidden" aria-label="Set up">
-        <b>Set up in two steps</b>
-        <ol>
-          <li id="lp-setup-gh"><span class="lp-tick"></span><span><b>Connect GitHub</b><small>Run <code>gh auth login</code>, or paste a token above.</small></span></li>
-          <li id="lp-setup-agent"><span class="lp-tick"></span><span><b>Add an agent</b><small>Claude Code, Codex, Gemini, Grok or OpenCode, with your own login or API key.</small></span><button type="button" id="lp-setup-open">Add agent</button></li>
-        </ol>
-      </div>
+      <p id="lp-resume-sub" class="lp-fine"></p>
     </div>
   </header>
 
-  <ol class="lp-steps">${STEPS.map(([t, b], i) => `
-    <li><span class="lp-n">${i + 1}</span><div><b>${esc(t)}</b><p>${esc(b)}</p></div></li>`).join('')}
-  </ol>
+  <section class="lp-status" id="lp-status" aria-label="Your setup">
+    <div id="gh-login" class="lp-ghlogin hidden">
+      <button id="gh-login-btn" class="lp-pill lp-ghost" type="button">Sign in with GitHub</button>
+      <p id="gh-login-code" class="lp-repos" aria-live="polite"></p>
+    </div>
+    <form id="token-form" class="lp-token hidden">
+      <input id="token-input" type="password" placeholder="Paste a GitHub token (repo scope)" autocomplete="off" aria-label="GitHub token" />
+      <button type="submit">Connect</button>
+    </form>
+    <p id="lp-repos" class="lp-repos"></p>
+    <p id="lp-showcase" class="lp-repos lp-showcase hidden"></p>
+    <div id="lp-setup" class="lp-setup hidden" aria-label="Set up">
+      <b>Finish setting up</b>
+      <ul>
+        <li id="lp-setup-gh"><span class="lp-tick"></span><span><b>Connect GitHub</b><small>Run <code>gh auth login</code>, or paste a token above.</small></span></li>
+        <li id="lp-setup-agent"><span class="lp-tick"></span><span><b>Add an agent</b><small>Claude Code, Codex, Gemini, Grok or OpenCode, with your own login or API key.</small></span><button type="button" id="lp-setup-open" class="lp-pill lp-ghost lp-sm">Add agent</button></li>
+      </ul>
+    </div>
+  </section>
+
+  ${SAYS.map((x) => `
+  <section class="lp-section"${x.id ? ` id="${x.id}"` : ''}>
+    <div class="lp-say">
+      <h2>${esc(x.title)}</h2>
+      <p>${esc(x.body)}</p>
+      ${x.said ? `<p class="lp-said">${x.said.map((w) => `<span>${esc(w)}</span>`).join('')}</p>` : ''}
+    </div>
+    <div class="lp-frame"><img src="/landing/${x.img}.webp" width="2000" height="${x.tall ?? 1250}" alt="${esc(x.alt)}" loading="lazy" decoding="async"></div>
+  </section>`).join('')}
 
   <section class="lp-section" id="lp-places">
-    <div class="lp-head">
-      <div><h2>Choose Your City</h2><p>Four places to work from. Your projects become its buildings, and your agents live and work there.</p></div>
-    </div>
+    <div class="lp-say"><h2>Choose Your City</h2><p>Four places to work from. Your projects become its buildings, and your agents live and work there.</p></div>
     <div class="lp-cities" id="lp-cities">${CITY_CHOICES.map((c) => `
       <button type="button" class="lp-city" data-city="${c.id}">
         <canvas width="8" height="6" aria-hidden="true"></canvas>
@@ -105,9 +158,27 @@ export function installLanding(opts: { onStart: (where: CityId | GeoPlace) => vo
     </div>
   </section>
 
+  <section class="lp-section" id="lp-faq">
+    <div class="lp-say"><h2>Questions</h2></div>
+    <div class="lp-faq">${QUESTIONS.map(([q, a]) => `
+      <details><summary>${esc(q)}</summary><p>${esc(a)}</p></details>`).join('')}
+    </div>
+    <script type="application/ld+json">${JSON.stringify({ '@context': 'https://schema.org', '@type': 'FAQPage', mainEntity: QUESTIONS.map(([q, a]) => ({ '@type': 'Question', name: q, acceptedAnswer: { '@type': 'Answer', text: a } })) }).replace(/</g, '\\u003c')}</script>
+  </section>
+
+  <section class="lp-band">
+    <img src="/landing/boardroom.webp" alt="" loading="lazy" decoding="async">
+    <h2>Open The City And Leave It On</h2>
+    <p>It keeps working while you do.</p>
+    <div class="lp-cta"><button type="button" class="lp-pill lp-solid" id="lp-band-go" disabled></button></div>
+  </section>
+
   <footer class="lp-foot">
-    <p>Runs on your machine. Your GitHub token only talks to GitHub.</p>
-    <p class="lp-attr">Map data © OpenStreetMap contributors, © OpenMapTiles · Terrain © Mapterhorn, Copernicus · Imagery Sentinel-2 cloudless 2016 by EOX (CC BY 4.0) · Weather Open-Meteo</p>
+    <div class="lp-cols">${FOOT.map(([head, links]) => `
+      <div><h3>${head}</h3>${links.map(([label, url]) => `<a href="${url}" target="_blank" rel="noopener">${label}</a>`).join('')}</div>`).join('')}
+    </div>
+    <p class="lp-attr">Map data © OpenStreetMap contributors, © OpenMapTiles · Terrain © Mapterhorn, Copernicus · Imagery Sentinel-2 cloudless 2016 by EOX (CC BY 4.0) · Weather Open-Meteo. The marks of AI companies drawn on the agents are trademarks of their owners and only say which model is working.</p>
+    <p class="lp-legal"><b>OpenWorld HQ</b>© 2026 OpenWorld contributors</p>
   </footer>`;
 
   const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -115,14 +186,24 @@ export function installLanding(opts: { onStart: (where: CityId | GeoPlace) => vo
   // In-page links scroll the landing (it is its own scroll container), not the window.
   root.querySelectorAll<HTMLAnchorElement>('a[href^="#lp-"]').forEach((a) => a.addEventListener('click', (e) => {
     e.preventDefault();
-    document.querySelector(a.getAttribute('href')!)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    document.querySelector(a.getAttribute('href')!)?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
   }));
   $('lp-nav-settings').addEventListener('click', (e) => { e.preventDefault(); openSettings(); });
+  // On a phone the links live in a sheet under the bar: it closes on a link, on Escape and on the button.
+  const nav = root.querySelector<HTMLElement>('.lp-nav')!;
+  const menu = $<HTMLButtonElement>('lp-menu');
+  const setMenu = (open: boolean) => {
+    nav.classList.toggle('open', open);
+    menu.setAttribute('aria-expanded', String(open));
+    menu.textContent = open ? 'Close' : 'Menu';
+  };
+  menu.addEventListener('click', () => setMenu(!nav.classList.contains('open')));
+  $('lp-links').addEventListener('click', (e) => { if ((e.target as HTMLElement).closest('a')) setMenu(false); });
+  root.addEventListener('keydown', (e) => { if (e.key === 'Escape' && nav.classList.contains('open')) { setMenu(false); menu.focus(); } });
   $('lp-setup-open').addEventListener('click', () => {
     // Re-check when Settings closes, so the card ticks off the step right away.
     openSettings('agents').onClose(() => void connect());
   });
-  const nav = root.querySelector('.lp-nav')!;
   root.addEventListener('scroll', () => nav.classList.toggle('solid', root.scrollTop > 24), { passive: true });
 
   // No GitHub yet is fine: the world works without it, and your repos move in once you connect.
@@ -142,13 +223,20 @@ export function installLanding(opts: { onStart: (where: CityId | GeoPlace) => vo
   if (new URLSearchParams(location.search).get('repo')) setTimeout(() => go(first), 0);
   // A saved session: continuing is the main button; the start place becomes "Start fresh".
   const saved = loadSession();
+  const resume = () => { if (!saved) return; if (me?.connected) armResume(saved); go(saved.start); };
   if (saved) {
+    root.classList.add('resume');
     $('lp-resume').classList.remove('hidden');
     $('lp-resume-sub').textContent = `${saved.label} · ${sessionAgo(saved)}`;
-    $('play').classList.replace('lp-play', 'lp-ghost');
+    $('play').classList.replace('lp-solid', 'lp-ghost');
     $('play-label').textContent = `Start fresh in ${cityOf(first)}`;
-    root.querySelector('.lp-cta > a.lp-ghost')!.remove();
-    $('lp-resume').addEventListener('click', () => { if (me?.connected) armResume(saved); go(saved.start); });
+    root.querySelector('.lp-hero .lp-cta > a')!.remove();
+    $('lp-resume').addEventListener('click', resume);
+  }
+  // The bar at the top and the band at the bottom repeat the main button, in the same words.
+  for (const id of ['lp-nav-go', 'lp-band-go']) {
+    $(id).textContent = saved ? 'Continue where you left off' : `Enter ${cityOf(first)}`;
+    $(id).addEventListener('click', saved ? resume : () => go(first));
   }
   // Once you've played, the hero is your own world: the last frame you saw. New visitors get the standard one.
   const card = loadPostcard();
@@ -174,14 +262,13 @@ export function installLanding(opts: { onStart: (where: CityId | GeoPlace) => vo
 
   // ---- GitHub
   const connect = async () => {
-    const status = $('gh-status'), form = $('token-form'), play = $('play') as HTMLButtonElement;
+    const status = $('gh-status'), form = $('token-form');
     try { me = await api.me(); } catch {
       status.innerHTML = '<span class="dot bad"></span>Server not running';
       $('lp-repos').innerHTML = 'Start the local server with <code>npm start</code>, then reload.';
       return;
     }
-    play.disabled = false;
-    ($('lp-resume') as HTMLButtonElement).disabled = false;
+    for (const id of ['play', 'lp-resume', 'lp-nav-go', 'lp-band-go']) $<HTMLButtonElement>(id).disabled = false;
     if (me.demo) {
       // The website: nothing to connect here. Say what the city holds and how to get your own.
       status.innerHTML = '<span class="dot"></span>Web demo';
