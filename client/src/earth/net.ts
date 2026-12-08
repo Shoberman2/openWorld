@@ -20,6 +20,15 @@ export interface NEdge {
   alive: boolean;
 }
 
+/** A car's way along the roads: each road and the direction along it, where on the first it starts and where on the last it stops (meters, the way it travels). */
+export interface Way {
+  steps: { e: NEdge; dir: 1 | -1 }[];
+  from: number;
+  to: number;
+  /** It does not stop at the end: it drives on in its lane (a taxi leaving). */
+  through?: boolean;
+}
+
 export class RoadNet {
   nodes = new Map<string, NNode>();
   private byOwner = new Map<string, NEdge[]>();
@@ -128,6 +137,77 @@ export function along(e: NEdge, s: number, out: { x: number; z: number; y: numbe
   out.y = e.ys[k - 1] + (e.ys[k] - e.ys[k - 1]) * f;
   out.tx = (bx - ax) / l; out.tz = (bz - az) / l;
   return out;
+}
+
+/**
+ * How far to the right of a road's middle line (seen the way it travels) one of its lanes runs: the one rule
+ * every car on the road follows. Lane 0 is beside the middle on a two-way road, and the leftmost on a one-way.
+ */
+export function laneOffset(e: NEdge, dir: 1 | -1, lane: number, driveLeft: boolean) {
+  const lanes = dir > 0 ? e.lanesF : e.lanesB;
+  const laneW = Math.min(3.3, e.width / Math.max(1, e.lanesF + e.lanesB));
+  if (e.lanesB === 0 || e.lanesF === 0) return (lane - (lanes - 1) / 2) * laneW;
+  return (driveLeft ? -1 : 1) * laneW * (lane + 0.5);
+}
+
+/** The lane beside the curb a car pulls over to: the nearside one for the country. */
+export function curbLane(e: NEdge, dir: 1 | -1, driveLeft: boolean) {
+  const lanes = Math.max(1, dir > 0 ? e.lanesF : e.lanesB);
+  return driveLeft && (e.lanesB === 0 || e.lanesF === 0) ? 0 : lanes - 1;
+}
+
+/** Where a car `width` wide stands when it is pulled over to that curb (measured like `laneOffset`), `gap` from the road's edge. */
+export function curbOffset(e: NEdge, dir: 1 | -1, driveLeft: boolean, width: number, gap: number) {
+  const side = driveLeft ? -1 : 1;
+  const lane = laneOffset(e, dir, curbLane(e, dir, driveLeft), driveLeft);
+  return side * Math.max(side * lane, e.width / 2 - width / 2 - gap);
+}
+
+/** How many roads a car can take meet here. */
+export function roadsAt(n: NNode) {
+  let count = 0;
+  for (const e of n.edges) if (e.alive && e.drive && e.lanesF + e.lanesB > 0) count++;
+  return count;
+}
+
+/** A junction's reach along each road into it: cars wait this far back from its middle. */
+/** The farthest back a stop line is ever put. (At 16 m, cars on roads that split at a sharp angle still ran into each other.) */
+const REACH_MAX = 30;
+const reaches = new WeakMap<NEdge, number[]>();
+const reachP = { x: 0, z: 0, y: 0, tx: 0, tz: 0 }, reachQ = { x: 0, z: 0, y: 0, tx: 0, tz: 0 };
+
+/**
+ * How far back from a junction's middle a car on road `e` stops (its nose at the line). Normally the
+ * junction's half width and a little; further where another road leaves the junction so nearly
+ * alongside this one that the two are still in each other's way there.
+ */
+export function junctionReach(n: NNode, e?: NEdge): number {
+  const base = n.maxW / 2 + 3;
+  if (!e || n.edges.length < 3) return base;
+  let r = reaches.get(e);
+  if (!r) reaches.set(e, (r = [0, -1, 0, -1]));
+  const i = e.a === n ? 0 : 2;
+  if (r[i + 1] !== n.edges.length) {
+    r[i + 1] = n.edges.length;
+    const far = Math.min(REACH_MAX, e.len / 2);
+    let d = base;
+    for (; d < far; d += 2) {
+      along(e, i ? e.len - d : d, reachP);
+      let clear = true;
+      for (const o of n.edges) {
+        if (o === e || !o.drive || !o.alive || o.lanesF + o.lanesB <= 0) continue;
+        const need = Math.min((e.width + o.width) / 2 - 0.9, base - 0.5), top = Math.min(o.len, d + 4);
+        for (let q = 0; q <= top && clear; q += 1.5) {
+          along(o, o.a === n ? q : o.len - q, reachQ);
+          if (Math.hypot(reachP.x - reachQ.x, reachP.z - reachQ.z) < need) clear = false;
+        }
+        if (!clear) break;
+      }
+      if (clear) break;
+    }
+    r[i] = Math.max(base, Math.min(d, far));
+  }
+  return r[i];
 }
 
 export function leaving(e: NEdge, n: NNode) {

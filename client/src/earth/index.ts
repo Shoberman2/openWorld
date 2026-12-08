@@ -50,6 +50,8 @@ export interface EarthApi {
   /** Give newly seen projects a free building near home without moving existing projects. */
   addProjectSites(repos: Repo[]): Promise<EarthSite[]>;
   roadNetwork(): RoadNet;
+  /** The cars on the road: what the agents' own cars and taxis give way to, and are given way by. */
+  traffic: EarthTraffic;
   apartmentSites(): AgentApartment[];
   apartmentEntrance(id: number): BuildingHit | null;
   meetupSpots(center: THREE.Vector3, radius: number): OutdoorMeetup[];
@@ -451,6 +453,7 @@ export async function buildEarthPlace(place: GeoPlace, repos: Repo[], say: (m: s
       return additions;
     },
     roadNetwork: () => chunks.net,
+    traffic,
     apartmentSites() {
       if (!atHome) return [];
       if (!apartmentHosts.length) {
