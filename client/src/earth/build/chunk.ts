@@ -264,6 +264,8 @@ export async function buildChunk(job: ChunkJob): Promise<{ out: ChunkOut; transf
     const hTag = Math.max(3, num(f.props.render_height, 8));
     const minH = Math.max(0, num(f.props.render_min_height, 0));
     const colourTag = str(f.props.colour);
+    // A roof color of its own: only a city that paints its roofs says so (the Default City does; the real map has none).
+    const roofTag = str(f.props.roof_colour);
     f.polys.forEach((poly, pi) => {
       let outer = poly[0], holes = poly.slice(1);
       let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
@@ -308,10 +310,11 @@ export async function buildChunk(job: ChunkJob): Promise<{ out: ChunkOut; transf
       const pal = glass ? (eastGlass(job.country, latAt(cz), lonAt(cx)) ?? reg.glass) : style === STYLE.generic ? reg.walls : sty.walls; // ---- East US: Miami / Toronto glass
       const tagged = colourTag ? taggedColor(colourTag) : null;
       const wall = tint ?? (!glass && known < 0 && tagged !== null && seed < 0.8 ? tagged : pal[Math.floor(hash01(key + 3) * pal.length)]);
-      const roof = glass ? 0x9aa4ad : west?.roof(sty.name, hash01(key + 5)) ?? reg.roofs[Math.floor(hash01(key + 5) * reg.roofs.length)];
+      const roofTagged = roofTag ? taggedColor(roofTag) : null;
+      const roof = roofTagged ?? (glass ? 0x9aa4ad : west?.roof(sty.name, hash01(key + 5)) ?? reg.roofs[Math.floor(hash01(key + 5) * reg.roofs.length)]);
       // Flat roofs: the region's mix of roofing where it has one (a city from above is not one gray), else one color in three shades.
       const flatHere = eastFlatRoof(job.country, latAt(cz), lonAt(cx));
-      const flat = flatHere === null && reg.flats && !glass
+      const flat = roofTagged !== null ? roofTagged : flatHere === null && reg.flats && !glass
         ? reg.flats[Math.floor(hash01(key + 7) * reg.flats.length) % reg.flats.length]
         : (flatHere ?? reg.flat ?? 0xc9c6bf) - Math.floor(hash01(key + 7) * 3) * 0x060606;
       const y0 = minH > 0.5 ? gmin + minH : gmin - 1.6;

@@ -376,6 +376,8 @@ export class Engine {
 const OVERCAST = new THREE.Color(), STORMY = new THREE.Color();
 const SNOWY = new THREE.Color(0xdfe3e8), DUSTY = new THREE.Color(0xc9a878), FLASH = new THREE.Color(0xe6ecff);
 const HAZE = new THREE.Color(), _grey = new THREE.Color();
+/** The sky's light on a clear night seen from the map: moonlit blue. */
+const MOONLIT = new THREE.Color(0x8ea4e6);
 const dayOfYear = (d: Date) => Math.floor((Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) - Date.UTC(d.getFullYear(), 0, 0)) / 86400000);
 /** Scene haze relative to the place's fog density: thick enough that the skyline fades into the sky's color, as in the game this is styled after. */
 const FOG_K = 0.62;
@@ -415,6 +417,12 @@ export class DayNight {
   lat = 40;
   /** Force an aurora tonight regardless of the odds. */
   auroraAlways = false;
+  /**
+   * Seen from above (the city map: 0..1 as the camera rises out of the street), dusk and night are a clear blue hour:
+   * the moon stands higher and brighter and the sky gives more light, so the city keeps its shapes and its colors
+   * under its lamps. Down in the street the night stays the night.
+   */
+  mapLift = 0;
   /** How misty mornings are (0 never, 1 a ground fog most calm mornings). */
   mist = 1;
   private lapse = false;
@@ -628,8 +636,9 @@ export class DayNight {
       this.sun.intensity = 3.4 * (0.72 + 0.28 * day);
     } else {
       this.lightDir.copy(this.moonDir);
+      if (this.mapLift > 0) { this.lightDir.y = Math.max(this.lightDir.y, 0.15 + 0.55 * this.mapLift); this.lightDir.normalize(); }
       this.sun.color.set(0x9fb4ff);
-      this.sun.intensity = 0.5 * night;
+      this.sun.intensity = (0.5 + 1.25 * this.mapLift) * night;
     }
     // Under heavy cloud the sun barely gets through: softer light, weaker shadows.
     this.sun.intensity *= 1 - Math.min(0.93, g * 1.05);
@@ -637,7 +646,8 @@ export class DayNight {
     // Bright, sky-colored fill: shade reads lavender-grey at dusk and soft blue by day, never black.
     this.hemi.color.copy(a.hemiSky).lerp(_grey.setScalar(a.hemiSky.r * 0.3 + a.hemiSky.g * 0.59 + a.hemiSky.b * 0.11), this.realSun ? 0.55 : 0.8).lerp(overcast, g * 0.5);
     this.hemi.groundColor.copy(a.hemiGround);
-    this.hemi.intensity = THREE.MathUtils.lerp(this.look.ambient ?? 1.8, 0.9, night) * (1 - w.dark * 0.3) * (1 + g * 0.5) + flash * 3;
+    if (this.mapLift > 0) this.hemi.color.lerp(MOONLIT, this.mapLift * night * 0.55);
+    this.hemi.intensity = THREE.MathUtils.lerp(this.look.ambient ?? 1.8, 0.9 + 1.5 * this.mapLift, night) * (1 - w.dark * 0.3) * (1 + g * 0.5) + flash * 3;
 
     const cl = this.cloudLayer.uniforms;
     cl.uSunDir.value.copy(day > 0.02 ? this.sunDir : this.moonDir);
@@ -677,7 +687,7 @@ export class DayNight {
     // Eyes open up in the dark, but night should stay night.
     at.exposure.max = THREE.MathUtils.lerp(1.7, 1.3, night);
     this.background.copy(haze);
-    this.engine.renderer.toneMappingExposure = THREE.MathUtils.lerp(1.0, 1.25, night);
+    this.engine.renderer.toneMappingExposure = THREE.MathUtils.lerp(1.0, 1.25 + 0.2 * this.mapLift, night);
     this.engine.bloom.strength = THREE.MathUtils.lerp(0.06, 0.17, night);
 
     // Re-bake the reflection environment every ~15 game minutes.

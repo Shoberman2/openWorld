@@ -459,7 +459,7 @@ export async function buildEarthPlace(place: GeoPlace, repos: Repo[], say: (m: s
         const center = sites[0]?.center ?? { x: 0, z: 0 };
         const candidates = fps.filter((f) => f.area >= 230 && f.area <= 1450 && f.h >= 11
           && Math.hypot(f.cx - center.x, f.cz - center.z) > 85);
-        const homes: Repo[] = Array.from({ length: 5 }, (_, i) => ({
+        const homes: Repo[] = Array.from({ length: 8 }, (_, i) => ({
           name: `Agent Apartments ${i + 1}`, fullName: '', owner: '', description: '', url: '', homepageUrl: '',
           isPrivate: true, language: null, languageColor: null, stars: 0, diskKb: 0, commits: 0, prs: 0,
           pushedAt: '', createdAt: '', score: 0, tier: 'small', hasLogo: false, brandColor: '',

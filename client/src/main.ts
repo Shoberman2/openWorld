@@ -41,7 +41,7 @@ import type { GameCtx } from './ctx.ts';
 import { installLanding } from './landing/index.ts';
 import { installXR, apiPhoneSource, xrSettings } from './xr/index.ts';
 import { currentBriefing, maybePromptBriefing, openBriefingPanel, waiting, type BriefingHooks } from './ui/briefing.ts';
-import { savePostcard, saveSession, takeResume, type SavedSession } from './session.ts';
+import { saveSession, takeResume, type SavedSession } from './session.ts';
 import { installCityPulse, towerParts } from './city/signals.ts';
 import { officeLevel, setOffices, setWorking, showOffices, updateWorkLight, workLight } from './city/worklight.ts';
 import { pulse } from './pulse.ts';
@@ -49,7 +49,8 @@ import { CityResidents, type CityWork, type ResidentInfo } from './city/resident
 import { botAccent, botFamily, makeBot } from './city/bot.ts';
 import { markHtml, projectColor, projectInitials } from './city/marks.ts';
 import { ProjectBoard, type BoardMember, type BoardProject, type BoardTone } from './city/board.ts';
-import { CityOverlook, type MapSpot } from './city/overlook.ts';
+import { CityOverlook, TILT_DENSE, type CityBounds, type MapSpot } from './city/overlook.ts';
+import { DEFAULT_CITY_EDGE, isDefaultCity } from '../../shared/defaultCity.ts';
 import { CityRewind, CityTimeline } from './city/timeline.ts';
 import { attentionCount, openCityInbox, type InboxSource } from './city/inbox.ts';
 import { hashStr } from './city/layout.ts';
@@ -69,6 +70,11 @@ import { buildBoardroom } from './rooms/boardroom.ts';
 import { Voice, type Outcome } from './voice/index.ts';
 import { speakButton } from './voice/button.ts';
 import type { Intent } from './voice/commands.ts';
+
+/** A real city's district on the map: this far (meters) each way from where you started. */
+const DISTRICT = 900;
+/** How far out to sea (meters) you can go from Default City's shore. */
+const OFFSHORE = 220;
 
 inject();
 installBrandChips();
@@ -1073,34 +1079,50 @@ async function start(where: CityId | GeoPlace) {
     if (!earth.atHome) return;
     player.setVehicle('foot');
     const frame = mapFrame();
-    overlook.open(frame.center, frame.reach);
+    overlook.setBounds(cityEdge());
+    overlook.open(frame.center, frame.reach, isDefaultCity(earth.home) ? undefined : TILT_DENSE);
     frameLater = !frame.crew;
     track('map_open', { projects: frame.projects });
   }
   /** The map opened before anyone had moved in: it is framed again once they have. */
   let frameLater = false;
   /**
-   * What the map opens on: your agents in the middle (wherever those who are up are right now; where they work when all are asleep),
-   * or you when nobody lives here yet, and far enough out to see every project of yours (the public ones when you have none).
+   * What the map opens on: your projects in the middle (the public ones when you have none), close enough to watch
+   * who walks there, and far enough out to see every one of them and the homes your agents set out from.
    */
   function mapFrame() {
     const center = player.position.clone();
     const crew = residents?.snapshot ?? [];
-    if (crew.length) {
-      // The middle of those who are up: where each one is right now (their building, for those at a desk). With everyone asleep, the middle of where they work.
-      const up = crew.filter((r) => r.phase !== 'Sleeping');
-      let x = 0, z = 0;
-      for (const r of up.length ? up : crew) {
-        const at = !up.length || r.phase === 'At work' || r.phase === 'Waiting for input' ? r.site.center : r.position;
-        x += at.x; z += at.z;
-      }
-      const n = (up.length ? up : crew).length;
-      center.set(x / n, center.y, z / n);
-    }
     const own = place.sites.filter((site) => !site.repo.showcase);
+    const shown = own.length ? own : place.sites;
+    if (shown.length) {
+      let x = 0, z = 0;
+      for (const site of shown) { x += site.center.x; z += site.center.z; }
+      center.set(x / shown.length, center.y, z / shown.length);
+    }
     let reach = 150;
-    for (const site of own.length ? own : place.sites) reach = Math.max(reach, Math.hypot(site.center.x - center.x, site.center.z - center.z) + 50);
+    for (const site of shown) reach = Math.max(reach, Math.hypot(site.center.x - center.x, site.center.z - center.z) + 50);
+    for (const r of crew) reach = Math.max(reach, Math.hypot(r.home.door.x - center.x, r.home.door.z - center.z) + 30);
     return { center, reach, crew: crew.length, projects: own.length };
+  }
+  /**
+   * The edge of the city on the map. Default City is an island: its shore. A real city has no edge of its own, so
+   * the map keeps to the district around where you started.
+   */
+  function cityEdge(): CityBounds | null {
+    if (!earth?.atHome) return null;
+    if (isDefaultCity(earth.home)) return { x0: -DEFAULT_CITY_EDGE.x, x1: DEFAULT_CITY_EDGE.x, z0: -DEFAULT_CITY_EDGE.z, z1: DEFAULT_CITY_EDGE.z };
+    return { x0: -DISTRICT, x1: DISTRICT, z0: -DISTRICT, z1: DISTRICT };
+  }
+  /** On foot, at the wheel or in the air, Default City ends a little way out to sea: there is only open water past it. */
+  let edgeToldAt = -1e9;
+  function holdInCity() {
+    if (!earth?.atHome || !isDefaultCity(earth.home)) return;
+    const p = player.position, hx = DEFAULT_CITY_EDGE.x + OFFSHORE, hz = DEFAULT_CITY_EDGE.z + OFFSHORE;
+    if (Math.abs(p.x) <= hx && Math.abs(p.z) <= hz) return;
+    if (Math.abs(p.x) > hx) { p.x = Math.sign(p.x) * hx; if (player.vel.x * p.x > 0) player.vel.x = 0; }
+    if (Math.abs(p.z) > hz) { p.z = Math.sign(p.z) * hz; if (player.vel.z * p.z > 0) player.vel.z = 0; }
+    if (time - edgeToldAt > 20) { edgeToldAt = time; toast('This is as far as Default City goes. Press <b>M</b> to travel somewhere else.'); }
   }
 
   let activitySignature = JSON.stringify(activity);
@@ -1420,9 +1442,10 @@ async function start(where: CityId | GeoPlace) {
       case 'look': setPref('look', intent.to); return yes(LOOK_SAID[intent.to]);
       case 'theme': setPref('chatTheme', intent.to); return yes(intent.to === 'dark' ? 'Dark.' : 'Light.');
       case 'sound':
-        if (intent.to === 'mute' || intent.to === 'unmute') { setPref('muted', intent.to === 'mute'); return yes(intent.to === 'mute' ? 'Muted.' : 'Sound on.'); }
+        // Sound is turned on in Settings and nowhere else: a voice can turn it off, or change how loud it is once it is on.
+        if (intent.to === 'mute') { setPref('muted', true); return yes('Sound off.'); }
+        if (intent.to === 'unmute' || prefs.muted) return no(prefs.muted ? 'Sound is off. Turn it on in Settings.' : 'Sound is on.');
         setPref('volume', Math.max(0, Math.min(1, Math.round((prefs.volume + (intent.to === 'up' ? 0.2 : -0.2)) * 10) / 10)));
-        if (intent.to === 'up' && prefs.muted) setPref('muted', false);
         return yes(`Volume ${Math.round(prefs.volume * 100)}.`);
       case 'ride': {
         if (interior || generic) return no('Go outside first.');
@@ -1641,11 +1664,13 @@ async function start(where: CityId | GeoPlace) {
     if (studio.busy) { studio.update(dt); robot.update(dt); }
     else if (photo.active) { photo.update(dt); robot.update(dt); }
     else if (isOverhead) robot.update(dt);
-    else player.update(dt);
+    else { player.update(dt); holdInCity(); }
     xr.afterPlayer(dt);
     if (overlook?.active) overlook.update(dt, () => residents?.snapshot ?? []);
     // From above, the toy look keeps the spot the camera looks at sharp and lets the rest fall out of focus.
-    engine.pixel.focus(overlook?.active ? overlook.distance : 0, overlook?.miniature ?? 0);
+    engine.pixel.focus(overlook?.active ? overlook.eye : 0, overlook?.miniature ?? 0);
+    // ... and from up there the night is a clear blue hour (the street keeps its own dark).
+    dayNight.mapLift = overlook?.active ? overlook.miniature : 0;
     const inReplay = overlook?.restoringPast ?? false;
     if (residents) {
       resyncResidents -= dt;
@@ -1835,28 +1860,6 @@ async function start(where: CityId | GeoPlace) {
   };
   setInterval(snapshot, 4000);
   window.addEventListener('pagehide', snapshot);
-
-  // Every so often, keep a clean frame of what you're looking at: the landing page uses your latest one
-  // as its hero, so everyone who has played sees their own world there.
-  const postcard = () => {
-    if (busy || photo.active || engine.renderer.xr.isPresenting || document.hidden) return;
-    engine.render();
-    const src = engine.renderer.domElement;
-    const w = Math.min(1440, src.width), h = Math.round((w * src.height) / src.width);
-    const c = document.createElement('canvas');
-    c.width = w; c.height = h;
-    const g = c.getContext('2d', { willReadFrequently: true });
-    if (!g || !h) return;
-    g.drawImage(src, 0, 0, w, h);
-    // Skip blank or still-loading frames.
-    const px = g.getImageData(0, 0, w, h).data;
-    let sum = 0, n = 0;
-    for (let i = 0; i < px.length; i += 4 * 997) { sum += px[i] + px[i + 1] + px[i + 2]; n++; }
-    if (sum / (n * 3) < 18) return;
-    savePostcard(c.toDataURL('image/jpeg', 0.8));
-  };
-  setTimeout(postcard, 10_000);
-  setInterval(postcard, 45_000);
 
   async function resumeSession(s: SavedSession) {
     const away = Math.round((Date.now() - s.savedAt) / 3600_000);
