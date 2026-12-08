@@ -1,6 +1,6 @@
 // Settings first: a saved quality choice must reach the URL before the engine reads it.
 import './prefs.ts';
-import { prefs } from './prefs.ts';
+import { prefs, setPref } from './prefs.ts';
 import { notify, setTabTitle } from './background.ts';
 import * as THREE from 'three';
 import { inject } from '@vercel/analytics';
@@ -55,17 +55,20 @@ import { attentionCount, openCityInbox, type InboxSource } from './city/inbox.ts
 import { hashStr } from './city/layout.ts';
 import { activityRepo, fetchSshcodeActivity, openProjectActivity, projectKey, ProjectArrivals } from './city/activity.ts';
 import { openReview } from './ui/review.ts';
-import { installSettings, toggleSettings } from './ui/settings.ts';
+import { installSettings, openSettings, toggleSettings } from './ui/settings.ts';
 import { installNowBar } from './ui/nowBar.ts';
 import { keymap } from './keymap.ts';
 import { installTeam } from './team/index.ts';
 import { loadShowcase, visitWord } from './showcase.ts';
-import { installChatDock, masterThreadId, MASTER_NAME } from './chat/dock.ts';
+import { installChatDock, masterThreadId, MASTER_NAME, type ChatDock } from './chat/dock.ts';
 import { installBrandChips } from './city/brand.ts';
 import { installDemoDock } from './chat/demoDock.ts';
 import { chat } from './chat/store.ts';
 import { ChatCity, buildingName, chatRepo, threadOf } from './chat/city.ts';
 import { buildBoardroom } from './rooms/boardroom.ts';
+import { Voice, type Outcome } from './voice/index.ts';
+import { speakButton } from './voice/button.ts';
+import type { Intent } from './voice/commands.ts';
 
 inject();
 installBrandChips();
@@ -860,6 +863,7 @@ async function start(where: CityId | GeoPlace) {
     return {
       id: MASTER, name: MASTER_NAME, seed: 11, action: () => dock?.openMaster(), task: t?.title ?? 'Ask him anything', accent: masterAccent(),
       waiting: fresh, resting: !working && !fresh, label: 'Speak to the Chairman', lead: true,
+      listening: voice?.state.phase === 'listening', talking: !!voice?.state.talking,
     };
   };
   /** Go and stand before the Chairman's desk: across town if need be, then through his door. */
@@ -1341,16 +1345,148 @@ async function start(where: CityId | GeoPlace) {
   });
   const flightHud = earth ? installFlightHud() : null;
   input.onPress('KeyX', () => { if (!panelOpen() && player.mode === 'walk' && player.speed < 0.5) robot.play(robot.state === 'sit' ? 'idle' : 'sit'); });
-  input.onPress('Tab', () => {
+  const showDirectory = () => {
     if (panelOpen() || interior) return;
     openDirectory(place.sites, agentsByRepo(), place.title, { waypoint: setWaypoint, travel: travelTo,
       activity: (s) => s.repo.sshcodeProject || [...activityKeys.values()].includes(s.repo.name) ? () => showActivity(s) : undefined, home: earth ? { address: HOME.address, waypoint: waypointHome, travel: () => { void goHome(); } } : undefined });
-  });
+  };
+  input.onPress('Tab', showDirectory);
   installSettings({ location: () => hud?.location ?? null });
+  // ---- Voice (Speak in the chat bar): say it and the city does it; anything else goes to the Chairman ----
+  const chatProjectNamed = (name: string) => {
+    if (DEMO) return null;
+    const site = siteByRepo.get(name);
+    return (site && chatCity?.projectOf(site)) || chat.projects.find((p) => p.name.toLowerCase() === name.toLowerCase()) || null;
+  };
+  const siteNamed = (name: string) => {
+    const p = chatProjectNamed(name);
+    return siteByRepo.get(name) ?? (p && chatCity?.site(p.id)) ?? null;
+  };
+  const leaveRoom = async () => { if (interior) await exitBuilding(); if (generic) await exitGeneric('door', 0); };
+  const TIME_SAID = { real: 'The real time.', morning: 'Morning.', midday: 'Midday.', evening: 'Evening.', night: 'Night.' };
+  const WEATHER_SAID = { live: 'The real weather.', clear: 'Clear skies.', cloudy: 'Clouds.', rain: 'Rain.', storm: 'A storm.', snow: 'Snow.', fog: 'Fog.', dust: 'Dust.' };
+  const LOOK_SAID = { toy: 'The toy look.', smooth: 'The realistic look.', animated: 'The animated look.', pixel: 'The pixel look.' };
+  const RIDE_SAID = { foot: 'On foot.', skate: 'Skateboard.', bike: 'Bike.', jeep: 'Jeep.', plane: 'Plane.', kayak: 'Kayak.', boat: 'Boat.', shuttle: 'Shuttle.' };
+  /** Do what was said. The words that come back are shown, and read aloud. */
+  async function obey(intent: Intent): Promise<Outcome> {
+    const yes = (say: string): Outcome => ({ ok: true, say }), no = (say: string): Outcome => ({ ok: false, say });
+    if (busy || photo.active || studio.busy) return no('One moment, the city is busy.');
+    switch (intent.do) {
+      case 'view': {
+        if (!overlook) return no('This city has no map.');
+        closePanel();
+        if (intent.to === 'map') {
+          if (!overlook.active) await toggleCityView();
+          return overlook.active ? yes('The whole city.') : no('The map is not ready yet.');
+        }
+        if (overlook.active) await toggleCityView(); else await leaveRoom();
+        streetFirstPerson = true;
+        return yes('On the street.');
+      }
+      case 'home':
+        if (!earth || !home) return no('Home is on the real map.');
+        closePanel();
+        overlook?.close();
+        await goHome();
+        return yes('Home.');
+      case 'chairman':
+        if (!chatCity?.headquarters()) return no(DEMO ? 'The Chairman is in the app.' : "The Chairman's office is not on this map.");
+        await visitMaster();
+        return yes('The boardroom.');
+      case 'outside':
+        if (interior || generic) { closePanel(); await leaveRoom(); return yes('Outside.'); }
+        if (player.vehicle !== 'foot' && !overlook?.active) { ride('foot'); return yes(RIDE_SAID.foot); }
+        return no('You are outside.');
+      case 'time': return nowBar?.setTime(intent.to) ? yes(TIME_SAID[intent.to]) : no('This city keeps its own clock.');
+      case 'weather': return nowBar?.setWeather(intent.to) ? yes(WEATHER_SAID[intent.to]) : no('This city keeps its own weather.');
+      case 'open':
+        switch (intent.what) {
+          case 'settings': openSettings(); return yes('Settings.');
+          case 'chat': if (!dock) return no('The chat is in the app.'); closePanel(); dock.open(); return yes('The chat.');
+          case 'inbox': if (DEMO) return no('The inbox is in the app.'); openCityInbox(readCityInbox); return yes('The inbox.');
+          case 'directory': closePanel(); await leaveRoom(); showDirectory(); return yes('The directory.');
+          case 'agents':
+            if (!overlook || !residents) return no('Nobody has moved in yet.');
+            closePanel();
+            if (!overlook.active) await toggleCityView();
+            return overlook.showResidents() ? yes('Everyone who lives here.') : no('The list opens on the city map.');
+          default:
+            if (!earth) return no('This city has no world map.');
+            closePanel();
+            openMap();
+            return yes('The world.');
+        }
+      case 'close': closePanel(); dock?.close(); return yes('Closed.');
+      case 'look': setPref('look', intent.to); return yes(LOOK_SAID[intent.to]);
+      case 'theme': setPref('chatTheme', intent.to); return yes(intent.to === 'dark' ? 'Dark.' : 'Light.');
+      case 'sound':
+        if (intent.to === 'mute' || intent.to === 'unmute') { setPref('muted', intent.to === 'mute'); return yes(intent.to === 'mute' ? 'Muted.' : 'Sound on.'); }
+        setPref('volume', Math.max(0, Math.min(1, Math.round((prefs.volume + (intent.to === 'up' ? 0.2 : -0.2)) * 10) / 10)));
+        if (intent.to === 'up' && prefs.muted) setPref('muted', false);
+        return yes(`Volume ${Math.round(prefs.volume * 100)}.`);
+      case 'ride': {
+        if (interior || generic) return no('Go outside first.');
+        closePanel();
+        if (overlook?.active) await toggleCityView();
+        if (player.vehicle !== intent.to) ride(intent.to);
+        return player.vehicle === intent.to ? yes(RIDE_SAID[intent.to]) : no('Not here.');
+      }
+      case 'go': {
+        const site = siteNamed(intent.project);
+        if (!site) return no(`${intent.project} is not on this map.`);
+        closePanel();
+        streetFirstPerson = true;
+        await travelTo(site);
+        if (intent.inside) await enterResidentOffice(site);
+        return yes(intent.inside && (interior || generic) ? `Inside ${site.repo.name}.` : `${site.repo.name}.`);
+      }
+      case 'watch': {
+        const t = DEMO ? null : chat.thread(intent.chat);
+        if (!t) return no('That chat is gone.');
+        if (t.id === masterThreadId()) { await visitMaster(); return yes('The boardroom.'); }
+        closePanel();
+        const body = residents?.snapshot.find((r) => r.id === `chat:${t.id}`), site = chatCity?.site(t.projectId);
+        if (body) { await meetResident(body); return yes(t.title); }
+        if (site) { streetFirstPerson = true; await travelTo(site); return yes(`${site.repo.name}.`); }
+        return no('That agent has no place in the city yet.');
+      }
+      default: return no('');
+    }
+  }
+  /** The chat that was asked aloud last (null while it is still being started). */
+  let voiceAsked: string | null = null;
+  const voice: Voice | null = Voice.supported ? new Voice({
+    known: () => ({
+      projects: [...new Set([...place.sites.map((s) => s.repo.name), ...(DEMO ? [] : chat.projects.map((p) => p.name))])],
+      chats: DEMO ? [] : chat.threads.filter((t) => t.id !== masterThreadId()).map((t) => ({ id: t.id, title: t.title })),
+    }),
+    run: obey,
+    ask: DEMO ? undefined : (text, chairman) => { voiceAsked = dock?.hear(text, chairman) ?? null; },
+    askProject: DEMO ? undefined : (name, text) => { const p = chatProjectNamed(name); return !!p && !!dock?.askProject(p.id, text); },
+    note: (html, ms) => { toast(html, ms); },
+    track,
+  }) : null;
+  input.onPress('KeyH', () => { if (voice && !photo.active && !studio.busy) voice.toggle(); });
+  // What was asked aloud is answered aloud, when the answer lands.
+  if (voice && !DEMO) chat.on((e) => {
+    if (e.kind !== 'thread' || !voice.expecting) return;
+    // The words started a chat: this is it.
+    if (voiceAsked === null && !e.was) voiceAsked = e.id;
+    if (e.id !== voiceAsked || e.was?.status !== 'running') return;
+    const t = chat.thread(e.id);
+    if (!t || t.status === 'running') return;
+    if (t.status === 'error') { voice.reply('I hit a problem. It is in the chat.'); return; }
+    void chat.read(t.id).then((full) => {
+      const last = [...full.messages].reverse().find((m) => m.role === 'assistant');
+      voice.reply(last?.parts.map((part) => (part.t === 'text' ? part.text : '')).join('\n').trim() || 'Done.');
+    }).catch(() => { voice.expecting = false; });
+  });
+
   // ---- Chat (Enter): any model, in any project, from the corner of the city ----
   // On the web demo the same bar says what the chat does in the app, and where to get it.
-  if (DEMO) installDemoDock({ freeCursor: () => input.free() });
-  const dock = DEMO ? null : installChatDock({
+  const speak = voice ? (status: (words: string | null) => void, where: 'bar' | 'box' = 'bar'): HTMLElement => speakButton(voice, status, where === 'box' ? 'owc-pick owc-hear' : 'owc-speak') : undefined;
+  if (DEMO) installDemoDock({ freeCursor: () => input.free(), speak });
+  const dock: ChatDock | null = DEMO ? null : installChatDock({
     freeCursor: () => input.free(),
     keyLabel: () => keymap.label('chat'),
     openSettings: (page) => toggleSettings(page),
@@ -1364,6 +1500,7 @@ async function start(where: CityId | GeoPlace) {
     accent: (id) => cssColor(chatAccent(id)),
     kind: (id) => botFamily(chatAccent(id)),
     visitMaster: () => { void visitMaster(); },
+    speak,
     watch: (id) => {
       if (id === masterThreadId()) { void visitMaster(); return; }
       const body = residents?.snapshot.find((r) => r.id === `chat:${id}`);
@@ -1440,7 +1577,7 @@ async function start(where: CityId | GeoPlace) {
   let wxTimer = 0;
   const headingDeg = () => ((Math.atan2(Math.sin(player.yaw), -Math.cos(player.yaw)) * 180) / Math.PI + 360) % 360;
 
-  (window as unknown as { __ow: unknown }).__ow = { THREE, player, robot, makeBot, botAccent, nowBar, dayNight, place, earth, ctx, enterBuilding, exitBuilding, engine, dropAt, photo, ride, residents, overlook, timeline, get generic() { return generic; }, get interior() { return interior; }, visitMaster, chatCity, get dock() { return dock; }, enterGeneric, exitGeneric, get waypoint() { return waypoint; }, setWaypointAt: (lat: number, lon: number, name: string) => { waypoint = { lat, lon, name }; }, autopilot, goHome, pulse: cityPulse.debug, lights: { set: setWorking, level: officeLevel, state: workLight }, openReview, studio, team };
+  (window as unknown as { __ow: unknown }).__ow = { voice, THREE, player, robot, makeBot, botAccent, nowBar, dayNight, place, earth, ctx, enterBuilding, exitBuilding, engine, dropAt, photo, ride, residents, overlook, timeline, get generic() { return generic; }, get interior() { return interior; }, visitMaster, chatCity, get dock() { return dock; }, enterGeneric, exitGeneric, get waypoint() { return waypoint; }, setWaypointAt: (lat: number, lon: number, name: string) => { waypoint = { lat, lon, name }; }, autopilot, goHome, pulse: cityPulse.debug, lights: { set: setWorking, level: officeLevel, state: workLight }, openReview, studio, team };
 
   // ---- VR (Meta Quest, WebXR): Enter VR button, controllers, wrist phone ----
   const xr = installXR({

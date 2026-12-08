@@ -36,6 +36,11 @@ export interface DockHooks {
   kind?(threadId: string): string | null;
   /** Go and stand before the Chairman's desk (the master agent: the chat the bar talks to). */
   visitMaster?(): void;
+  /**
+   * Makes a Speak button (voice/button.ts). One sits in the bar, after the box, and one in the window, under
+   * the message box; the box beside it says what the microphone is doing.
+   */
+  speak?(status: (words: string | null) => void, where: 'bar' | 'box'): HTMLElement;
 }
 
 /** The Chairman's chat: the one the bar talks to (null until its first message). The city seats him by it. */
@@ -57,6 +62,13 @@ export interface ChatDock {
   openMaster(): void;
   /** Say something to the Chairman (what the bar does when you type in it): the window opens on his chat. */
   tellMaster(text: string): void;
+  /** Start a chat in one project with these words (said aloud: "Ask Storefront to …"). False when it could not. */
+  askProject(projectId: string, text: string): boolean;
+  /**
+   * Words that were said aloud: they go to the chat the window is open on, and to the Chairman when it is closed
+   * or when he was named. Returns the chat they went to, or null when that chat is only now being started.
+   */
+  hear(text: string, chairman: boolean): string | null;
   /** A place under the bar, inside the same window, for what the city shows while the chat is closed (its projects). */
   readonly slot: HTMLElement;
 }
@@ -220,6 +232,8 @@ export function installChatDock(hooks: DockHooks): ChatDock {
   document.body.classList.add('has-chat');
   const bar = root.querySelector<HTMLElement>('.owc-bar')!;
   const quick = root.querySelector<HTMLInputElement>('.owc-quick')!;
+  const ASK = quick.placeholder;
+  if (hooks.speak) quick.after(hooks.speak((words) => { quick.placeholder = words ?? ASK; root.classList.toggle('hearing', !!words); }, 'bar'));
   const stateEl = root.querySelector<HTMLButtonElement>('.owc-state')!;
   const keyEl = root.querySelector<HTMLButtonElement>('.owc-key')!;
   const side = root.querySelector<HTMLElement>('.owc-side')!;
@@ -232,6 +246,9 @@ export function installChatDock(hooks: DockHooks): ChatDock {
   const problemEl = root.querySelector<HTMLElement>('.owc-problem')!;
   const input = root.querySelector<HTMLTextAreaElement>('.owc-input')!;
   const tools = root.querySelector<HTMLElement>('.owc-tools')!;
+  // The same button in the window, where the bar is out of sight: what the message box would say gives way to it.
+  let boxAsks = '';
+  const speakBox = hooks.speak?.((words) => { input.placeholder = words ?? boxAsks; }, 'box') ?? null;
 
   const theme = () => { root.dataset.theme = prefs.chatTheme === 'dark' ? 'dark' : 'light'; root.dataset.glass = glass; };
   theme();
@@ -834,6 +851,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     const mode = pickedMode();
     if (model?.agent) picks.append(pick('Mode', mode === 'plan' ? 'Plan' : 'Work', 'pick-mode'));
     if (filesFor() && mode !== 'plan') picks.append(pick('Access', ACCESS[t ? t.access : draftAccess][0], 'pick-access'));
+    if (speakBox) picks.append(speakBox);
     tools.append(picks);
     // While the agent works: an empty box offers Stop, a written message can wait its turn.
     const running = t?.status === 'running' || !!starting;
@@ -846,7 +864,8 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     if (starting) send.disabled = true;
     tools.append(send);
     tools.dataset.state = queueing ? 'queue' : running ? 'run' : 'idle';
-    input.placeholder = view === 'home' ? `New chat in ${chat.project(projectId).name}` : t ? (running ? 'Add a message' : 'Reply') : asDefault ? 'Ask anything' : 'Message';
+    boxAsks = view === 'home' ? `New chat in ${chat.project(projectId).name}` : t ? (running ? 'Add a message' : 'Reply') : asDefault ? 'Ask anything' : 'Message';
+    if (!root.classList.contains('hearing')) input.placeholder = boxAsks;
     problemEl.hidden = !problem;
     problemEl.textContent = problem ?? '';
   }
@@ -1480,5 +1499,23 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       if (first) show('thread', first.id); else show('thread', null, true);
     },
     tellMaster: (text) => tell(text.trim()),
+    hear(text, chairman) {
+      const words = text.trim();
+      if (!chairman && root.classList.contains('open') && (view === 'thread' || view === 'home')) {
+        const id = view === 'thread' ? threadId : null;
+        void send(words);
+        return id;
+      }
+      tell(words);
+      return defaultId && chat.thread(defaultId) ? defaultId : null;
+    },
+    askProject(id, text) {
+      if (!chat.loaded || starting || !text.trim() || !chat.projects.some((p) => p.id === id)) return false;
+      projectId = id;
+      setOpen(true);
+      show('home', null);
+      void send(text.trim());
+      return true;
+    },
   };
 }

@@ -28,10 +28,14 @@ export interface Prefs {
   clock: 'city' | 'real';
   /** The weather picked in the bar in the top left corner. 'live' follows the real weather at the place. */
   weather: 'live' | 'clear' | 'cloudy' | 'rain' | 'snow' | 'storm' | 'fog' | 'dust';
+  /** Voice: what was done, and the Chairman's answer to what you asked aloud, are read aloud. */
+  voiceReplies: boolean;
+  /** Voice: the microphone stays on after Speak, until it is pressed again. Off: one sentence per press. */
+  voiceKeep: boolean;
 }
 
 const STORE = 'ow.prefs';
-const DEFAULTS: Prefs = { showLocation: false, quality: 'auto', volume: 0.8, muted: false, chatTheme: 'light', look: 'toy', startView: 'map', notify: false, clock: 'city', weather: 'live' };
+const DEFAULTS: Prefs = { showLocation: false, quality: 'auto', volume: 0.8, muted: false, chatTheme: 'light', look: 'toy', startView: 'map', notify: false, clock: 'city', weather: 'live', voiceReplies: true, voiceKeep: false };
 const listeners = new Set<(p: Prefs) => void>();
 
 function load(): Prefs {

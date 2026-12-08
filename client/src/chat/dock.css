@@ -23,7 +23,7 @@
   top: 16px;
   right: 16px;
   z-index: 9;
-  width: 400px;
+  width: 440px;
   color: var(--c-ink);
   font: 400 16px/1.55 Inter, system-ui, sans-serif;
   letter-spacing: 0;
@@ -81,8 +81,23 @@ body.photo-mode .ow-chat, body.settings-open .ow-chat { visibility: hidden; }
 .owc-key:hover { background: color-mix(in srgb, var(--c-ink) 12%, transparent); }
 .owc-key kbd { color: var(--c-ink-2); font: 500 14px/1.4 Inter, system-ui, sans-serif; }
 .owc-key:hover kbd { color: var(--c-ink); }
-/* The web demo's bar is one button with words in it (chat/demoDock.ts). */
-button.owc-bar { gap: 10px; padding: 0 9px 0 20px; cursor: text; }
+/* Speak: say it instead of typing it (voice/). While it listens it fills with the sound of your voice. */
+.owc-speak {
+  flex: none; align-self: stretch; min-width: 64px; padding: 0 11px; border: 0; border-radius: 0; background: none;
+  color: var(--c-ink-2) !important; font-size: 14px !important; font-weight: 500 !important; white-space: nowrap;
+}
+.owc-speak:hover { background: var(--c-dim); color: var(--c-ink) !important; }
+.owc-speak[data-s="starting"], .owc-speak[data-s="thinking"] { background: var(--c-dim); color: var(--c-ink) !important; }
+/* The same button in the window, among the words under the message box. */
+.owc-pick.owc-hear[data-s="starting"], .owc-pick.owc-hear[data-s="thinking"] { background: color-mix(in srgb, var(--c-ink) 8%, transparent); color: var(--c-ink) !important; }
+.owc-pick.owc-hear[data-s="listening"] { background: color-mix(in srgb, var(--c-ok) calc(14% + var(--lvl, 0) * 36%), transparent); color: var(--c-ink) !important; }
+/* While the microphone is on, the box says so in full ink. */
+.ow-chat.hearing .owc-quick::placeholder, .ow-chat.hearing .owc-bar-text, .ow-chat.hearing .owc-compose textarea::placeholder { color: var(--c-ink); opacity: 1; }
+.owc-speak[data-s="listening"] { background: color-mix(in srgb, var(--c-ok) calc(12% + var(--lvl, 0) * 36%), transparent); color: var(--c-ink) !important; }
+/* The web demo's bar: its words open a note on what the chat does in the app (chat/demoDock.ts). */
+.owc-bar-demo { padding: 0; cursor: default; }
+.owc-bar-demo .owc-speak { padding: 0 22px 0 16px; }
+.owc-bar-main { display: flex; align-items: center; flex: 1; min-width: 0; height: 100%; padding: 0 9px 0 20px; border: 0; background: none; text-align: left; cursor: text; }
 .owc-bar-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .owc-dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--c-ink-3); opacity: .4; }

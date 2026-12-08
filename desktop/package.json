@@ -41,6 +41,9 @@
       "identity": "-",
       "hardenedRuntime": false,
       "gatekeeperAssess": false,
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "OpenWorld listens when you press Speak, so you can tell the city what to do. What you say is turned into words on this Mac and is not sent anywhere."
+      },
       "target": [
         {
           "target": "dmg",

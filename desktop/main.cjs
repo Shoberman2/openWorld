@@ -2,7 +2,7 @@
 // runs) and shows the city in a window of its own.
 // On a Mac, closing the window leaves OpenWorld running: agents keep working, replies still raise a
 // notification, and the Dock icon counts the replies that wait. Quitting stops the server and its agents.
-const { app, BrowserWindow, Menu, dialog, session, shell, utilityProcess } = require('electron');
+const { app, BrowserWindow, Menu, dialog, session, shell, systemPreferences, utilityProcess } = require('electron');
 const { execFile } = require('node:child_process');
 const { createWriteStream, mkdirSync } = require('node:fs');
 const http = require('node:http');
@@ -274,8 +274,16 @@ async function main() {
     child.once('exit', (code) => serverGone(child, code));
   }
   origin = `http://localhost:${port}`;
-  // The city may ask for notifications, the pointer and full screen; nothing else gets to ask.
-  session.defaultSession.setPermissionRequestHandler((contents, _permission, done) => done(ours(contents.getURL())));
+  // The city may ask for notifications, the pointer, full screen and (for Speak) the microphone; nothing else gets to ask.
+  session.defaultSession.setPermissionRequestHandler((contents, permission, done, details) => {
+    const mine = ours(contents.getURL());
+    // The microphone is the Mac's to give: it asks the person once, in its own dialog, the first time Speak is pressed.
+    if (mine && permission === 'media' && process.platform === 'darwin' && (details?.mediaTypes ?? []).includes('audio')) {
+      systemPreferences.askForMediaAccess('microphone').then((ok) => done(ok), () => done(false));
+      return;
+    }
+    done(mine);
+  });
   createWindow();
 }
 
