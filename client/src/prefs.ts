@@ -11,6 +11,7 @@ export interface Prefs {
   quality: 'auto' | 'ultra' | 'high' | 'low';
   /** 0..1, applied by the sound engine. */
   volume: number;
+  /** Sound is off until it is turned on in Settings (the only place it can be): `muted` starts true. */
   muted: boolean;
   /** The chat in the corner opens white; dark is a choice. */
   chatTheme: 'light' | 'dark';
@@ -35,7 +36,7 @@ export interface Prefs {
 }
 
 const STORE = 'ow.prefs';
-const DEFAULTS: Prefs = { showLocation: false, quality: 'auto', volume: 0.8, muted: false, chatTheme: 'light', look: 'toy', startView: 'map', notify: false, clock: 'city', weather: 'live', voiceReplies: true, voiceKeep: false };
+const DEFAULTS: Prefs = { showLocation: false, quality: 'auto', volume: 0.8, muted: true, chatTheme: 'light', look: 'toy', startView: 'map', notify: false, clock: 'city', weather: 'live', voiceReplies: true, voiceKeep: false };
 const listeners = new Set<(p: Prefs) => void>();
 
 function load(): Prefs {
@@ -46,6 +47,9 @@ function load(): Prefs {
     // The toy city became the look a city opens in: a look saved before that (every save wrote the default
     // of its day down) starts over from it once. A look picked since is kept.
     if (raw.looks !== 3) delete raw.look;
+    // Sound became something you turn on (in Settings): a save from before that starts over silent, once.
+    // Turned on since, it stays on.
+    if (raw.sound !== 1) delete raw.muted;
     return { ...DEFAULTS, ...raw };
   } catch { return { ...DEFAULTS }; }
 }
@@ -54,7 +58,7 @@ export const prefs: Prefs = load();
 
 export function setPref<K extends keyof Prefs>(key: K, value: Prefs[K]) {
   prefs[key] = value;
-  try { localStorage.setItem(STORE, JSON.stringify({ ...prefs, tiers: 2, looks: 3 })); } catch { /* private mode */ }
+  try { localStorage.setItem(STORE, JSON.stringify({ ...prefs, tiers: 2, looks: 3, sound: 1 })); } catch { /* private mode */ }
   listeners.forEach((f) => f(prefs));
 }
 
@@ -63,7 +67,7 @@ export function onPrefs(fn: (p: Prefs) => void) {
   return () => listeners.delete(fn);
 }
 
-/** Effective output level for the sound engine (0 when muted). */
+/** Effective output level for the sound engine (0 while sound is off). */
 export function soundLevel() {
   return prefs.muted ? 0 : prefs.volume;
 }

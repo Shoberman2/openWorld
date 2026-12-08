@@ -39,10 +39,20 @@ const NEAR = 33, FAR = 1900;
 const RIDE_NEAR = 3.5, RIDE = 6, RIDE_FAR = 60;
 /** Where the ride-along camera tries to sit, as an angle from the way they face: ahead to one side first, so you see their face. */
 const RIDE_SIDES = [.55, -.55, Math.PI - .6, Math.PI + .6, 0, Math.PI, Math.PI / 2, -Math.PI / 2];
-/** The resting camera: looking north-west, low enough that the walls and their windows face you. */
-const TURN = -0.55, TILT = 0.66;
-/** The resting zoom takes in the whole city, every project and everyone at work in one look; no closer than SNUG, no farther than WATCH. */
-const SNUG = 420, WATCH = 640;
+/** The resting camera: looking north-west, high enough to see down into the streets, low enough that the walls and their windows face you. */
+const TURN = -0.55, TILT = 0.8;
+/** Over a real city the towers stand shoulder to shoulder: the camera looks down more steeply there, into the streets between them. */
+export const TILT_DENSE = 1.05;
+/** The resting zoom takes in every project and everyone on the way there, close enough to watch them walk; no closer than SNUG, no farther than WATCH. */
+const SNUG = 340, WATCH = 460;
+/**
+ * The model lens. Up over the city the camera stands this many times farther back and looks through a longer lens:
+ * the same streets fill the view, but nothing leans away at the edges and what is far is no smaller than what is near,
+ * so the city reads as a model on a table and an agent is the same size wherever they walk.
+ */
+const LENS = 1.9;
+/** A city with an edge: the map cannot be dragged or pulled out past it. World coordinates, meters. */
+export interface CityBounds { x0: number; x1: number; z0: number; z1: number }
 /** Left alone this long (seconds), the view starts to turn slowly around the city: a full turn takes about eight minutes. */
 const IDLE_AFTER = 7, DRIFT = 0.013;
 /**
@@ -65,6 +75,13 @@ export class CityOverlook {
   private incline = TILT;
   private zoom = 158;
   distance = 158;
+  /** How far the camera really stands from the spot it looks at (`distance`, times the model lens). */
+  eye = 158;
+  /** The street camera's own angle of view, in degrees: the map gives it back when it closes. */
+  private wide = 62;
+  /** The tilt the map opens on and comes back to. */
+  private rest = TILT;
+  private bounds: CityBounds | null = null;
   /** The zoom the map opens on and comes back to: the whole city at work. Scroll in to follow a street. */
   private fit = 600;
   /** Seconds since the view was last touched. */
@@ -327,11 +344,11 @@ export class CityOverlook {
   /** How much the city reads as a model seen from above (0..1): not at all beside an agent in the street, fully once the camera is up. */
   /**
    * How much larger than life the agents are drawn on the map. From far up they keep about the same size on the
-   * screen (a figure on a model city, some 40 px tall in the middle of the view), and come down to life size as the camera comes down to them.
+   * screen (a figure on a model city, some 30 px tall in the middle of the view), and come down to life size as the camera comes down to them.
    */
   get figure() {
     const d = this.distance;
-    return !this.active ? 1 : 1 + Math.max(0, d / 34 - 1) * THREE.MathUtils.smoothstep(d, 70, 220);
+    return !this.active ? 1 : 1 + Math.max(0, d / 26 - 1) * THREE.MathUtils.smoothstep(d, 70, 220);
   }
 
   get miniature() { return !this.active ? 0 : (1 - this.ride) * THREE.MathUtils.smoothstep(this.distance, 70, 240); }
@@ -358,7 +375,16 @@ export class CityOverlook {
    * the cloud layer the city is a white page.
    */
   ceiling = 860;
-  private get far() { return Math.min(FAR, this.ceiling / Math.max(.3, Math.sin(this.incline))); }
+  private get far() {
+    const sky = Math.min(FAR, this.ceiling / Math.max(.3, Math.sin(this.incline)));
+    const b = this.bounds;
+    if (!b) return sky;
+    // No farther out than the city is wide and deep: past that the view would be the land or sea around it.
+    const lens = Math.tan(THREE.MathUtils.degToRad(this.wide) / 2), aspect = window.innerWidth / Math.max(1, window.innerHeight);
+    return Math.max(SNUG, Math.min(sky, (b.x1 - b.x0) / (2 * lens * aspect), (b.z1 - b.z0) * Math.sin(this.incline) / (2 * lens)));
+  }
+  /** Give the city an edge (or take it away): the map stays inside it. */
+  setBounds(bounds: CityBounds | null) { this.bounds = bounds; }
 
   private setAuto(on: boolean) {
     this.auto = on;
@@ -404,7 +430,9 @@ export class CityOverlook {
    * Open the map on `home` (you, in the middle), far enough out to see everything within `reach` meters.
    * The camera rises out of the street you were standing in.
    */
-  open(home: THREE.Vector3, reach = 0) {
+  open(home: THREE.Vector3, reach = 0, tilt = TILT) {
+    this.rest = tilt;
+    if (!this.active) this.wide = this.camera.fov;
     this.active = true;
     this.input.allowPointerLock = false;
     this.input.free();
@@ -414,7 +442,7 @@ export class CityOverlook {
     this.goal.copy(home);
     this.selected = null;
     this.azimuth = TURN;
-    this.incline = TILT;
+    this.incline = this.rest;
     this.fit = Math.min(THREE.MathUtils.clamp(reach * 1.3, SNUG, WATCH), this.far);
     this.limit = THREE.MathUtils.clamp(reach * 1.6, 900, 4000);
     this.idle = 0;
@@ -423,6 +451,10 @@ export class CityOverlook {
     this.tourLeft = 0;
     this.zoom = this.fit;
     this.distance = Math.min(this.fit, 46);
+    this.eye = this.distance;
+    this.clampGoal();
+    this.origin.copy(this.goal);
+    this.center.copy(this.goal);
     this.rate = 2.6;
     this.diving = null;
     this.pointers.clear();
@@ -444,17 +476,20 @@ export class CityOverlook {
   /** The city's agents arrived after the map opened: put them in the middle, unless the view has been moved since. */
   reframe(home: THREE.Vector3, reach: number) {
     if (!this.active || this.selected || this.spot || this.diving || this.zoom !== this.fit || this.goal.distanceTo(this.origin) > 1) return;
-    this.origin.copy(home);
     this.goal.copy(home);
     this.fit = Math.min(THREE.MathUtils.clamp(reach * 1.3, SNUG, WATCH), this.far);
     this.limit = THREE.MathUtils.clamp(reach * 1.6, 900, 4000);
     this.zoom = this.fit;
+    this.clampGoal();
+    this.origin.copy(this.goal);
     this.rate = 2;
   }
 
   close() {
     if (!this.active) return;
     this.active = false;
+    // The street camera gets its own lens back.
+    if (this.camera.fov !== this.wide) { this.camera.fov = this.wide; this.camera.updateProjectionMatrix(); }
     this.input.allowPointerLock = true;
     this.input.consumeMouse();
     this.section.hidden = true;
@@ -481,7 +516,7 @@ export class CityOverlook {
     this.pickNothing();
     this.goal.copy(this.origin);
     this.azimuth = TURN;
-    this.incline = TILT;
+    this.incline = this.rest;
     this.zoom = this.fit;
     this.rate = 4;
   }
@@ -580,7 +615,7 @@ export class CityOverlook {
     const factor = next / this.zoom;
     this.zoom = next;
     this.rate = 7;
-    if (clientX === undefined || clientY === undefined || this.selected) return;
+    if (clientX === undefined || clientY === undefined || this.selected) { if (!this.selected) this.clampGoal(); return; }
     const under = this.groundAt(clientX, clientY);
     if (!under) return;
     this.goal.set(under.x + (this.goal.x - under.x) * factor, this.goal.y, under.z + (this.goal.z - under.z) * factor);
@@ -591,7 +626,7 @@ export class CityOverlook {
   private drag(dx: number, dy: number) {
     if (this.auto) this.setAuto(false);
     this.selected = null;
-    const perPixel = 2 * this.distance * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2) / Math.max(1, window.innerHeight);
+    const perPixel = 2 * this.distance * Math.tan(THREE.MathUtils.degToRad(this.wide) / 2) / Math.max(1, window.innerHeight);
     const across = -dx * perPixel, along = dy * perPixel / Math.max(.35, Math.sin(this.incline));
     this.goal.x += across * Math.cos(this.azimuth) - along * Math.sin(this.azimuth);
     this.goal.z += -across * Math.sin(this.azimuth) - along * Math.cos(this.azimuth);
@@ -601,6 +636,16 @@ export class CityOverlook {
   }
 
   private clampGoal() {
+    const b = this.bounds;
+    if (b) {
+      // Inside the city's edge, and farther inside the farther out the view is, so the frame stays full of city.
+      const inset = this.zoom * .5;
+      const cx = (b.x0 + b.x1) / 2, cz = (b.z0 + b.z1) / 2;
+      const hx = Math.max(20, (b.x1 - b.x0) / 2 - inset), hz = Math.max(20, (b.z1 - b.z0) / 2 - inset);
+      this.goal.x = THREE.MathUtils.clamp(this.goal.x, cx - hx, cx + hx);
+      this.goal.z = THREE.MathUtils.clamp(this.goal.z, cz - hz, cz + hz);
+      return;
+    }
     const dx = this.goal.x - this.origin.x, dz = this.goal.z - this.origin.z;
     const ratio = Math.hypot(dx, dz) / this.limit;
     if (ratio > 1) this.goal.set(this.origin.x + dx / ratio, this.goal.y, this.origin.z + dz / ratio);
@@ -709,7 +754,7 @@ export class CityOverlook {
     if (!this.active) return;
     // Far enough out that the roof is on screen: the camera looks at the foot of the building, and a tower's top would otherwise be above the view.
     const tall = Math.max(0, site.top.y - site.door.y);
-    const lean = Math.sin(this.incline) + Math.cos(this.incline) * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) * .31 - this.incline);
+    const lean = Math.sin(this.incline) + Math.cos(this.incline) * Math.tan(THREE.MathUtils.degToRad(this.wide) * .31 - this.incline);
     const whole = lean > .08 ? tall / lean : tall * 3;
     this.focusOn(site.top, Math.min(this.far, Math.max(THREE.MathUtils.clamp(this.zoom, 110, 210), whole)));
     this.lastRoster = '';
@@ -891,11 +936,18 @@ export class CityOverlook {
     }
     // Riding along, the camera comes down to a little above their head and looks at them, not at the ground.
     const incline = THREE.MathUtils.lerp(this.incline, THREE.MathUtils.lerp(.2, .5, THREE.MathUtils.smoothstep(this.distance, 8, RIDE_FAR)), this.ride);
-    const radius = Math.cos(incline) * this.distance;
+    // The model lens comes in as the camera rises out of the street. It stays under the clouds: pulled out that far,
+    // the lens widens again instead of the camera climbing into them.
+    const long = 1 + (LENS - 1) * (1 - this.ride) * THREE.MathUtils.smoothstep(this.distance, 60, 200);
+    const sky = this.ceiling / Math.max(.3, Math.sin(incline)) * .97;
+    this.eye = Math.max(this.distance, Math.min(this.distance * long, sky));
+    const fov = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(this.wide) / 2) * this.distance / this.eye));
+    if (Math.abs(this.camera.fov - fov) > .01) { this.camera.fov = fov; this.camera.updateProjectionMatrix(); }
+    const radius = Math.cos(incline) * this.eye;
     const xCam = this.center.x + Math.sin(this.azimuth) * radius;
     const zCam = this.center.z + Math.cos(this.azimuth) * radius;
     const lift = this.ride * 1.05;
-    const eyeY = this.center.y + lift + Math.sin(incline) * this.distance;
+    const eyeY = this.center.y + lift + Math.sin(incline) * this.eye;
     const roof = this.world.colliders.topBelow(xCam, zCam, this.ride > .5 ? eyeY + 1 : Infinity);
     this.eyePosition.set(xCam, Math.max(eyeY, THREE.MathUtils.lerp(roof + 9, Math.max(roof, this.world.groundY(xCam, zCam)) + .6, this.ride)), zCam);
     this.cameraLook.copy(this.center);

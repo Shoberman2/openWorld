@@ -117,9 +117,10 @@ export class Labels {
     let n = 0;
     for (const s of shown) {
       const half = Math.min(150, (s.it.el.textContent?.length ?? 10) * 3.8 + 14);
-      // A label that matters (rank 3 and up: work is going on there, or someone is on the way to it) moves a row up or down before it gives way to a neighbor.
+      // A label that matters (rank 3 and up: work is going on there, or someone is on the way to it) moves a row or two up before it gives way to a neighbor.
       let r: { x0: number; x1: number; y0: number; y1: number } | null = null, y = s.y;
-      if (n < this.maxVisible) for (const shift of s.it.rank >= 3 ? [0, -34, 34] : [0]) {
+      // (Up, never down: what a label names stands just under it, and a label moved down would sit on its neighbor.)
+      if (n < this.maxVisible) for (const shift of s.it.rank >= 3 ? [0, -34, -68] : [0]) {
         const box = { x0: s.x - half, x1: s.x + half, y0: s.y + shift - 30, y1: s.y + shift + 4 };
         if (placed.some((p) => box.x0 < p.x1 && p.x0 < box.x1 && box.y0 < p.y1 && p.y0 < box.y1)) continue;
         r = box; y = s.y + shift;

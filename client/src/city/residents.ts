@@ -34,6 +34,7 @@ export type MeetupKind = 'cafe' | 'park' | 'office';
 interface Meetup { kind: MeetupKind; name: string; position: THREE.Vector3; handoff: boolean; project?: string }
 /** A car is never drawn more than this much larger than life: beyond it, it would not fit its own lane. */
 const CAR_BIG = 4.5;
+const UP = new THREE.Vector3(0, 1, 0);
 interface Meeting { a: Resident; b: Resident; venue: Meetup; time: number; greeting: number; speaker: number }
 /** Over the door and into the seat, or back out onto the curb. */
 interface Hop { t: number; from: THREE.Vector3; to: THREE.Vector3; into: boolean; yaw0: number; yaw1: number }
@@ -196,7 +197,11 @@ export class CityResidents {
     const ranked = [...this.homes].sort((a, b) => Math.abs(route(a) - 165) - Math.abs(route(b) - 165));
     const nearby = ranked.filter((h) => route(h) >= 65 && route(h) < 390);
     const homes = nearby.length ? nearby : ranked;
-    const home = homes[seed % Math.min(3, homes.length)];
+    // A home of their own while there is one nearby, so the agents set out from different doors and not in a huddle.
+    const taken = new Set([...this.residents.values()].map((r) => r.home));
+    const free = homes.filter((h) => !taken.has(h));
+    const pool = free.length ? free : homes;
+    const home = pool[seed % Math.min(3, pool.length)];
     const accent = botAccent(work.provider, work.model);
     const bot = makeBot({ accent, seed, name: work.name });
     bot.root.visible = false;
@@ -815,6 +820,8 @@ export class CityResidents {
     if (r.cab) this.dropCab(r);
     if (r.car) { r.car.group.removeFromParent(); r.car.dispose(); }
     if (r.meeting) this.endMeeting(r.meeting, r);
+    const halo = this.halos.get(id);
+    if (halo) { halo.group.removeFromParent(); halo.ring.dispose(); halo.fill.dispose(); halo.edge.dispose(); this.halos.delete(id); }
     this.residents.delete(id);
   }
 
@@ -902,6 +909,42 @@ export class CityResidents {
   }
 
   /**
+   * Seen from above, everyone out in the city stands on a ring of their own color (a white edge around it, so it
+   * shows on lawn and on paving alike): the eye finds them at once, and can tell them apart. It lies on the ground
+   * they walk on, tilted with the street on a hill.
+   */
+  private readonly halos = new Map<string, { group: THREE.Group; ring: THREE.MeshBasicMaterial; fill: THREE.MeshBasicMaterial; edge: THREE.MeshBasicMaterial; t: number }>();
+  private readonly haloGeo = {
+    ring: new THREE.RingGeometry(.62, .84, 48).rotateX(-Math.PI / 2),
+    edge: new THREE.RingGeometry(.84, .93, 48).rotateX(-Math.PI / 2),
+    fill: new THREE.CircleGeometry(.62, 48).rotateX(-Math.PI / 2),
+  };
+  private readonly haloUp = new THREE.Vector3();
+  private placeHalo(id: string, r: Resident, show: number, size: number, dt: number) {
+    let h = this.halos.get(id);
+    if (show < .02) { if (h) h.group.visible = false; return; }
+    if (!h) {
+      const mat = (color: number) => new THREE.MeshBasicMaterial({ color, transparent: true, depthWrite: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+      h = { group: new THREE.Group(), ring: mat(r.accent), fill: mat(r.accent), edge: mat(0xffffff), t: 0 };
+      h.group.add(new THREE.Mesh(this.haloGeo.fill, h.fill), new THREE.Mesh(this.haloGeo.ring, h.ring), new THREE.Mesh(this.haloGeo.edge, h.edge));
+      h.group.renderOrder = 3;
+      this.group.add(h.group);
+      this.halos.set(id, h);
+    }
+    h.t += dt;
+    h.ring.color.setHex(r.accent); h.fill.color.setHex(r.accent);
+    h.ring.opacity = .95 * show; h.edge.opacity = .9 * show; h.fill.opacity = .22 * show;
+    const { x, z } = r.position, y = this.world.groundY(x, z);
+    // The ground's own tilt, measured across the ring.
+    const e = Math.max(1, size * .6);
+    this.haloUp.set(this.world.groundY(x - e, z) - this.world.groundY(x + e, z), 2 * e, this.world.groundY(x, z - e) - this.world.groundY(x, z + e)).normalize();
+    h.group.quaternion.setFromUnitVectors(UP, this.haloUp);
+    h.group.position.set(x, Math.max(y, r.position.y - .2) + .3, z);
+    h.group.scale.setScalar(size * (this.motion.matches ? 1 : 1 + .05 * Math.sin(h.t * 2.6)));
+    h.group.visible = true;
+  }
+
+  /**
    * `reach`: how far from `center` agents are drawn and named (the whole city, when the map is zoomed out).
    * `big`: how much larger than life they are drawn, so they can be followed from high above.
    * `trails`: how strongly the way ahead of each one is drawn on the ground (0: not at all, on the street).
@@ -963,6 +1006,7 @@ export class CityResidents {
           root.rotation.y = r.heading;
         }
         if (!inCar) root.scale.setScalar(big);
+        this.placeHalo(id, r, overhead ? trails : 0, inCar ? Math.min(big, CAR_BIG) * 2.4 : big, dt);
         bot.seated = r.hop ? bot.seated : inCar;
         bot.speed = r.speed;
         bot.steer = r.steer;
@@ -990,6 +1034,7 @@ export class CityResidents {
         this.labels.remove(key);
         this.interactions.remove(key);
         r.bot.root.visible = false;
+        this.placeHalo(id, r, 0, 1, dt);
         if (r.car) r.car.group.visible = false;
       }
     }

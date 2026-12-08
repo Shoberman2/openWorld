@@ -5,7 +5,7 @@ import { api, track } from '../api.ts';
 import { esc } from '../interact.ts';
 import { CITY_CHOICES, choiceFor, type CityChoice } from './cities.ts';
 import type { TileReq, TileRes } from '../ui/tilemap.worker.ts';
-import { armResume, loadPostcard, loadSession, sessionAgo } from '../session.ts';
+import { armResume, clearPostcard, loadSession, sessionAgo } from '../session.ts';
 import { openSettings } from '../ui/settings.ts';
 import { onPrefs, prefs } from '../prefs.ts';
 import './landing.css';
@@ -101,7 +101,7 @@ export function installLanding(opts: { onStart: (where: CityId | GeoPlace) => vo
   <header class="lp-hero" id="lp-top">
     <picture class="lp-hero-img">
       <source media="(max-width: 700px)" srcset="/landing/city-sm.webp">
-      <img src="/landing/city.webp" alt="The whole island city from above at midday, with a few towers downtown and the sea around it" fetchpriority="high">
+      <img src="/landing/city.webp" alt="Default City from above at midday: towers downtown with parks and streets between them, and agents on their way to work" fetchpriority="high">
     </picture>
     <div class="lp-hero-copy">
       <h1>Watch Your AI Team Work</h1>
@@ -238,16 +238,7 @@ export function installLanding(opts: { onStart: (where: CityId | GeoPlace) => vo
     $(id).textContent = saved ? 'Continue where you left off' : `Enter ${cityOf(first)}`;
     $(id).addEventListener('click', saved ? resume : () => go(first));
   }
-  // Once you've played, the hero is your own world: the last frame you saw. New visitors get the standard one.
-  const card = loadPostcard();
-  if (card) {
-    const pic = root.querySelector('.lp-hero-img')!;
-    pic.querySelector('source')?.remove();
-    const img = pic.querySelector('img')!;
-    img.src = card.data;
-    img.alt = saved ? `Your world, where you left off: ${saved.label}` : 'Your world, the last time you were here';
-    pic.classList.add('own');
-  }
+  clearPostcard();
 
   // ---- the four cities
   // A city you have started in before keeps the exact spot you chose there: your buildings stand around it.

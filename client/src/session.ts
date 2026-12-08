@@ -59,19 +59,7 @@ export function sessionAgo(s: SavedSession) {
   return d === 1 ? 'yesterday' : `${d} days ago`;
 }
 
-// ---- A postcard of your own world: the last clean frame you saw, used as the landing page's hero ----
-const POSTCARD = 'openworld.postcard';
-export interface Postcard { data: string; savedAt: number }
-
-export function savePostcard(data: string) {
-  try { localStorage.setItem(POSTCARD, JSON.stringify({ data, savedAt: Date.now() })); } catch { /* full or private mode: keep the standard hero */ }
-}
-
-export function loadPostcard(): Postcard | null {
-  try {
-    const p = JSON.parse(localStorage.getItem(POSTCARD) ?? 'null') as Postcard | null;
-    return p && typeof p.data === 'string' && p.data.startsWith('data:image/') && Date.now() - p.savedAt < MAX_AGE ? p : null;
-  } catch {
-    return null;
-  }
+/** The landing page used to keep a snapshot of the last frame you saw as its picture. It no longer does: clear the stored one. */
+export function clearPostcard() {
+  try { localStorage.removeItem('openworld.postcard'); } catch { /* private mode: nothing was stored */ }
 }

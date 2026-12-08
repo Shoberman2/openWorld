@@ -207,18 +207,18 @@ function display(page: HTMLElement) {
       </section>
       <section class="st-group">
         <h4>Sound</h4>
+        ${toggle('sound', 'Sound', 'Wind, traffic, the city, the chime when an agent needs you, and spoken replies. Off until you turn it on here.', !prefs.muted)}
         <div class="st-row">
-          <div class="st-act"><b>Volume</b><span>Wind, thrusters and the city.</span></div>
+          <div class="st-act"><b>Volume</b><span>How loud it is once sound is on.</span></div>
           <div class="st-vol"><input type="range" min="0" max="100" step="1" value="${Math.round(prefs.volume * 100)}" aria-label="Volume"><output>${Math.round(prefs.volume * 100)}%</output></div>
         </div>
-        ${toggle('mute', 'Mute', 'Silence everything.', prefs.muted)}
       </section>
       ${Ear.supported() ? `<section class="st-group">
         <h4>Voice</h4>
         <div class="st-row">
           <div class="st-act"><b>Speak</b><span>Press Speak in the chat bar${keymap.keys('speak')[0] ? `, or ${keymap.label('speak')},` : ''} and say what you want: "Show the map", "Make it night", "Let it snow", "Go to" a project by name${DEMO ? '' : ', "Visit the Chairman". Anything else goes to the Chairman'}. Your voice is turned into words on this computer and is never sent anywhere. The first time, it downloads a speech model.</span></div>
         </div>
-        ${toggle('voice-replies', 'Spoken replies', DEMO ? 'What was done is said aloud.' : "What was done, and the Chairman's answer to what you asked aloud, are read to you.", prefs.voiceReplies)}
+        ${toggle('voice-replies', 'Spoken replies', DEMO ? 'What was done is said aloud, when Sound is on.' : "What was done, and the Chairman's answer to what you asked aloud, are read to you, when Sound is on.", prefs.voiceReplies)}
         ${toggle('voice-keep', 'Keep listening', DEMO ? 'The microphone stays on after you press Speak, until you press it again or say "Stop listening".' : 'The microphone stays on after you press Speak, until you press it again or say "Stop listening". To ask the Chairman while it is on, start with his name: "Chairman, what is everyone working on?"', prefs.voiceKeep)}
       </section>` : ''}`;
   };
@@ -232,7 +232,7 @@ function display(page: HTMLElement) {
     const id = t.dataset.toggle;
     if (id === 'loc') setPref('showLocation', !prefs.showLocation);
     else if (id === 'look') lookLabels.on = !lookLabels.on;
-    else if (id === 'mute') setPref('muted', !prefs.muted);
+    else if (id === 'sound') setPref('muted', !prefs.muted);
     else if (id === 'voice-replies') setPref('voiceReplies', !prefs.voiceReplies);
     else if (id === 'voice-keep') setPref('voiceKeep', !prefs.voiceKeep);
     else if (id === 'notify') {

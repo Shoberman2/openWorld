@@ -5,6 +5,7 @@ import type { GameCtx } from '../ctx.ts';
 import { api, onLive, track } from '../api.ts';
 import { esc } from '../interact.ts';
 import { toast } from './panel.ts';
+import { prefs } from '../prefs.ts';
 import { openReview } from './review.ts';
 import './work.css';
 
@@ -12,13 +13,15 @@ let audio: AudioContext | null = null;
 
 /** A soft two-note chime, three times. Quiet on purpose: it's a nudge, not an alarm. */
 function ringtone() {
+  // Sound is off until it is turned on in Settings: the card still shows, silently.
+  if (prefs.muted) return;
   try {
     audio ??= new AudioContext();
     const ctx = audio;
     if (ctx.state === 'suspended') void ctx.resume();
     const t0 = ctx.currentTime + 0.05;
     const out = ctx.createGain();
-    out.gain.value = 0.11;
+    out.gain.value = 0.11 * Math.min(1, prefs.volume / 0.8);
     out.connect(ctx.destination);
     for (let r = 0; r < 3; r++) {
       for (const [i, f] of [[0, 1318.5], [1, 987.8]] as const) {

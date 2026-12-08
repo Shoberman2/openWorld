@@ -14,7 +14,7 @@ export interface CityChoice {
 export const CITY_CHOICES: CityChoice[] = [
   {
     id: 'default', name: 'Default City', zoom: 15,
-    line: 'An island downtown made for watching your agents work. It loads in seconds and needs no map download.',
+    line: 'An island city made for watching your agents work: towers, parks and streets you can see into. It loads in seconds and needs no map download.',
     place: { name: DEFAULT_CITY.name, label: DEFAULT_CITY.name, lat: DEFAULT_CITY.lat, lon: DEFAULT_CITY.lon, countryCode: 'us', kind: 'city' },
   },
   {
