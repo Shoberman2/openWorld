@@ -48,6 +48,17 @@ const HOUSE = [
   'When you changed files, end with a short plain summary of what changed.',
 ].join(' ');
 
+/**
+ * The Chairman: the one chat the bar and your voice talk to. He is told who he is and, fresh with every message,
+ * what every other chat in the city is doing, so he can answer for the whole workforce.
+ */
+const CHAIR = [
+  'You are the Chairman: the one agent in this city the user talks to first, from the chat bar and by voice. Your desk is in the General building.',
+  'Every other chat is an agent at work in the building of its project. The list below says what each one is doing; it is fresh every time the user writes.',
+  'Use it to answer for the whole workforce ("what is everyone doing?", "is the login fix done?"). You cannot write into the other chats: when work belongs in one of them, say which project it is and give the one line to send there.',
+  'Your replies may be read aloud: keep them short and plain unless asked for detail.',
+].join(' ');
+
 /** Plan mode: the agent may look but not touch (its access is read-only for the turn), and is told so. */
 const PLAN = 'Plan mode is on. Do not change any files and do not run commands that change anything. Read what you need, then lay out the plan as short, concrete steps and stop. The user will say when to carry it out.';
 const PLAN_OVER = 'Plan mode is off now: you may carry out the work.';
@@ -65,7 +76,7 @@ interface Stored extends ChatThread {
 }
 
 /** One message with everything it was sent with (a queued one keeps the settings it was written under). */
-interface Ask { text: string; model?: string | null; access?: ChatAccess | null; mode?: ChatMode | null; options?: ChatOptions | null }
+interface Ask { text: string; model?: string | null; access?: ChatAccess | null; mode?: ChatMode | null; options?: ChatOptions | null; /** Sent to the Chairman (the chat the bar talks to). */ chair?: boolean }
 interface Waiting extends Ask { id: string }
 
 interface Turn {
@@ -75,6 +86,8 @@ interface Turn {
   abort: AbortController;
   stopped: boolean;
   timer: NodeJS.Timeout | null;
+  /** This turn is the Chairman's: he is briefed on the rest of the city. */
+  chair?: boolean;
 }
 
 const threads = new Map<string, Stored>();
@@ -434,9 +447,25 @@ function cliCommand(engine: CliEngine, model: string, access: ChatAccess, prompt
   return { bin: r.bin, args: cmd.args, stdin: cmd.stdin };
 }
 
-/** Everything an agent in this project is told besides the message itself. */
-function rulesFor(project: ChatProject, plan: boolean) {
+/** The state of every other chat, project by project, for the Chairman. */
+function briefing(self: Stored) {
+  const lines: string[] = [];
+  for (const p of allProjects()) {
+    const mine = [...threads.values()].filter((t) => t.projectId === p.id && t.id !== self.id).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 8);
+    if (!mine.length) { if (p.id !== GENERAL.id) lines.push(`- ${p.name}${p.finishedAt ? ' (marked finished)' : ''}: no chats yet`); continue; }
+    lines.push(`- ${p.name}${p.dir ? ` (${p.dir})` : ''}${p.finishedAt ? ' (marked finished)' : ''}:`);
+    for (const t of mine) {
+      const state = t.status === 'running' ? `working now (${t.lastAction || 'working'})` : t.status === 'error' ? 'hit a problem' : t.unread ? 'answered, and the user has not read it yet' : 'answered';
+      lines.push(`  - "${t.title}": ${state}${t.preview ? `. Latest: ${t.preview.replace(/\s+/g, ' ').slice(0, 140)}` : ''}`);
+    }
+  }
+  return `${CHAIR}\n\nThe city right now:\n${lines.join('\n') || 'No other chats yet.'}`;
+}
+
+/** Everything an agent in this project is told besides the message itself (`chair`: the Chairman's own chat, with his briefing). */
+function rulesFor(project: ChatProject, plan: boolean, chair: Stored | null = null) {
   const parts = [HOUSE];
+  if (chair) parts.push(briefing(chair));
   const mine = settings.instructions.trim(), here = project.instructions?.trim();
   if (mine) parts.push(`The user's standing instructions for every chat:\n${mine}`);
   if (here) parts.push(`The user's instructions for this project (${project.name}):\n${here}`);
@@ -455,7 +484,7 @@ function runCli(turn: Turn, engine: CliEngine, model: string, prompt: string, pr
   const session = t.session && t.session.engine === engine && t.session.dir === dir ? t.session.id : null;
   const r = runner(RUNNER_ID[engine])!;
   const plan = t.mode === 'plan';
-  const rules = rulesFor(project, plan);
+  const rules = rulesFor(project, plan, turn.chair ? t : null);
   // A session that was told something else last time (new instructions, plan mode on or off) hears the difference.
   const told = session ? t.session?.rules : undefined;
   const extra = rules.slice(HOUSE.length).trim(), had = (told ?? HOUSE).slice(HOUSE.length).replace(PLAN, '').trim();
@@ -556,7 +585,7 @@ async function sse(res: globalThis.Response, onText: (text: string) => void, tex
 
 async function runApi(turn: Turn, engine: Exclude<ChatEngineId, CliEngine>, model: string, project: ChatProject) {
   const t = turn.thread;
-  const rules = rulesFor(project, t.mode === 'plan');
+  const rules = rulesFor(project, t.mode === 'plan', turn.chair ? t : null);
   const history = t.messages.slice(0, -1).filter((m) => textOf(m)).slice(-40).map((m) => ({ role: m.role, content: textOf(m) }));
   const signal = turn.abort.signal;
   const json = { 'content-type': 'application/json' };
@@ -668,7 +697,7 @@ async function startTurn(t: Stored, ask: Ask) {
   t.messages.push(userMessage, reply);
   // A chat is called by the subject of the first thing it was asked.
   if (t.messages.length === 2) t.title = subject(text);
-  const turn: Turn = { thread: t, message: reply, proc: null, abort: new AbortController(), stopped: false, timer: null };
+  const turn: Turn = { thread: t, message: reply, proc: null, abort: new AbortController(), stopped: false, timer: null, chair: !!ask.chair };
   turns.set(t.id, turn);
   broadcast({ type: 'chat:message', threadId: t.id, message: userMessage });
   broadcast({ type: 'chat:message', threadId: t.id, message: reply });
@@ -677,7 +706,7 @@ async function startTurn(t: Stored, ask: Ask) {
   try {
     if (FAKE) {
       const told = rulesFor(project, false) !== HOUSE;
-      runFake(turn, text, [model.label, t.options.effort ? `${t.options.effort} effort` : '', t.options.fast ? 'fast' : '', told ? 'with your instructions' : ''].filter(Boolean).join(', '));
+      runFake(turn, text, [model.label, t.options.effort ? `${t.options.effort} effort` : '', t.options.fast ? 'fast' : '', told ? 'with your instructions' : '', ask.chair ? `as the Chairman, briefed on ${Math.max(0, threads.size - 1)} other chats` : ''].filter(Boolean).join(', '));
     } else if (model.agent) runCli(turn, model.engine as CliEngine, model.model, text, project);
     else void runApi(turn, model.engine as Exclude<ChatEngineId, CliEngine>, model.model, project).then(
       () => finishTurn(turn),
@@ -799,6 +828,7 @@ export function registerChat(app: Express, h: Handler, send: (msg: ServerMsg) =>
     access: accessOf(req.body?.access),
     mode: modeOf(req.body?.mode),
     options: req.body?.options && typeof req.body.options === 'object' ? req.body.options as ChatOptions : null,
+    chair: req.body?.chair === true,
   });
 
   app.get('/api/chat/threads/:id', h(async (req): Promise<ChatThread> => {

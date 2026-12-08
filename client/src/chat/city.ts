@@ -39,7 +39,7 @@ export const threadOf = (residentId: string) => (residentId.startsWith('chat:') 
 const onDuty = (t: ChatThreadInfo, now: number) => !chat.project(t.projectId).finishedAt && (t.status === 'running' || (!!t.finishedAt && now - Date.parse(t.finishedAt) < STAY_MS));
 const INSIDE = new Set(['At work', 'Waiting for input']);
 /** One agent of a building: who, on what, and what they are doing this moment. */
-export interface CrewMember { id: string; name: string; title: string; doing: string; tone: 'work' | 'way' | 'wait' | 'error' | 'rest' }
+export interface CrewMember { id: string; name: string; title: string; doing: string; tone: 'work' | 'way' | 'wait' | 'error' | 'rest'; /** The Chairman (his chat's id is empty until he has been written to). */ master?: boolean }
 
 function inRing(p: number[], x: number, z: number) {
   let inside = false;
@@ -96,6 +96,11 @@ export interface ChatCityOptions {
   /** Other work going on in a building (coding agents started elsewhere), so its doors stay open. */
   otherWork: (site: Site) => number;
   night: () => number;
+  /**
+   * The Chairman's chat (the one the bar talks to; null before its first message). Given at all, the city has a
+   * Chairman: he keeps his desk in the General building, is always in, and never commutes.
+   */
+  master?: () => string | null;
 }
 
 export class ChatCity {
@@ -137,14 +142,26 @@ export class ChatCity {
     return this.projectOf(site)?.finishedAt ?? null;
   }
 
-  private threadsAt(site: Site) { return chat.threads.filter((t) => this.site(t.projectId) === site); }
+  private get masterId() { return this.o.master?.() ?? null; }
+  /** The Chairman's chat, once he has been written to. */
+  masterThread(): ChatThreadInfo | null { const id = this.masterId; return id ? chat.thread(id) : null; }
+  /** The building the Chairman keeps his desk in: the General room. */
+  headquarters(): Site | null { return this.o.master ? this.site('general') : null; }
+  isHeadquarters(site: Site) { return !!this.o.master && this.headquarters() === site; }
+  /** Where a chat's agent works: its project's building, except the Chairman, who works from his own desk whatever the chat is about. */
+  private siteOf(t: ChatThreadInfo) { return t.id === this.masterId ? this.headquarters() : this.site(t.projectId); }
+
+  private threadsAt(site: Site) { return chat.threads.filter((t) => this.siteOf(t) === site); }
 
   /** The city's view of every chat: who is on duty and where. Working agents first, then the latest sleepers. */
   work(): CityWork[] {
     const now = Date.now();
     const jobs: CityWork[] = [];
     let resting = 0;
+    const master = this.masterId;
     for (const t of chat.threads) {
+      // The Chairman has no apartment and no commute: he is at his desk.
+      if (t.id === master) continue;
       const duty = onDuty(t, now);
       if (!duty && resting++ >= NEIGHBORS) continue;
       const site = this.site(t.projectId);
@@ -163,7 +180,9 @@ export class ChatCity {
   inside(site: Site): { thread: ChatThreadInfo; working: boolean }[] {
     const bodies = this.o.residents();
     const now = Date.now();
+    const master = this.masterId;
     return this.threadsAt(site).filter((t) => {
+      if (t.id === master) return true;
       if (!onDuty(t, now)) return false;
       // In a city where agents walk, the lights wait for them to arrive.
       const body = bodies?.find((r) => r.id === `chat:${t.id}`);
@@ -174,7 +193,7 @@ export class ChatCity {
   /** Chats working per building, for the signs over the roofs and the directory. */
   counts() {
     const m = new Map<string, number>();
-    for (const t of chat.working) { const s = this.site(t.projectId); if (s) m.set(s.repo.name, (m.get(s.repo.name) ?? 0) + 1); }
+    for (const t of chat.working) { const s = this.siteOf(t); if (s) m.set(s.repo.name, (m.get(s.repo.name) ?? 0) + 1); }
     return m;
   }
 
@@ -185,13 +204,22 @@ export class ChatCity {
     const now = Date.now();
     const here = this.inside(site);
     const rank = (t: ChatThreadInfo) => (t.status === 'running' ? 0 : t.status === 'error' ? 1 : onDuty(t, now) ? 2 : 3);
-    return this.threadsAt(site).sort((a, b) => rank(a) - rank(b)).slice(0, most).map((t) => {
+    const master = this.masterId;
+    const chairman: CrewMember[] = this.isHeadquarters(site) && !this.masterThread()
+      ? [{ id: '', name: 'Chairman', title: 'Ask him anything', doing: 'At his desk', tone: 'rest', master: true }] : [];
+    return [...chairman, ...this.threadsAt(site).sort((a, b) => rank(a) - rank(b)).slice(0, most).map((t): CrewMember => {
+      // The Chairman is never on the way and never at home: working, done and waiting to be read, or at his desk.
+      if (t.id === master) {
+        const [doing, tone]: [string, CrewMember['tone']] = t.status === 'running' ? [t.lastAction || 'Working', 'work'] : t.status === 'error' ? ['Hit a problem', 'error']
+          : t.unread ? ['Done, waiting for you', 'wait'] : ['At his desk', 'rest'];
+        return { id: t.id, name: 'Chairman', title: t.title, doing, tone, master: true };
+      }
       const inside = here.some((x) => x.thread === t);
       const [doing, tone]: [string, CrewMember['tone']] = t.status === 'running' ? (inside ? [t.lastAction || 'Working', 'work'] : ['On the way', 'way'])
         : t.status === 'error' ? ['Hit a problem', 'error']
         : onDuty(t, now) ? (inside ? [t.unread ? 'Done, waiting for you' : 'At the desk', 'wait'] : ['On the way to the desk', 'way']) : ['At home', 'rest'];
       return { id: t.id, name: t.title, title: t.title, doing, tone };
-    });
+    })];
   }
 
   /** The line a building's tag carries on the map: what is being done in there, who is coming, who is waiting for you. */
@@ -209,13 +237,20 @@ export class ChatCity {
     if (first.tone === 'way') return { tone: 'way', words: `On the way · ${about}` };
     return { tone: 'wait', words: first.doing === 'At the desk' ? `At the desk · ${about}` : `Done, waiting for you · ${about}` };
   }
-  locked(site: Site) { return this.isWorkplace(site) && !this.inside(site).length && !this.o.otherWork(site); }
+  /** A workplace with nobody in it is locked. The Chairman's building never is: he is always in. */
+  locked(site: Site) { return this.isWorkplace(site) && !this.isHeadquarters(site) && !this.inside(site).length && !this.o.otherWork(site); }
+  /** How many are in the building for its lights: the agents inside, and the Chairman in his. */
+  lit(site: Site) { return this.inside(site).length + (this.isHeadquarters(site) && !this.masterThread() ? 1 : 0); }
 
   /** What the door says: who is in, or who has the key. */
   doorWords(site: Site): string | null {
     if (!this.isWorkplace(site)) return null;
     const count = (n: number) => `${n} agent${n === 1 ? '' : 's'}`;
     const here = this.inside(site);
+    if (this.isHeadquarters(site)) {
+      const busy = here.filter((x) => x.working).length;
+      return busy ? `Open · ${count(busy)} working` : 'Open · The Chairman is in';
+    }
     if (here.length) {
       const busy = here.filter((x) => x.working).length;
       return busy ? `Open · ${count(busy)} working` : `Open · ${count(here.length)} at the desk`;
@@ -242,9 +277,10 @@ export class ChatCity {
     const lit = new Set<string>();
     for (const site of places) {
       const here = this.inside(site);
-      const isLocked = !here.length && !this.o.otherWork(site);
+      const chair = this.isHeadquarters(site);
+      const isLocked = !chair && !here.length && !this.o.otherWork(site);
       if (isLocked) locked.push(site.door);
-      if (here.length) lit.add(site.repo.name);
+      if (here.length || chair) lit.add(site.repo.name);
       signature += `${site.repo.name}:${isLocked ? 'L' : 'O'}:${here.map((x) => `${x.thread.agent}${x.working ? '*' : ''}`).join(',')}:${this.threadsAt(site).filter((t) => onDuty(t, now)).length};`;
     }
     setEntranceLocks(locked);

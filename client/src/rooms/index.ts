@@ -10,7 +10,11 @@ import { planarUV, plasterDetail, surfaceMaterial, type SurfaceName } from './su
 import { quality } from '../engine.ts';
 import { botAccent, makeBot, type Bot } from '../city/bot.ts';
 
-export interface RoomOccupant { id: string; name: string; seed: number; action: () => void; /** What they're working on, shown over their head. */ task?: string; /** The color of the model family they run on. */ accent?: number; /** At the desk with nothing to do until you write back. */ waiting?: boolean }
+export interface RoomOccupant { id: string; name: string; seed: number; action: () => void; /** What they're working on, shown over their head. */ task?: string; /** The color of the model family they run on. */ accent?: number; /** At the desk with nothing to do until you write back. */ waiting?: boolean;
+  /** Nothing asked of them and nothing new to read: they look up at whoever walks in. */ resting?: boolean;
+  /** In a spoken conversation with you right now. */ talking?: boolean; listening?: boolean;
+  /** What walking up to them offers, in place of "Open this chat". */ label?: string;
+  /** Whose room it is: a little larger than the rest. */ lead?: boolean }
 interface OccupantSlot { position: THREE.Vector3; yaw: number }
 interface RoomFloor { group: THREE.Group; inter: RoomInteraction[]; slots: OccupantSlot[] }
 import { furnishStore, storeType, STORE_LOOK, type Poi, type StoreKit } from './stores.ts';
@@ -309,10 +313,12 @@ export function buildGenericInterior(info: BuildingInfo): GenericInterior {
         npc.root.position.y += .61;
       }
       scene.add(npc.root);
+      // A chat goes by its subject, so the prompt offers the chat and says what it is about.
+      const state = occupants.kind === 'sleeping' ? 'Sleeping' : occupants.kind === 'meeting' ? 'Project meetup' : '';
+      const about = person.label ? state || person.task || 'At work' : [person.name, state].filter(Boolean).join(' · ');
       people.set(person.id, { npc, waiting: () => !!occupants.list().find((o) => o.id === person.id)?.waiting, inter: {
         id: `room-agent:${person.id}`, position: slot.position, radius: 3.2, weight: 0.55,
-        label: occupants.kind === 'sleeping' ? `Check on ${person.name}` : `Talk to ${person.name}`,
-        sub: occupants.kind === 'sleeping' ? 'Sleeping' : occupants.kind === 'meeting' ? 'Project meetup' : person.task ?? 'At work', action: person.action,
+        label: person.label ?? 'Open this chat', sub: about || 'At work', action: person.action,
       } });
     }
     api.onInteractionsChanged?.();
