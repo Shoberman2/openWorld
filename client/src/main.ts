@@ -51,6 +51,7 @@ import { markHtml, projectColor, projectInitials } from './city/marks.ts';
 import { ProjectBoard, type BoardMember, type BoardProject, type BoardTone } from './city/board.ts';
 import { CityOverlook, TILT_DENSE, type CityBounds, type MapSpot } from './city/overlook.ts';
 import { DEFAULT_CITY_EDGE, isDefaultCity } from '../../shared/defaultCity.ts';
+import { choiceFor } from './landing/cities.ts';
 import { CityRewind, CityTimeline } from './city/timeline.ts';
 import { attentionCount, openCityInbox, type InboxSource } from './city/inbox.ts';
 import { hashStr } from './city/layout.ts';
@@ -1107,12 +1108,20 @@ async function start(where: CityId | GeoPlace) {
   }
   /**
    * The edge of the city on the map. Default City is an island: its shore. A real city has no edge of its own, so
-   * the map keeps to the district around where you started.
+   * the map keeps to its district (New York), or to the blocks around where you started.
    */
   function cityEdge(): CityBounds | null {
     if (!earth?.atHome) return null;
     if (isDefaultCity(earth.home)) return { x0: -DEFAULT_CITY_EDGE.x, x1: DEFAULT_CITY_EDGE.x, z0: -DEFAULT_CITY_EDGE.z, z1: DEFAULT_CITY_EDGE.z };
-    return { x0: -DISTRICT, x1: DISTRICT, z0: -DISTRICT, z1: DISTRICT };
+    const edge = { x0: -DISTRICT, x1: DISTRICT, z0: -DISTRICT, z1: DISTRICT };
+    // A city with a district of its own (New York: most of Manhattan) reaches that far, wherever in it you started.
+    const district = choiceFor(earth.home)?.district, at = earth.home;
+    if (district && at.lat > district.south && at.lat < district.north && at.lon > district.west && at.lon < district.east) {
+      const a = earth.frame.toLocal(district.north, district.west), b = earth.frame.toLocal(district.south, district.east);
+      edge.x0 = Math.min(edge.x0, a.x, b.x); edge.x1 = Math.max(edge.x1, a.x, b.x);
+      edge.z0 = Math.min(edge.z0, a.z, b.z); edge.z1 = Math.max(edge.z1, a.z, b.z);
+    }
+    return edge;
   }
   /** On foot, at the wheel or in the air, Default City ends a little way out to sea: there is only open water past it. */
   let edgeToldAt = -1e9;
