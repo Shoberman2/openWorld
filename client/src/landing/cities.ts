@@ -9,6 +9,8 @@ export interface CityChoice {
   place: GeoPlace;
   /** Map zoom of the card's picture. */
   zoom: number;
+  /** The part of the real city the map view keeps to (degrees). Without one, the map keeps to the blocks around the start. */
+  district?: { south: number; north: number; west: number; east: number };
 }
 
 export const CITY_CHOICES: CityChoice[] = [
@@ -21,6 +23,8 @@ export const CITY_CHOICES: CityChoice[] = [
     id: 'nyc', name: 'New York City', zoom: 16,
     line: 'Midtown Manhattan from the real map, starting in Times Square.',
     place: { name: 'Times Square', label: 'Times Square, New York, United States', lat: 40.758, lon: -73.9855, countryCode: 'us', kind: 'square' },
+    // Manhattan from the Battery to the top of Central Park (110th Street), from the Hudson's piers to the East River.
+    district: { south: 40.6985, north: 40.806, west: -74.025, east: -73.9415 },
   },
   {
     id: 'sf', name: 'San Francisco', zoom: 16,
