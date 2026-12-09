@@ -90,8 +90,10 @@ export interface ChatDock {
   readonly line: string;
   /** Aim the bar (see `AimHow`). Says whether it was aimed. */
   aim(to: BarTarget, how?: AimHow): boolean;
-  /** The folder on this computer that carries this name and is not a project yet (a building's, picked on the map). */
+  /** The one folder on this computer that carries this name and is not a project yet (a building's, picked on the map). Null when none does, or more than one. */
   folderNamed(name: string): ChatFolder | null;
+  /** Several folders carry this name: the list of names opens on them, each with its path, so one is picked by hand. False when there is nothing to pick between, or words wait in the box. */
+  pickFolder(name: string): boolean;
 }
 
 /** Who the bar talks to: the Chairman, one chat, a new chat in one project, or a new chat in a folder on this computer that is not a project yet. */
@@ -100,8 +102,9 @@ export type BarTarget = { kind: 'chair' } | { kind: 'thread'; id: string } | { k
  * How the bar is aimed. `soft`: only when no words wait in the box and it is another line (the map moved by itself).
  * `focus`: the cursor goes in the box. `show`: the Chairman's latest opens even when it has been read. `fresh`: a
  * new chat, whatever waits in the project. `toggle`: a chat that is already open is put away. `tell`: the map is told.
+ * `shut`: nothing opens under the Chairman's line (backing out with Escape).
  */
-export interface AimHow { soft?: boolean; focus?: boolean; show?: boolean; fresh?: boolean; toggle?: boolean; tell?: boolean }
+export interface AimHow { soft?: boolean; focus?: boolean; show?: boolean; fresh?: boolean; toggle?: boolean; tell?: boolean; shut?: boolean }
 
 type View = 'home' | 'thread' | 'folders' | 'rules' | 'custom';
 /** The window: put away as the small bar, open as a window you can move and size, or over the whole screen. */
@@ -422,7 +425,11 @@ export function installChatDock(hooks: DockHooks): ChatDock {
   function aim(): BarTarget {
     const now = target;
     if (now.kind === 'folder') { const p = chat.projects.find((x) => x.dir === now.dir); if (p) target = { kind: 'project', id: p.id }; }
-    else if (chat.loaded && ((now.kind === 'thread' && !chat.thread(now.id)) || (now.kind === 'project' && !chat.projects.some((p) => p.id === now.id)))) target = { kind: 'chair' };
+    else if (chat.loaded && ((now.kind === 'thread' && !chat.thread(now.id)) || (now.kind === 'project' && !chat.projects.some((p) => p.id === now.id)))) {
+      target = { kind: 'chair' };
+      // Words written for someone who is gone must not go to the Chairman unnoticed.
+      if (quick.value.trim()) barProblem = `That ${now.kind === 'thread' ? 'chat' : 'project'} is no longer in OpenWorld. These words now go to the ${MASTER_NAME}.`;
+    }
     return target;
   }
   /** The chat the bar would add to (null when its next message starts a new one). */
@@ -431,6 +438,13 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     return to.kind === 'thread' ? chat.thread(to.id) : to.kind === 'chair' && defaultId ? chat.thread(defaultId) : null;
   }
   /** What the bar's box says while it is empty: who it talks to. */
+  /** What a target is called, for a message about it. */
+  function whoIs(to: BarTarget): string {
+    if (to.kind === 'folder') return to.name;
+    if (to.kind === 'project') return chat.projects.find((p) => p.id === to.id)?.name ?? 'that project';
+    const t = to.kind === 'thread' ? chat.thread(to.id) : null;
+    return t ? nameOf(t) : to.kind === 'thread' ? 'that chat' : `the ${MASTER_NAME}`;
+  }
   function barAsks() {
     const to = aim();
     if (to.kind === 'folder') return `New chat in ${to.name}`;
@@ -549,11 +563,27 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     foundAt = Date.now();
     void chat.folders().then((list) => { found = list; if (finding) renderFind(); }, () => { foundAt = 0; });
   }
-  function folderNamed(name: string): ChatFolder | null {
+  /** The folders that carry a name: by the repository they were cloned from, else by what the folder itself is called. */
+  function foldersNamed(name: string): ChatFolder[] {
     const want = plain(name);
-    if (!want) return null;
-    const list = fresh();
-    return list.find((f) => plain(folderLabel(f)) === want) ?? list.find((f) => plain(f.name) === want) ?? null;
+    if (!want) return [];
+    const list = fresh(), byRepo = list.filter((f) => plain(folderLabel(f)) === want);
+    return byRepo.length ? byRepo : list.filter((f) => plain(f.name) === want);
+  }
+  /** Only when one folder carries the name: with two copies of a project, the building alone cannot say which is meant. */
+  function folderNamed(name: string): ChatFolder | null {
+    const all = foldersNamed(name);
+    return all.length === 1 ? all[0] : null;
+  }
+  function pickFolder(name: string): boolean {
+    if (open || foldersNamed(name).length < 2) return false;
+    if (quick.value.trim() && !(finding?.typed && /^@\S*$/.test(quick.value))) return false;
+    const query = name.replace(/\s+/g, '');
+    quick.value = `@${query}`;
+    quick.focus({ preventScroll: true });
+    setWriting(true);
+    setFinding({ query, typed: true, at: 0 });
+    return true;
   }
   /**
    * Everyone the bar can talk to: the Chairman, each project, and each folder on this computer that could be one.
@@ -673,7 +703,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       if (next.id === defaultId) to = { kind: 'chair' };
     } else if (next.kind === 'chair') {
       const c = defaultId ? chat.thread(defaultId) : null;
-      peek = c && (how.show || c.unread || c.status === 'running') ? c.id : null;
+      peek = c && !how.shut && (how.show || c.unread || c.status === 'running') ? c.id : null;
     } else if (next.kind === 'project') {
       if (!chat.projects.some((p) => p.id === next.id)) return false;
       const first = how.fresh ? null : chat.threads.find((t) => t.projectId === next.id && t.id !== defaultId && t.unread && t.status !== 'running') ?? null;
@@ -1615,9 +1645,18 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     if (!model) { barProblem = chat.setupHint ?? 'No model is connected yet. Add one in Settings.'; renderBar(); return null; }
     if (typed) { quick.value = ''; lastSaid = text; growQuick(); }
     const failed = (e: unknown) => {
-      barProblem = (e as Error).message;
-      // The words are handed back rather than lost.
-      if (!quick.value) { quick.value = text; setWriting(true); }
+      const why = (e as Error).message;
+      // Other words are in the box by now: they stay where they are, and these come back with the up arrow.
+      if (quick.value.trim()) { lastSaid = text; barProblem = `Not sent to ${whoIs(to)}: ${why}`; return; }
+      // The words are handed back rather than lost, with the bar back on whoever they were for.
+      target = to;
+      const now = aim();
+      peekId = t && chat.thread(t.id) ? t.id : null;
+      finding = null;
+      quick.value = text;
+      setWriting(true);
+      barProblem = why;
+      hooks.aimed?.(lineOf(now));
     };
     if (t) {
       const id = t.id;
@@ -1951,7 +1990,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     else if (ev.key === 'Escape') {
       ev.stopPropagation();
       if (peekId) { closePeek(); hooks.aimed?.(lineOf(aim())); }
-      else if (lineOf(aim()) !== 'chair') aimAt({ kind: 'chair' }, { tell: true });
+      else if (lineOf(aim()) !== 'chair') aimAt({ kind: 'chair' }, { tell: true, shut: true });
       else quick.blur();
     }
   });
@@ -2143,6 +2182,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     get line() { return lineOf(aim()); },
     aim: (to, how) => aimAt(to, how),
     folderNamed,
+    pickFolder,
     get isOpen() { return open; },
     open(id) {
       if (id && chat.thread(id)) { view = 'thread'; threadId = id; asDefault = false; }

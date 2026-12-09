@@ -5,7 +5,7 @@
 // Coding CLIs work in the project's own folder and keep their session, so a follow-up continues the same
 // conversation. Vendor keys talk only: the whole thread is sent each turn.
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, constants as FS, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, isAbsolute, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -346,12 +346,15 @@ function finishTurn(turn: Turn, error?: string) {
   });
   saveNow(t);
   logEvent('chat_turn', { engine: t.model.split(':')[0], ok: !turn.message.error, stopped: turn.stopped, mode: t.mode, effort: t.options.effort ?? null, fast: !!t.options.fast });
-  // Whatever was sent while it worked goes next (a stop has already emptied the queue).
-  const next = queues.get(t.id)?.shift();
+  // Whatever was sent while it worked goes next (a stop has already emptied the queue). It stays in the queue until
+  // it starts: a stop, a project removed or another message sent in that moment cannot lose it or send it astray.
+  const next = queues.get(t.id)?.[0];
   if (next) {
-    syncQueue(t);
     setTimeout(() => {
-      if (!threads.has(t.id) || turns.has(t.id)) return;
+      const waiting = queues.get(t.id);
+      if (!threads.has(t.id) || turns.has(t.id) || waiting?.[0] !== next) return;
+      waiting.shift();
+      syncQueue(t);
       startTurn(t, next).catch((e: Error) => {
         // Could not start (too many agents working, the model is gone): the message is kept in the thread with the reason.
         const failed: ChatMessage = { id: randomUUID(), role: 'assistant', ts: Date.now(), parts: [], error: `Your queued message was not sent: "${next.text.slice(0, 200)}". ${e.message}` };
@@ -776,14 +779,22 @@ function projectFolders(): ChatFolder[] {
 
 /** The repository a folder was cloned from, by name ("openWorld"), read from its own git settings. Nothing is run. */
 function originName(dir: string): string | null {
+  let fd: number | null = null;
   try {
-    const file = join(dir, '.git', 'config');
-    if (statSync(file).size > 65536) return null;
-    const origin = /\[remote "origin"\]([^[]*)/.exec(readFileSync(file, 'utf8'))?.[1] ?? '';
+    // Only a plain file in a plain folder is read, and 64 KB of it at most: never through a link, never a pipe or a device.
+    const git = join(dir, '.git'), file = join(git, 'config');
+    if (!lstatSync(git).isDirectory() || !lstatSync(file).isFile()) return null;
+    fd = openSync(file, FS.O_RDONLY | (FS.O_NOFOLLOW ?? 0) | (FS.O_NONBLOCK ?? 0));
+    const info = fstatSync(fd);
+    if (!info.isFile() || info.size > 65536) return null;
+    const bytes = Buffer.alloc(info.size);
+    const text = bytes.toString('utf8', 0, readSync(fd, bytes, 0, bytes.length, 0));
+    const origin = /\[remote "origin"\]([^[]*)/.exec(text)?.[1] ?? '';
     const url = /^\s*url\s*=\s*(\S+)\s*$/m.exec(origin)?.[1] ?? '';
     const name = url.replace(/[/\\]+$/, '').split(/[/:\\]/).pop()?.replace(/\.git$/i, '') ?? '';
     return /^[\w.-]{1,48}$/.test(name) ? name : null;
   } catch { return null; }
+  finally { if (fd !== null) try { closeSync(fd); } catch { /* already closed */ } }
 }
 
 function addProject(rawDir: string, rawName?: string): ChatProject {

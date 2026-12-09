@@ -245,7 +245,8 @@ async function start(where: CityId | GeoPlace) {
       }
       boardTick = 0;
       // Picked on the map itself: the bar is aimed at its project (at the Chairman, for his building), cursor in the box.
-      if (!fromList) { const to = siteTarget(site); if (to) dock.aim(to, { focus: true }); }
+      // Two folders on this computer carry its name: the bar asks which, by path, and sends nothing on a guess.
+      if (!fromList) { const to = siteTarget(site); if (to) dock.aim(to, { focus: true }); else if (!site.repo.showcase && !chatCity?.isWorkplace(site)) dock.pickFolder(site.repo.name); }
       return true;
     },
   }, !!residents) : null;
@@ -301,7 +302,7 @@ async function start(where: CityId | GeoPlace) {
       // One of your chats: what it last said opens under its line, and the bar answers it.
       if (id.startsWith('chat:')) dock?.aim({ kind: 'thread', id: id.slice(5) });
     },
-    read: (thread) => { dock?.aim({ kind: 'thread', id: thread }, { toggle: true, focus: true }); },
+    read: (thread) => { dock?.aim({ kind: 'thread', id: thread }, { toggle: true, focus: true }); boardTick = 0; },
     member: (id, action) => {
       if (id === MASTER) { if (action === 'meet') void visitMaster(); else dock?.openMaster(); return; }
       const r = residents.snapshot.find((x) => x.id === id);
@@ -314,7 +315,7 @@ async function start(where: CityId | GeoPlace) {
       const s = siteByRepo.get(key);
       const project = line?.aim?.startsWith('p:') ? chat.projects.find((p) => p.id === line.aim!.slice(2)) ?? null : null;
       // A new chat is started from the bar: it is aimed at the project, whatever waits there. Every chat it has is in the window.
-      if (action === 'chat') { const to = lineTarget(line); if (to) dock?.aim(to, { fresh: true, focus: true }); }
+      if (action === 'chat') { const to = lineTarget(line); if (to) dock?.aim(to, { fresh: true, focus: true }); boardTick = 0; }
       else if (action === 'all') { if (project) dock?.openProject(project.id); }
       else if (action === 'drop') { if (s) void dropIn({ point: s.top.clone(), site: s }); }
       else if (project && project.id !== 'general') {
@@ -419,8 +420,11 @@ async function start(where: CityId | GeoPlace) {
       const n = Math.max(0, (counts.get(s.repo.name) ?? 0) - (hq && chatCity!.masterThread()?.status === 'running' ? 1 : 0));
       const own = works ? chatCity!.projectOf(s) : null;
       // A building that carries the name of a folder on this computer can be talked to, though it is not a project yet.
-      const folder = !own && !hq && !s.repo.showcase ? dock?.folderNamed(s.repo.name) ?? null : null;
-      const aim = own ? `p:${own.id}` : folder ? `f:${folder.dir}` : undefined;
+      // When several folders carry its name, it is the one picked by hand in the bar.
+      const barTo = dock?.target;
+      const folder = own || hq || s.repo.showcase ? null
+        : barTo?.kind === 'folder' && plainName(barTo.name) === plainName(s.repo.name) ? barTo.dir : dock?.folderNamed(s.repo.name)?.dir ?? null;
+      const aim = own ? `p:${own.id}` : folder ? `f:${folder}` : undefined;
       const replies = own ? repliesIn(own.id) : 0;
       if (!members.length && !works && !n && !(aim && aim === aimLine)) continue;
       // The Chairman has his own line over the list: his building is listed for the others in it, never for him alone.
