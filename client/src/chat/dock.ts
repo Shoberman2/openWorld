@@ -1,8 +1,12 @@
 // The chat: a small bar you can type into, which opens into a window over the city with your projects and
-// the agents working in them. The window is glass (the city shows through), can be dragged anywhere, sized
-// from its corner, put away as the bar again or opened over the whole screen. It never pauses the world,
-// because the world is the rest of the interface: send a message here and the agent walks out of its
-// apartment over there.
+// the agents working in them. The bar is the quick way. On the city map the lines under it are who it talks to:
+// the Chairman first, then one line per project (city/board.ts draws those), and picking a line, its building on
+// the map, Tab or an @ aims the bar; the answer opens in place, under its line. Every project folder on this
+// computer can be talked to from the start: its first message makes it a project. Out on the street there are no
+// lines, so the bar says who gets what you type and the answer shows under it. The window is glass (the
+// city shows through), can be dragged anywhere, sized from its corner, put away as the bar again or opened
+// over the whole screen. It never pauses the world, because the world is the rest of the interface: send a
+// message here and the agent walks out of its apartment over there.
 import './dock.css';
 import type { ChatAccess, ChatFolder, ChatMessage, ChatMode, ChatModelOption, ChatOptions, ChatPart, ChatThreadInfo } from '../../../shared/types.ts';
 import { chat, type ChatEvent, type SendWith } from './store.ts';
@@ -36,6 +40,12 @@ export interface DockHooks {
   kind?(threadId: string): string | null;
   /** Go and stand before the Chairman's desk (the master agent: the chat the bar talks to). */
   visitMaster?(): void;
+  /** The mark of a folder that is not a project yet: the tile the building of that name wears, or would. */
+  folderMark?(name: string): string;
+  /** The bar was aimed from here (a key, a name, a reply): the map shows that building. `line`: "chair", "p:<project>" or "f:<folder>". */
+  aimed?(line: string): void;
+  /** Who each line listed under the bar talks to, top to bottom (Tab walks them). Null while no lines are listed. */
+  lines?(): BarTarget[] | null;
   /**
    * Makes a Speak button (voice/button.ts). One sits in the bar, after the box, and one in the window, under
    * the message box; the box beside it says what the microphone is doing.
@@ -71,7 +81,30 @@ export interface ChatDock {
   hear(text: string, chairman: boolean): string | null;
   /** A place under the bar, inside the same window, for what the city shows while the chat is closed (its projects). */
   readonly slot: HTMLElement;
+  /** How much of the right edge of the screen the bar takes while the lines, a reply or the list of names are under it, in pixels (0 otherwise). */
+  readonly inset: number;
+  /** The projects are listed under the bar (the city map is up): the lines say who the bar talks to, and the bar is only a box. */
+  listing: boolean;
+  /** Who the bar talks to, and the line that is: "chair", "p:<project>" or "f:<folder>". */
+  readonly target: BarTarget;
+  readonly line: string;
+  /** Aim the bar (see `AimHow`). Says whether it was aimed. */
+  aim(to: BarTarget, how?: AimHow): boolean;
+  /** The one folder on this computer that carries this name and is not a project yet (a building's, picked on the map). Null when none does, or more than one. */
+  folderNamed(name: string): ChatFolder | null;
+  /** Several folders carry this name: the list of names opens on them, each with its path, so one is picked by hand. False when there is nothing to pick between, or words wait in the box. */
+  pickFolder(name: string): boolean;
 }
+
+/** Who the bar talks to: the Chairman, one chat, a new chat in one project, or a new chat in a folder on this computer that is not a project yet. */
+export type BarTarget = { kind: 'chair' } | { kind: 'thread'; id: string } | { kind: 'project'; id: string } | { kind: 'folder'; dir: string; name: string };
+/**
+ * How the bar is aimed. `soft`: only when no words wait in the box and it is another line (the map moved by itself).
+ * `focus`: the cursor goes in the box. `show`: the Chairman's latest opens even when it has been read. `fresh`: a
+ * new chat, whatever waits in the project. `toggle`: a chat that is already open is put away. `tell`: the map is told.
+ * `shut`: nothing opens under the Chairman's line (backing out with Escape).
+ */
+export interface AimHow { soft?: boolean; focus?: boolean; show?: boolean; fresh?: boolean; toggle?: boolean; tell?: boolean; shut?: boolean }
 
 type View = 'home' | 'thread' | 'folders' | 'rules' | 'custom';
 /** The window: put away as the small bar, open as a window you can move and size, or over the whole screen. */
@@ -93,6 +126,8 @@ interface Saved {
   defaultId?: string | null;
 }
 type Pop = 'model' | 'mode' | 'access' | 'project' | 'more' | 'menu' | 'delete' | null;
+/** One line in the list of who the bar can talk to. `inset`: a chat under its project. `fresh`: a folder that is not a project yet. */
+interface Choice { target: BarTarget; label: string; sub: string; tone: Tone; thread: ChatThreadInfo | null; projectId: string | null; inset?: boolean; fresh?: boolean; title?: string }
 type Tone = 'work' | 'new' | 'error' | 'rest';
 
 const ACCESS: Record<ChatAccess, [string, string]> = {
@@ -201,15 +236,49 @@ export function installChatDock(hooks: DockHooks): ChatDock {
   let folders: ChatFolder[] | null = null;
   const drafts = new Map<string, string>();
   const expanded = new Set<string>();
+  // ---------- the bar's own state ----------
+  /** Who gets what is typed in the bar. */
+  let target: BarTarget = { kind: 'chair' };
+  /** The projects are listed under the bar: the lines say who it talks to, and the bar is only a box. */
+  let listing = false;
+  /** Folders on this computer that look like projects, and when they were asked for. */
+  let found: ChatFolder[] = [];
+  let foundAt = 0;
+  /** What was last sent from the bar: the up arrow brings it back. */
+  let lastSaid = '';
+  /** The bar is open for writing: the box has its whole width, with who it goes to and Send under it. */
+  let writing = false;
+  /** The list of who the bar can talk to: open while an @ is typed (its letters narrow the list), or from the name. */
+  let finding: { query: string; typed: boolean; at: number } | null = null;
+  /** The chat whose latest reply is open under the bar. */
+  let peekId: string | null = null;
+  /** Words sent from the bar that the server has not echoed yet, and a new chat started there that is on its way. */
+  let barSent: string | null = null;
+  let barStarting = false;
+  let barProblem: string | null = null;
 
   const root = el('div', 'ow-chat');
   root.innerHTML = `
     <div class="owc-bar">
-      <button type="button" class="owc-state" data-act="list" hidden><span class="owc-dot"></span><span class="owc-state-text"></span></button>
-      <input type="text" class="owc-quick" placeholder="Ask the Chairman" aria-label="Message the Chairman" autocomplete="off" enterkeyhint="send">
-      <button type="button" class="owc-key" data-act="bar" aria-expanded="false" title="Open the chat window" aria-label="Open the chat window"><kbd></kbd></button>
+      <button type="button" class="owc-to" data-act="to" aria-haspopup="listbox" aria-expanded="false"><span class="owc-to-pre"></span><b></b></button>
+      <textarea class="owc-quick" rows="1" aria-label="Message" autocomplete="off" enterkeyhint="send"></textarea>
+      <button type="button" class="owc-state" data-act="news"><span class="owc-dot"></span><span class="owc-state-text"></span></button>
+      <button type="button" class="owc-send owc-go" data-act="bar-send">Send</button>
+    </div>
+    <div class="owc-under" hidden>
+      <div class="owc-find" role="listbox" aria-label="Who to talk to" hidden></div>
+      <section class="owc-peek" aria-label="Latest reply" hidden><header class="owc-peek-head"></header><div class="owc-peek-body"></div><div class="owc-peek-acts"></div></section>
+      <p class="owc-bar-problem" role="alert" hidden></p>
+    </div>
+    <div class="owc-lines" hidden>
+      <button type="button" class="owc-line" data-act="aim-chair" aria-pressed="true"><i class="owc-face"></i><b>${MASTER_NAME}</b><small></small></button>
+      <div class="owc-chair-open"></div>
     </div>
     <div class="owc-slot"></div>
+    <div class="owc-more" hidden>
+      <button type="button" class="owc-link" data-act="all" aria-haspopup="listbox" aria-expanded="false">All projects</button>
+      <button type="button" class="owc-link push" data-act="list" title="Every chat, with its model and settings, in the chat window">Chats</button>
+    </div>
     <section class="owc-panel" hidden aria-label="Chats with your agents">
       <header class="owc-head"></header>
       <div class="owc-main">
@@ -231,11 +300,23 @@ export function installChatDock(hooks: DockHooks): ChatDock {
   document.body.append(root);
   document.body.classList.add('has-chat');
   const bar = root.querySelector<HTMLElement>('.owc-bar')!;
-  const quick = root.querySelector<HTMLInputElement>('.owc-quick')!;
-  const ASK = quick.placeholder;
-  if (hooks.speak) quick.after(hooks.speak((words) => { quick.placeholder = words ?? ASK; root.classList.toggle('hearing', !!words); }, 'bar'));
+  const quick = root.querySelector<HTMLTextAreaElement>('.owc-quick')!;
+  if (hooks.speak) quick.after(hooks.speak((words) => { root.classList.toggle('hearing', !!words); quick.placeholder = words ?? barAsks(); }, 'bar'));
   const stateEl = root.querySelector<HTMLButtonElement>('.owc-state')!;
-  const keyEl = root.querySelector<HTMLButtonElement>('.owc-key')!;
+  const toEl = root.querySelector<HTMLButtonElement>('.owc-to')!;
+  const goEl = root.querySelector<HTMLButtonElement>('.owc-go')!;
+  const under = root.querySelector<HTMLElement>('.owc-under')!;
+  const findEl = root.querySelector<HTMLElement>('.owc-find')!;
+  const peekEl = root.querySelector<HTMLElement>('.owc-peek')!;
+  const peekHead = root.querySelector<HTMLElement>('.owc-peek-head')!;
+  const peekBody = root.querySelector<HTMLElement>('.owc-peek-body')!;
+  const peekActs = root.querySelector<HTMLElement>('.owc-peek-acts')!;
+  const barProblemEl = root.querySelector<HTMLElement>('.owc-bar-problem')!;
+  const linesEl = root.querySelector<HTMLElement>('.owc-lines')!;
+  const chairLine = root.querySelector<HTMLButtonElement>('.owc-line')!;
+  const chairOpen = root.querySelector<HTMLElement>('.owc-chair-open')!;
+  const moreEl = root.querySelector<HTMLElement>('.owc-more')!;
+  const allEl = moreEl.querySelector<HTMLButtonElement>('[data-act="all"]')!;
   const side = root.querySelector<HTMLElement>('.owc-side')!;
   const slot = root.querySelector<HTMLElement>('.owc-slot')!;
   const panel = root.querySelector<HTMLElement>('.owc-panel')!;
@@ -261,7 +342,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
   };
   // ---------- where the window is ----------
   /** A phone: the chat is the screen, and stays put. */
-  const phone = () => matchMedia('(max-width: 700px)').matches;
+  function phone() { return matchMedia('(max-width: 700px)').matches; }
   /**
    * Put the window where it was dragged to and give it its size. It hangs from its top right corner, so the
    * bar and the window it opens into share that corner; whatever was asked for, it stays on the screen.
@@ -283,6 +364,8 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     // What sits beside the window in its own corner makes room for it; anywhere else it is left alone.
     document.body.classList.toggle('chat-docked', open && mode === 'win' && !pos && !size);
     document.body.classList.toggle('chat-full', mode === 'full');
+    document.body.classList.toggle('chat-under', !open && !pos && root.classList.contains('under'));
+    document.body.classList.toggle('chat-lines', !open && !pos && listing);
   }
   /** The list of chats goes beside the open chat when the window is wide enough for both. Says whether that changed. */
   function measure() {
@@ -329,27 +412,487 @@ export function installChatDock(hooks: DockHooks): ChatDock {
   }
 
   // ---------- the small bar ----------
-  /** The window put away: a box to type in (it talks to the Chairman), with who is working beside it. */
+  function nameOf(t: ChatThreadInfo) { return t.id === defaultId ? MASTER_NAME : t.title; }
+  /** The line a target belongs to: the Chairman's, a project's, or that of a folder that is not a project yet. */
+  function lineOf(to: BarTarget): string {
+    if (to.kind === 'chair') return 'chair';
+    if (to.kind === 'folder') return `f:${to.dir}`;
+    if (to.kind === 'project') return `p:${to.id}`;
+    const t = chat.thread(to.id);
+    return !t || t.id === defaultId ? 'chair' : `p:${t.projectId}`;
+  }
+  /** Who the bar talks to, once it is sure they are still there: a deleted chat or project falls back to the Chairman, and a folder that became a project is that project. */
+  function aim(): BarTarget {
+    const now = target;
+    if (now.kind === 'folder') { const p = chat.projects.find((x) => x.dir === now.dir); if (p) target = { kind: 'project', id: p.id }; }
+    else if (chat.loaded && ((now.kind === 'thread' && !chat.thread(now.id)) || (now.kind === 'project' && !chat.projects.some((p) => p.id === now.id)))) {
+      target = { kind: 'chair' };
+      // Words written for someone who is gone must not go to the Chairman unnoticed.
+      if (quick.value.trim()) barProblem = `That ${now.kind === 'thread' ? 'chat' : 'project'} is no longer in OpenWorld. These words now go to the ${MASTER_NAME}.`;
+    }
+    return target;
+  }
+  /** The chat the bar would add to (null when its next message starts a new one). */
+  function aimed(): ChatThreadInfo | null {
+    const to = aim();
+    return to.kind === 'thread' ? chat.thread(to.id) : to.kind === 'chair' && defaultId ? chat.thread(defaultId) : null;
+  }
+  /** What the bar's box says while it is empty: who it talks to. */
+  /** What a target is called, for a message about it. */
+  function whoIs(to: BarTarget): string {
+    if (to.kind === 'folder') return to.name;
+    if (to.kind === 'project') return chat.projects.find((p) => p.id === to.id)?.name ?? 'that project';
+    const t = to.kind === 'thread' ? chat.thread(to.id) : null;
+    return t ? nameOf(t) : to.kind === 'thread' ? 'that chat' : `the ${MASTER_NAME}`;
+  }
+  function barAsks() {
+    const to = aim();
+    if (to.kind === 'folder') return `New chat in ${to.name}`;
+    if (to.kind === 'project') return `New chat in ${chat.project(to.id).name}`;
+    const t = to.kind === 'thread' ? chat.thread(to.id) : null;
+    // With the lines under the bar, the open reply says which chat it is: the box only says what typing does.
+    if (t) return listing ? (t.status === 'running' ? 'Add a message' : 'Reply') : `${t.status === 'running' ? 'Add to' : 'Reply to'} ${nameOf(t)}`;
+    if (listing) return `Message the ${MASTER_NAME}`;
+    return phone() ? 'Ask, or type @' : 'Ask, or @ a project';
+  }
+  /** Everything under the bar (the list of names, a reply, a problem) shows or hides together, and the window carries one surface for it. */
+  function syncUnder() {
+    const any = !open && (!findEl.hidden || (!peekEl.hidden && peekEl.parentElement === under) || !barProblemEl.hidden);
+    under.hidden = !any;
+    root.classList.toggle('under', any);
+    root.classList.toggle('finding', !open && !findEl.hidden);
+    document.body.classList.toggle('chat-under', any && !pos);
+    // The lines of the list are part of the same window: what sits beside it on the map keeps clear of them.
+    document.body.classList.toggle('chat-lines', listing && !open && !pos);
+  }
+  /** The window put away: who gets your words, a box to type them in, and the news (at its end, or on the lines under it). */
   function renderBar() {
     const working = chat.working, unread = chat.unread;
-    let state = '', words = '';
-    const nameOf = (t: ChatThreadInfo) => (t.id === defaultId ? MASTER_NAME : t.title);
     const fresh = unread.length === 1 ? `New reply: ${nameOf(unread[0])}` : `${unread.length} new replies`;
-    if (working.length === 1) { state = 'working'; words = `${nameOf(working[0])}: ${(hooks.phase?.(working[0].id) ?? 'working').toLowerCase().replace(/^(at work|waiting for input|sleeping)$/, 'working')}`; }
-    else if (working.length > 1) { state = 'working'; words = `${working.length} agents working`; }
-    else if (unread.length) { state = unread.some((t) => t.status === 'error') ? 'error' : 'new'; words = fresh; }
+    let words = '';
+    if (working.length === 1) words = `${nameOf(working[0])}: ${(hooks.phase?.(working[0].id) ?? 'working').toLowerCase().replace(/^(at work|waiting for input|sleeping)$/, 'working')}`;
+    else if (working.length > 1) words = `${working.length} agents working`;
     // Work going on and an answer waiting: both, so a reply is never hidden behind someone else's work.
-    if (working.length && unread.length) words = `${words} · ${fresh}`;
-    // The bar is small and mostly a box to type in: the news goes in a couple of words, and in full on hover.
-    const few = [working.length ? `${working.length} working` : '', unread.length ? (working.length ? `${unread.length} new` : fresh) : ''].filter(Boolean).join(' · ');
-    stateEl.hidden = !state;
-    stateEl.querySelector<HTMLElement>('.owc-dot')!.dataset.s = state;
-    stateEl.querySelector<HTMLElement>('.owc-state-text')!.textContent = few;
-    stateEl.title = state ? `${words}. Open the list of chats.` : '';
-    stateEl.setAttribute('aria-label', state ? `${words}. Open the list of chats.` : '');
+    if (unread.length) words = words ? `${words} · ${fresh}` : fresh;
+    // The end of the bar is the news in a word or two (in full on hover). Replies come first: they are what waits
+    // for you, and a press shows them under the bar. With none, it opens the list of chats.
+    const state = unread.some((t) => t.status === 'error') ? 'error' : working.length ? 'working' : unread.length ? 'new' : '';
+    const few = unread.length ? `${unread.length} new` : working.length ? `${working.length} working` : 'Chats';
+    const does = unread.length ? (unread.length === 1 ? 'Read it here.' : 'Read them here.') : 'Open the list of chats.';
+    const said = words ? `${words}. ${does}` : does;
+    const dot = stateEl.querySelector<HTMLElement>('.owc-dot')!, text = stateEl.querySelector<HTMLElement>('.owc-state-text')!;
+    if (dot.dataset.s !== state) dot.dataset.s = state;
+    if (text.textContent !== few) text.textContent = few;
+    if (stateEl.title !== said) { stateEl.title = said; stateEl.setAttribute('aria-label', said); }
     bar.classList.toggle('live', !!state);
-    keyEl.querySelector('kbd')!.textContent = hooks.keyLabel();
+    // Who gets what is typed: one word at rest, said in full while writing.
+    const to = aim(), t = aimed();
+    const name = to.kind === 'folder' ? to.name : to.kind === 'project' ? chat.project(to.id).name : t && t.id !== defaultId ? chat.project(t.projectId).name : MASTER_NAME;
+    const fresher = to.kind === 'project' || to.kind === 'folder';
+    const pre = fresher ? 'New chat in ' : 'To ';
+    const preEl = toEl.querySelector<HTMLElement>('.owc-to-pre')!, nameEl = toEl.querySelector<HTMLElement>('b')!;
+    if (preEl.textContent !== pre) preEl.textContent = pre;
+    if (nameEl.textContent !== name) nameEl.textContent = name;
+    const whom = `${fresher ? `A new chat in ${name}` : t && t.id !== defaultId ? `${t.title}, in ${name}` : `The ${MASTER_NAME}`}. Choose who gets your message`;
+    if (toEl.title !== whom) { toEl.title = whom; toEl.setAttribute('aria-label', whom); }
+    const asks = barAsks();
+    if (!root.classList.contains('hearing') && quick.placeholder !== asks) quick.placeholder = asks;
+    const key = `Press ${hooks.keyLabel()} to write here`;
+    if (quick.title !== key) quick.title = key;
+    const go = t?.status === 'running' ? 'Queue' : 'Send';
+    if (goEl.textContent !== go) goEl.textContent = go;
+    goEl.disabled = barStarting;
+    bar.classList.toggle('typed', !!quick.value.trim() && !finding?.typed);
+    // The lines under the bar start with the Chairman's: what he is doing, and whether the bar talks to him.
+    const chair = defaultId ? chat.thread(defaultId) : null;
+    const status = chair ? statusOf(chair) : null;
+    const doing = status && status.tone !== 'rest' ? status.text : 'At his desk';
+    const chairSub = chairLine.querySelector<HTMLElement>('small')!;
+    if (chairSub.textContent !== doing) chairSub.textContent = doing;
+    chairSub.dataset.tone = status?.tone ?? 'rest';
+    const wears = chair ? `${chair.id} ${chair.model}` : '';
+    if (chairLine.dataset.wears !== wears) { chairLine.dataset.wears = wears; chairLine.querySelector('.owc-face')!.replaceWith(faceFor(chair)); }
+    const his = lineOf(to) === 'chair';
+    chairLine.classList.toggle('on', his);
+    chairLine.setAttribute('aria-pressed', String(his));
+    linesEl.hidden = !listing || open;
+    moreEl.hidden = !listing || open;
+    const listed = !!finding && !open;
+    const all = listed ? 'Close list' : 'All projects';
+    if (allEl.textContent !== all) allEl.textContent = all;
+    allEl.setAttribute('aria-expanded', String(listed));
+    barProblemEl.hidden = !barProblem || open;
+    if (barProblemEl.textContent !== (barProblem ?? '')) barProblemEl.textContent = barProblem ?? '';
+    syncUnder();
   }
+
+  /** Open the bar for writing (the box takes the whole width and grows with the words), or fold it back to one line. */
+  function setWriting(on: boolean) {
+    writing = on;
+    // With the lines under it the bar is only a box already: it grows where it is.
+    bar.classList.toggle('writing', on && !listing);
+    growQuick();
+  }
+  function growQuick() {
+    quick.style.height = '';
+    if ((writing || listing) && quick.value) quick.style.height = `${Math.min(134, quick.scrollHeight)}px`;
+    bar.classList.toggle('typed', !!quick.value.trim() && !finding?.typed);
+  }
+  /** The projects are listed under the bar (the city map is up), or they are not (out on the street, in a room). */
+  function setListing(on: boolean) {
+    if (on === listing) return;
+    listing = on;
+    root.classList.toggle('listing', on);
+    setWriting(writing);
+    renderBar();
+    renderFind();
+    renderPeek();
+    place();
+  }
+
+  // ---------- who the bar talks to ----------
+  /** The same name whatever its capitals and dashes: how a folder is matched to the building that carries its name. */
+  const plain = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+  /** What a folder is called: the repository it was cloned from, when it has one (the name its building carries). */
+  const folderLabel = (f: ChatFolder) => f.repo || f.name;
+  /** Folders on this computer that are not projects yet. Each can be talked to from the bar: its first message makes it one. */
+  const fresh = () => found.filter((f) => !chat.projects.some((p) => p.dir === f.dir));
+  /** Ask which folders on this computer look like projects, at most once a minute. */
+  function findFolders() {
+    if (Date.now() - foundAt < 60_000) return;
+    foundAt = Date.now();
+    void chat.folders().then((list) => { found = list; if (finding) renderFind(); }, () => { foundAt = 0; });
+  }
+  /** The folders that carry a name: by the repository they were cloned from, else by what the folder itself is called. */
+  function foldersNamed(name: string): ChatFolder[] {
+    const want = plain(name);
+    if (!want) return [];
+    const list = fresh(), byRepo = list.filter((f) => plain(folderLabel(f)) === want);
+    return byRepo.length ? byRepo : list.filter((f) => plain(f.name) === want);
+  }
+  /** Only when one folder carries the name: with two copies of a project, the building alone cannot say which is meant. */
+  function folderNamed(name: string): ChatFolder | null {
+    const all = foldersNamed(name);
+    return all.length === 1 ? all[0] : null;
+  }
+  function pickFolder(name: string): boolean {
+    if (open || foldersNamed(name).length < 2) return false;
+    if (quick.value.trim() && !(finding?.typed && /^@\S*$/.test(quick.value))) return false;
+    const query = name.replace(/\s+/g, '');
+    quick.value = `@${query}`;
+    quick.focus({ preventScroll: true });
+    setWriting(true);
+    setFinding({ query, typed: true, at: 0 });
+    return true;
+  }
+  /**
+   * Everyone the bar can talk to: the Chairman, each project, and each folder on this computer that could be one.
+   * `query` is what was typed after the @: names that start with it come first, then names with a word that does,
+   * and letters found only inside a name count when nothing starts with them. With no lines under the bar to open
+   * a project in, its chats are listed under it; a chat found by its own words comes last.
+   */
+  function choices(query: string): Choice[] {
+    const want = query.trim().toLowerCase();
+    const rank = (...names: string[]) => {
+      if (!want) return 0;
+      let best = 9;
+      for (const raw of names) {
+        const name = raw.toLowerCase();
+        if (name.startsWith(want)) best = Math.min(best, 0);
+        else if (name.split(/[\s\-_./]+/).some((w) => w.startsWith(want))) best = Math.min(best, 1);
+        else if (name.includes(want)) best = Math.min(best, 2);
+      }
+      return best;
+    };
+    const groups: { rank: number; order: number; items: Choice[] }[] = [];
+    const loose: { rank: number; c: Choice }[] = [];
+    const chair = defaultId ? chat.thread(defaultId) : null;
+    const chairStatus = chair ? statusOf(chair) : null;
+    const chairRank = rank(MASTER_NAME);
+    groups.push({ rank: chairRank, order: want ? 3 : 0, items: [{ target: { kind: 'chair' }, label: MASTER_NAME, sub: chairStatus && chairStatus.tone !== 'rest' ? chairStatus.text : 'At his desk', tone: chairStatus?.tone ?? 'rest', thread: chair, projectId: null }] });
+    for (const p of chat.projects) {
+      if (p.missing) continue;
+      const mine = chat.threads.filter((t) => t.projectId === p.id && t.id !== defaultId);
+      // With nothing in it, General is only the Chairman's room, and a finished project is put away: both are found by name.
+      if (!want && ((p.id === 'general' && !mine.length) || p.finishedAt)) continue;
+      const named = rank(p.name);
+      const note = projectNote(mine);
+      const items: Choice[] = [{ target: { kind: 'project', id: p.id }, label: p.name, sub: p.finishedAt ? 'Finished' : mine.length ? note.text : 'No chats yet', tone: note.tone, thread: null, projectId: p.id }];
+      const order = (t: ChatThreadInfo) => (t.unread && t.status !== 'running' ? 0 : t.status === 'running' ? 1 : 2);
+      for (const t of [...mine].sort((a, b) => order(a) - order(b))) {
+        const status = statusOf(t);
+        const c: Choice = { target: { kind: 'thread', id: t.id }, label: t.title, sub: status.text, tone: status.tone, thread: t, projectId: p.id };
+        if (named < 9) { if (!listing && items.length < 5) items.push({ ...c, inset: true }); }
+        else if (want) { const own = rank(t.title); if (own < 9) loose.push({ rank: own, c: { ...c, sub: `${p.name} · ${status.text}` } }); }
+      }
+      groups.push({ rank: named, order: 1, items });
+    }
+    const list = fresh();
+    for (const f of list) {
+      const label = folderLabel(f);
+      // Two folders by one name are told apart by where they are.
+      const twin = list.some((x) => x !== f && plain(folderLabel(x)) === plain(label)) || chat.projects.some((p) => plain(p.name) === plain(label));
+      groups.push({ rank: rank(label, f.name), order: 2, items: [{ target: { kind: 'folder', dir: f.dir, name: label }, label, sub: twin ? short(f.dir) : '', tone: 'rest', thread: null, projectId: null, fresh: true, title: short(f.dir) }] });
+    }
+    const best = Math.min(9, ...groups.map((g) => g.rank), ...loose.map((l) => l.rank));
+    const keep = (r: number) => r < 9 && (best < 2 ? r < 2 : true);
+    const out = groups.filter((g) => keep(g.rank)).sort((a, b) => (want ? a.rank - b.rank || a.order - b.order : 0)).flatMap((g) => g.items);
+    out.push(...loose.filter((l) => keep(l.rank)).sort((a, b) => a.rank - b.rank).map((l) => l.c));
+    return out;
+  }
+  function renderFind() {
+    const now = open ? null : finding;
+    findEl.hidden = !now;
+    toEl.setAttribute('aria-expanded', String(!!now));
+    findEl.replaceChildren();
+    if (!now) { syncUnder(); return; }
+    findFolders();
+    const list = choices(now.query);
+    now.at = Math.max(0, Math.min(now.at, list.length - 1));
+    let labeled = false;
+    list.forEach((c, i) => {
+      if (c.fresh && !labeled) {
+        labeled = true;
+        const heading = el('div', 'owc-find-heading', 'On This Mac');
+        heading.setAttribute('role', 'presentation');
+        findEl.append(heading);
+      }
+      const row = el('button', `owc-row${i === now.at ? ' on' : ''}${c.inset ? ' in' : ''}${c.thread?.unread && c.thread.status !== 'running' ? ' unread' : ''}`);
+      row.type = 'button';
+      row.dataset.act = 'pick';
+      row.dataset.i = String(i);
+      row.setAttribute('role', 'option');
+      row.setAttribute('aria-selected', String(i === now.at));
+      if (c.title) row.title = c.title;
+      if (c.target.kind === 'project') row.insertAdjacentHTML('beforeend', hooks.mark?.(c.target.id) ?? '');
+      else if (c.target.kind === 'folder') row.insertAdjacentHTML('beforeend', hooks.folderMark?.(c.target.name) ?? '');
+      else row.append(faceFor(c.thread));
+      row.append(el('span', 'owc-row-main', c.label));
+      if (c.sub) { const sub = el('span', 'owc-row-sub', c.sub); sub.dataset.tone = c.tone; row.append(sub); }
+      findEl.append(row);
+    });
+    if (!list.length) findEl.append(el('p', 'owc-quiet', 'No project by that name.'));
+    if (!now.query) {
+      // Out on the street there are no lines under the bar: every chat is one more line away. A folder that was not found is added by its path.
+      if (!listing) { const all = el('button', 'owc-link', 'All chats'); all.type = 'button'; all.dataset.act = 'list'; findEl.append(all); }
+      const add = el('button', 'owc-link', 'Add a project'); add.type = 'button'; add.dataset.act = 'bar-folders'; add.title = 'Add a folder by its path'; findEl.append(add);
+    }
+    syncUnder();
+    findEl.querySelector('.owc-row.on')?.scrollIntoView({ block: 'nearest' });
+  }
+  /**
+   * Aim the bar: at the Chairman, at a project (a reply that waits there opens; otherwise its next message starts a
+   * chat), at a folder that is not a project yet, or at one chat (what it last said opens).
+   * `soft`: the map moved by itself, so only when no words wait in the box and it is another line.
+   * `show`: the Chairman's latest opens even when it has been read. `fresh`: a new chat, whatever waits there.
+   * `toggle`: a chat that is already open is put away. `focus`: the cursor goes in the box. `tell`: the map is told,
+   * so it shows that building. Says whether the bar was aimed.
+   */
+  function aimAt(next: BarTarget, how: AimHow = {}): boolean {
+    if (open) return false;
+    const was = lineOf(aim());
+    if (how.soft) {
+      if (quick.value.trim() || barStarting) return false;
+      if (next.kind === 'thread' ? peekId === next.id : lineOf(next) === was) return false;
+    }
+    let peek: string | null = null, to: BarTarget = next;
+    if (next.kind === 'thread') {
+      if (!chat.thread(next.id)) return false;
+      if (how.toggle && peekId === next.id) { closePeek(); if (how.focus) quick.focus({ preventScroll: true }); return true; }
+      peek = next.id;
+      if (next.id === defaultId) to = { kind: 'chair' };
+    } else if (next.kind === 'chair') {
+      const c = defaultId ? chat.thread(defaultId) : null;
+      peek = c && !how.shut && (how.show || c.unread || c.status === 'running') ? c.id : null;
+    } else if (next.kind === 'project') {
+      if (!chat.projects.some((p) => p.id === next.id)) return false;
+      const first = how.fresh ? null : chat.threads.find((t) => t.projectId === next.id && t.id !== defaultId && t.unread && t.status !== 'running') ?? null;
+      if (first) { to = { kind: 'thread', id: first.id }; peek = first.id; }
+    }
+    // A name being typed after an @ is not a message: it goes when the bar is aimed some other way.
+    if (finding?.typed && /^@\S*$/.test(quick.value)) quick.value = '';
+    finding = null;
+    barProblem = null;
+    target = to;
+    peekId = peek;
+    if (peek && !chat.messages(peek)) void chat.read(peek).catch((e: Error) => { barProblem = e.message; renderBar(); });
+    if (how.focus) quick.focus({ preventScroll: true });
+    growQuick();
+    renderBar();
+    renderFind();
+    renderPeek();
+    if (how.tell) hooks.aimed?.(lineOf(target));
+    return true;
+  }
+  /** Tab: the next line down (the Chairman, then each project listed), and round again. False when there is nowhere to go. */
+  function step(by: number) {
+    const lines = hooks.lines?.() ?? chat.projects.filter((p) => !p.missing && !p.finishedAt && chat.threads.some((t) => t.projectId === p.id && t.id !== defaultId)).map((p): BarTarget => ({ kind: 'project', id: p.id }));
+    const stops: BarTarget[] = [{ kind: 'chair' }, ...lines.filter((x) => lineOf(x) !== 'chair')];
+    if (stops.length < 2) return false;
+    const here = lineOf(aim());
+    const at = Math.max(0, stops.findIndex((x) => lineOf(x) === here));
+    return aimAt(stops[(at + by + stops.length) % stops.length], { tell: true });
+  }
+  /** Talk to this one from now on. `rest`: what was typed after the name, which stays in the box as the message. */
+  function choose(c: Choice, rest?: string) {
+    const typed = finding?.typed;
+    finding = null;
+    if (rest !== undefined) quick.value = rest;
+    else if (typed) quick.value = '';
+    aimAt(c.target, { focus: true, show: true, tell: true });
+    setWriting(true);
+  }
+  function setFinding(next: typeof finding) {
+    // The letters after an @ were a name, not a message: they go with the list.
+    if (!next && finding?.typed && /^@\S*$/.test(quick.value)) { quick.value = ''; growQuick(); }
+    finding = next;
+    renderBar();
+    renderFind();
+    renderPeek();
+  }
+
+  // ---------- a reply, under the bar or under its line ----------
+  const textOf = (m: ChatMessage) => m.parts.map((p) => (p.t === 'text' ? p.text : '')).filter(Boolean).join('\n\n');
+  let peekDrawn = '', peekActsDrawn = '';
+  /** How far the open reply was scrolled: the list of projects is redrawn around it, and it comes back where it was. */
+  let peekScroll = 0;
+  /** When the reply first asked for a place in the list that was not there yet (0: it has one). */
+  let seatAsked = 0, seatTimer = 0;
+  /**
+   * Where the reply sits. While the projects are listed it opens in place: the Chairman's under his line, a
+   * project's under the line of its chat (cityboard draws those lines, and marks them for this). Anywhere else it
+   * is under the bar. False while its place in the list is still being drawn (a moment, after which it shows under the bar).
+   */
+  function seatPeek(t: ChatThreadInfo | null, chair: boolean): boolean {
+    let seat: HTMLElement = under, before: Element | null = barProblemEl, bare = false;
+    if (listing && !open) {
+      const line = chair ? 'chair' : t ? lineOf({ kind: 'thread', id: t.id }) : lineOf(aim());
+      const section = line === 'chair' ? null : slot.querySelector<HTMLElement>(`.city-board section.open[data-aim="${CSS.escape(line)}"]`);
+      const row = section && t ? section.querySelector<HTMLElement>(`[data-row="${CSS.escape(t.id)}"]`) : null;
+      const rows = section?.querySelector<HTMLElement>('.city-board-agents') ?? null;
+      if (line === 'chair') { seat = chairOpen; before = null; bare = true; }
+      else if (row) { seat = row; before = null; bare = true; }
+      else if (rows) { seat = rows; before = rows.querySelector('.city-board-do.project'); }
+      else if (performance.now() - (seatAsked ||= performance.now()) < 700) {
+        clearTimeout(seatTimer);
+        seatTimer = window.setTimeout(renderPeek, 720);
+        return false;
+      }
+      if (seat !== under) seatAsked = 0;
+    } else seatAsked = 0;
+    if (peekEl.parentElement !== seat || (before && peekEl.nextElementSibling !== before)) {
+      seat.insertBefore(peekEl, before && before.parentElement === seat ? before : null);
+      peekBody.scrollTop = peekScroll;
+    }
+    peekEl.classList.toggle('bare', bare);
+    return true;
+  }
+  /** A reply counts as read once it has been on screen for a moment, so walking past one with Tab does not mark it. */
+  let seenId: string | null = null, seenTimer = 0;
+  function seen(t: ChatThreadInfo) {
+    if (!t.unread || t.status === 'running' || away() || seenId === t.id) return;
+    clearTimeout(seenTimer);
+    seenId = t.id;
+    seenTimer = window.setTimeout(() => {
+      const id = seenId;
+      seenId = null;
+      const now = id ? chat.thread(id) : null;
+      // Still open, still new, and OpenWorld is in front: then it has been read.
+      if (!now || peekId !== id || open || peekEl.hidden || away() || !now.unread || now.status === 'running') return;
+      void chat.patch(now.id, { read: true }).catch(() => null);
+    }, 1200);
+  }
+  /**
+   * The latest from one chat: what you last said, and what came back (as it is written). The bar answers that chat
+   * while this is open. Drawn in place, so a button is never swapped out from under the pointer.
+   */
+  function renderPeek() {
+    let t = peekId ? chat.thread(peekId) : null;
+    if (peekId && !t && chat.loaded) { peekId = null; t = null; }
+    const to = aim();
+    const chair = t ? t.id === defaultId : to.kind === 'chair';
+    const show = !open && !finding && (!!t || barStarting) && seatPeek(t, chair);
+    peekEl.hidden = !show;
+    if (!show) { if (!t && !barStarting) { peekDrawn = ''; seatAsked = 0; } syncUnder(); return; }
+    const title = chair ? MASTER_NAME : t ? t.title : `New chat in ${to.kind === 'folder' ? to.name : chat.project(to.kind === 'project' ? to.id : 'general').name}`;
+    const status = t ? statusOf(t) : { text: 'Waking an agent', tone: 'work' as Tone };
+    const key = t ? t.id : 'new';
+    if (peekDrawn !== key) {
+      peekDrawn = key;
+      const sub = el('span', 'owc-row-sub');
+      if (t) sub.dataset.sub = t.id;
+      peekHead.replaceChildren(faceFor(t), el('b'), sub);
+      peekBody.scrollTop = 0;
+      peekScroll = 0;
+      peekActsDrawn = '';
+    }
+    const nameEl = peekHead.querySelector('b')!, sub = peekHead.querySelector<HTMLElement>('.owc-row-sub')!;
+    if (nameEl.textContent !== title) { nameEl.textContent = title; nameEl.title = t && !chair ? `${t.title}, in ${chat.project(t.projectId).name}` : title; }
+    if (sub.textContent !== status.text) sub.textContent = status.text;
+    sub.dataset.tone = status.tone;
+
+    // What was said last, and the answer to it.
+    const stuck = peekBody.scrollHeight - peekBody.scrollTop - peekBody.clientHeight < 40;
+    const msgs = t ? chat.messages(t.id) : null;
+    const running = t?.status === 'running' || barStarting;
+    const nodes: HTMLElement[] = [];
+    const live = (words: string) => { const row = el('div', 'owc-live'), dot = el('span', 'owc-dot'); dot.dataset.s = 'working'; row.append(dot, el('span', 'owc-live-text', words)); return row; };
+    if (t && !msgs && !barSent) nodes.push(el('p', 'owc-quiet', 'Opening the chat'));
+    else {
+      let asked = -1, first = -1;
+      for (let i = (msgs?.length ?? 0) - 1; i >= 0; i--) if (msgs![i].role === 'user') { if (asked < 0) asked = i; first = i; }
+      // What a chat was first asked is its name already: only a later message is shown over the answer.
+      const said = barSent ?? (asked >= 0 && (chair || asked !== first) ? textOf(msgs![asked]) : '');
+      if (said) nodes.push(el('p', 'owc-peek-you', said));
+      // Words on their way have no answer yet: the one before them belongs to an older question.
+      const reply = barSent ? null : [...(msgs ?? [])].slice(asked + 1).reverse().find((m) => m.role !== 'user') ?? null;
+      const answer = reply ? textOf(reply) : '';
+      if (answer) { const text = el('div', 'owc-text md'); text.innerHTML = renderMarkdown(answer); nodes.push(text); }
+      if (running) nodes.push(live(t ? t.lastAction || (barSent ? 'Sending' : 'Working') : 'Waking an agent'));
+      else if (reply?.error) nodes.push(el('div', 'owc-note bad', reply.error));
+      else if (reply?.stopped) nodes.push(el('div', 'owc-note', 'Stopped'));
+      else if (reply && !answer) nodes.push(el('p', 'owc-quiet', 'Done. It said nothing back.'));
+      if (t?.queue.length) nodes.push(el('div', 'owc-note', t.queue.length === 1 ? '1 message waits for this reply to finish' : `${t.queue.length} messages wait for this reply to finish`));
+    }
+    peekBody.replaceChildren(...nodes);
+    // While it is being written the end stays in view; a finished answer is read from where you are.
+    if (running && stuck) peekBody.scrollTop = peekBody.scrollHeight;
+
+    // What can be done from here. Rebuilt only when it changes.
+    const others = chat.unread.filter((x) => x.id !== t?.id);
+    const visit = chair && !!t && !!hooks.visitMaster;
+    const acts = [others.length ? 'next' : '', t?.status === 'running' ? 'stop' : '', t && !chair ? 'fresh' : '', t ? 'open' : '', visit ? 'visit' : '', 'close'].filter(Boolean).join();
+    if (acts !== peekActsDrawn) {
+      peekActsDrawn = acts;
+      const act = (text: string, name: string, cls = '', title = '') => { const b = el('button', `owc-link${cls}`, text); b.type = 'button'; b.dataset.act = name; if (title) b.title = title; return b; };
+      peekActs.replaceChildren();
+      if (others.length) peekActs.append(act('Next reply', 'peek-next', ' main'));
+      if (t?.status === 'running') peekActs.append(act('Stop', 'peek-stop'));
+      if (t && !chair) peekActs.append(act('New chat', 'peek-fresh', '', 'Start another chat in this project'));
+      if (t) peekActs.append(act('Open chat', 'peek-open', '', 'The whole chat, in the chat window'));
+      if (visit) peekActs.append(act('Visit', 'peek-visit', '', 'Stand before his desk'));
+      peekActs.append(act('Close', 'peek-close', ' push'));
+    }
+    const next = peekActs.querySelector<HTMLElement>('[data-act="peek-next"]');
+    if (next) next.title = others.length === 1 ? nameOf(others[0]) : `${others.length} replies wait`;
+    syncUnder();
+    if (t) seen(t);
+  }
+  /** Streamed words land many times a second: the reply under the bar is drawn once per frame. */
+  let peekFrame = 0;
+  const streamPeek = () => { peekFrame ||= requestAnimationFrame(() => { peekFrame = 0; renderPeek(); }); };
+  /** Put the reply away: the bar stays with its project (its next message starts a new chat there), or with the Chairman. */
+  function closePeek() {
+    const t = peekId ? chat.thread(peekId) : null;
+    peekId = null;
+    if (t && t.id !== defaultId && chat.projects.some((p) => p.id === t.projectId)) target = { kind: 'project', id: t.projectId };
+    else if (target.kind === 'thread') target = { kind: 'chair' };
+    renderBar();
+    renderPeek();
+  }
+  peekBody.addEventListener('scroll', () => { if (peekEl.isConnected) peekScroll = peekBody.scrollTop; }, { passive: true });
+  // The list of projects is redrawn as the city moves on: the reply open in it is put back where it belongs.
+  new MutationObserver(() => { if (!open && listing && (peekId || barStarting) && !finding) { const t = peekId ? chat.thread(peekId) : null; if (seatPeek(t, t ? t.id === defaultId : aim().kind === 'chair') && peekEl.hidden) renderPeek(); syncUnder(); } }).observe(slot, { childList: true, subtree: true });
 
   // ---------- the top of the window: what is open, and the window's own controls ----------
   function control(act: string, label: string, icon: string, menu = false) {
@@ -1008,7 +1551,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
   }
   function render() {
     renderBar();
-    if (!open) return;
+    if (!open) { renderFind(); renderPeek(); return; }
     panel.dataset.view = view;
     renderHead();
     renderSide();
@@ -1056,8 +1599,9 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     document.body.classList.toggle('chat-open', open);
     bar.hidden = open;
     slot.hidden = open;
-    keyEl.setAttribute('aria-expanded', String(open));
     panel.hidden = !open;
+    // The window has the whole chat in it: what was open under the bar steps away for it.
+    if (open) { finding = null; renderFind(); renderPeek(); }
     place();
     measure();
     remember();
@@ -1080,23 +1624,96 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       pop = null;
       input.blur();
       renderBar();
+      renderPeek();
+      place();
     }
   }
   const setOpen = (on: boolean, focus = true) => setMode(on ? lastMode : 'min', focus);
 
-  /** The bar: what is typed there goes to the Chairman, and the window opens on his chat. */
+  /**
+   * Send from the bar, to whoever it is aimed at: a message in that chat, or the first message of a new one (the
+   * Chairman's, or one in a project). The window stays away: the answer shows under the bar. `typed`: the words
+   * came from the bar's box, which is emptied. Returns the chat they went to (null while a new one is being started).
+   */
+  function barSend(text: string, typed = true): string | null {
+    if (!text || barStarting) return null;
+    // Before the chats have loaded there is no telling who is who: the words wait in the window's box.
+    if (!chat.loaded) { if (typed) quick.value = ''; setOpen(true); input.value = text; grow(); return null; }
+    barProblem = null;
+    const to = aim(), t = aimed();
+    const model = chat.model(t ? t.model : draftModel);
+    if (!model) { barProblem = chat.setupHint ?? 'No model is connected yet. Add one in Settings.'; renderBar(); return null; }
+    if (typed) { quick.value = ''; lastSaid = text; growQuick(); }
+    const failed = (e: unknown) => {
+      const why = (e as Error).message;
+      // Other words are in the box by now: they stay where they are, and these come back with the up arrow.
+      if (quick.value.trim()) { lastSaid = text; barProblem = `Not sent to ${whoIs(to)}: ${why}`; return; }
+      // The words are handed back rather than lost, with the bar back on whoever they were for.
+      target = to;
+      const now = aim();
+      peekId = t && chat.thread(t.id) ? t.id : null;
+      finding = null;
+      quick.value = text;
+      setWriting(true);
+      barProblem = why;
+      hooks.aimed?.(lineOf(now));
+    };
+    if (t) {
+      const id = t.id;
+      peekId = id;
+      // While its agent is busy the message joins the queue; otherwise it shows at once, on its way.
+      if (t.status !== 'running') barSent = text;
+      if (!chat.messages(id)) void chat.read(id).catch(() => null);
+      renderBar();
+      renderPeek();
+      void chat.send(id, text, { model: model.id, access: t.access, mode: t.mode, options: t.options, chair: id === defaultId }).catch(failed).finally(() => { barSent = null; renderBar(); renderPeek(); });
+      return id;
+    }
+    const chair = to.kind === 'chair';
+    barStarting = true;
+    barSent = text;
+    peekId = null;
+    renderBar();
+    renderPeek();
+    void (async () => {
+      try {
+        let pid = to.kind === 'project' ? to.id : 'general';
+        // A folder becomes a project with its first message, under the name its building carries.
+        if (to.kind === 'folder') {
+          pid = (await chat.addProject(to.dir, to.name)).id;
+          if (target === to) target = { kind: 'project', id: pid };
+          foundAt = 0;
+          renderBar();
+        }
+        const made = await chat.create(pid, text, { model: model.id, access: draftAccess, mode: draftMode, options: modelOptions[model.id] ?? {}, chair });
+        // The Chairman's first message starts his chat; a new chat in a project is the one the bar goes on talking
+        // to, unless it was aimed somewhere else in the meantime.
+        const still = aim();
+        if (chair) { defaultId = made.id; if (still.kind === 'chair') peekId = made.id; }
+        else if (still.kind === 'project' && still.id === pid) { target = { kind: 'thread', id: made.id }; peekId = made.id; }
+        remember();
+      } catch (e) { failed(e); }
+      barStarting = false;
+      barSent = null;
+      renderBar();
+      renderPeek();
+    })();
+    return null;
+  }
+  /** Enter in the bar: send what is there. With nothing there, it opens the window. */
   function quickSend() {
     const text = quick.value.trim();
-    quick.value = '';
-    quick.blur();
-    tell(text);
+    if (!text) { quick.value = ''; setOpen(true); return; }
+    barSend(text);
   }
+  /** Words for the Chairman (said aloud, or handed over by the city). */
   function tell(text: string) {
     if (!text) { setOpen(true); return; }
+    // With the window away they go through the bar, and his answer shows under his line.
+    if (!open) { if (!barStarting) aimAt({ kind: 'chair' }, { tell: true }); barSend(text, false); return; }
     // Before the chats have loaded there is no telling which one is the default: the words wait in the box.
-    if (!chat.loaded) { setOpen(true); input.value = text; grow(); return; }
+    if (!chat.loaded) { input.value = text; grow(); return; }
     const first = defaultId ? chat.thread(defaultId) : null;
-    setOpen(true);
     if (first) show('thread', first.id); else show('thread', null, true);
     void send(text);
   }
@@ -1173,8 +1790,28 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     if (!hit) { if (pop && !target.closest('.owc-pop')) setPop(null); return; }
     const t = current();
     switch (hit.dataset.act) {
-      case 'bar': setOpen(true); break;
       case 'list': setOpen(true); show('home'); break;
+      case 'bar-folders': setOpen(true); show('folders'); break;
+      // The end of the bar: replies that wait for you open under it, first one first. With none, the list of chats.
+      case 'news': { const first = chat.unread[0]; if (first) aimAt({ kind: 'thread', id: first.id }, { tell: true, focus: true }); else { setOpen(true); show('home'); } break; }
+      case 'to': quick.focus({ preventScroll: true }); setFinding(finding ? null : { query: '', typed: false, at: 0 }); break;
+      // Every project, and every folder that could be one. With nothing typed the box takes an @, so letters narrow the list.
+      case 'all':
+        quick.focus({ preventScroll: true });
+        if (finding) setFinding(null);
+        else if (quick.value) setFinding({ query: '', typed: false, at: 0 });
+        else { quick.value = '@'; setFinding({ query: '', typed: true, at: 0 }); }
+        break;
+      // The Chairman's line: the bar talks to him. Picked again, his latest is put away or brought back.
+      case 'aim-chair': aimAt({ kind: 'chair' }, { focus: true, tell: true, show: !(lineOf(aim()) === 'chair' && peekId) }); break;
+      case 'pick': { const c = finding ? choices(finding.query)[Number(hit.dataset.i)] : null; if (c) choose(c); break; }
+      case 'bar-send': quickSend(); if (!open) quick.focus({ preventScroll: true }); break;
+      case 'peek-next': { const next = chat.unread.find((x) => x.id !== peekId); if (next) aimAt({ kind: 'thread', id: next.id }, { tell: true, focus: true }); break; }
+      case 'peek-stop': if (peekId) void chat.stop(peekId).catch(() => null); break;
+      case 'peek-open': { const id = peekId; setOpen(true); if (id && chat.thread(id)) show('thread', id); break; }
+      case 'peek-fresh': { const at = peekId ? chat.thread(peekId) : null; if (at) aimAt({ kind: 'project', id: at.projectId }, { fresh: true, focus: true }); break; }
+      case 'peek-visit': hooks.visitMaster?.(); break;
+      case 'peek-close': closePeek(); quick.focus({ preventScroll: true }); break;
       case 'close': case 'min': setOpen(false); break;
       case 'full': setMode(mode === 'full' ? 'win' : 'full'); break;
       case 'default': show('thread', null, true); break;
@@ -1326,9 +1963,61 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); void send(); }
   });
   quick.addEventListener('keydown', (ev) => {
-    if (ev.key === 'Enter' && !ev.isComposing) { ev.preventDefault(); quickSend(); }
-    else if (ev.key === 'Escape') { ev.stopPropagation(); quick.blur(); }
+    if (ev.isComposing) return;
+    if (finding) {
+      // The list of names is open: the arrows walk it, Enter or Tab takes the marked one, Escape puts it away.
+      const list = choices(finding.query);
+      if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+        ev.preventDefault();
+        if (list.length) { finding.at = (finding.at + (ev.key === 'ArrowDown' ? 1 : list.length - 1)) % list.length; renderFind(); }
+        return;
+      }
+      if (ev.key === 'Enter' || ev.key === 'Tab') { ev.preventDefault(); if (list[finding.at]) choose(list[finding.at]); return; }
+      if (ev.key === 'Escape') { ev.stopPropagation(); ev.preventDefault(); setFinding(null); return; }
+    }
+    if (ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); quickSend(); }
+    // Tab walks the lines: the Chairman, then each project listed. With no project to go to it is the browser's.
+    else if (ev.key === 'Tab' && !ev.altKey && !ev.ctrlKey && !ev.metaKey) { if (step(ev.shiftKey ? -1 : 1)) ev.preventDefault(); }
+    else if (ev.key === 'ArrowUp' && !quick.value && lastSaid) {
+      ev.preventDefault();
+      quick.value = lastSaid;
+      setWriting(true);
+      renderBar();
+      quick.setSelectionRange(lastSaid.length, lastSaid.length);
+    }
+    else if (ev.key === 'ArrowDown' && !quick.value) { ev.preventDefault(); setFinding({ query: '', typed: false, at: 0 }); }
+    // Escape steps back: the open reply is put away, then the bar goes back to the Chairman, then the cursor leaves the box.
+    else if (ev.key === 'Escape') {
+      ev.stopPropagation();
+      if (peekId) { closePeek(); hooks.aimed?.(lineOf(aim())); }
+      else if (lineOf(aim()) !== 'chair') aimAt({ kind: 'chair' }, { tell: true, shut: true });
+      else quick.blur();
+    }
   });
+  quick.addEventListener('input', () => {
+    if (barProblem) barProblem = null;
+    const typed = quick.value;
+    const naming = /^@(\S*)$/.exec(typed);
+    if (naming) finding = { query: naming[1], typed: true, at: 0 };
+    else if (finding?.typed) {
+      // A space after the name takes the marked one, and what follows is the message.
+      const named = /^@(\S+)\s([\s\S]*)$/.exec(typed);
+      const pick = named ? choices(named[1])[finding.at] ?? choices(named[1])[0] : null;
+      finding = null;
+      if (pick && named) { choose(pick, named[2]); return; }
+    }
+    setWriting(true);
+    renderBar();
+    renderFind();
+    renderPeek();
+  });
+  quick.addEventListener('focus', () => { hooks.freeCursor(); setWriting(true); findFolders(); });
+  // Left empty, the bar folds back to one line; with words in it, it stays open on them.
+  quick.addEventListener('blur', () => { if (!quick.value) { setWriting(false); if (finding) setFinding(null); } });
+  // A press on the names or on Send is not a reason for the box to lose the cursor.
+  root.addEventListener('mousedown', (ev) => { if ((ev.target as HTMLElement).closest('.owc-find, .owc-to, .owc-go, .owc-line, .owc-more, .owc-peek-acts, .city-board button')) ev.preventDefault(); });
+  // A press anywhere else puts the list of names away.
+  window.addEventListener('pointerdown', (ev) => { if (finding && !root.contains(ev.target as Node)) setFinding(null); });
   root.addEventListener('keydown', (ev) => {
     const field = ev.target as HTMLElement;
     if (field === quick) return;
@@ -1345,6 +2034,8 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     if (ev.key !== 'Escape') return;
     // A panel opened from here (Inbox, Settings) sits on top: Escape is its to take.
     if (hooks.panelOpen?.()) return;
+    // The window is away: Escape puts away what is open under the bar, and is the city's otherwise.
+    if (!open) { if (finding) { ev.stopPropagation(); setFinding(null); } else if (peekId && root.contains(field) && field !== document.body) { ev.stopPropagation(); closePeek(); } return; }
     ev.stopPropagation();
     if (pop) setPop(null);
     else if (view === 'rules' || view === 'custom') show('home');
@@ -1418,6 +2109,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
 
   // Back in front of an open chat: what landed while you were away is read now.
   const backInFront = () => {
+    if (!away() && !open && peekId) renderPeek();
     if (away() || !open || view !== 'thread') return;
     const t = current();
     if (t?.unread && t.status !== 'running') void chat.patch(t.id, { read: true }).catch(() => null);
@@ -1434,7 +2126,13 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       return;
     }
     renderBar();
-    if (!open) return;
+    if (!open) {
+      // The window is away: only what is open under the bar follows the news.
+      if (e.kind === 'state') { if (finding) renderFind(); renderPeek(); }
+      else if (e.kind === 'thread') { if (finding) renderFind(); if (e.id === peekId) renderPeek(); }
+      else if (e.threadId === peekId) streamPeek();
+      return;
+    }
     if (e.kind === 'state') { if (view === 'rules') { renderBar(); return; } render(); return; }
     if (e.kind === 'thread') {
       renderSide();
@@ -1466,17 +2164,25 @@ export function installChatDock(hooks: DockHooks): ChatDock {
   // What an agent is up to in the city changes without any message from the server.
   setInterval(() => {
     renderBar();
+    for (const node of (open ? panel : peekEl).querySelectorAll<HTMLElement>('[data-sub]')) { const t = chat.thread(node.dataset.sub!); if (t) { const s = statusOf(t); if (node.textContent !== s.text) node.textContent = s.text; node.dataset.tone = s.tone; } }
     if (!open) return;
-    for (const node of panel.querySelectorAll<HTMLElement>('[data-sub]')) { const t = chat.thread(node.dataset.sub!); if (t) { const s = statusOf(t); node.textContent = s.text; node.dataset.tone = s.tone; } }
     if (view === 'thread' && !renaming) { const t = current(), sub = head.querySelector('.owc-head-sub'); if (t && sub) sub.textContent = headLine(t); }
   }, 1000);
 
-  void chat.start();
+  void chat.start().then(findFolders, () => null);
   place();
   render();
 
   return {
     slot,
+    get inset() { return !open && (listing || root.classList.contains('under')) ? window.innerWidth - root.getBoundingClientRect().left : 0; },
+    get listing() { return listing; },
+    set listing(on) { setListing(on); },
+    get target() { return aim(); },
+    get line() { return lineOf(aim()); },
+    aim: (to, how) => aimAt(to, how),
+    folderNamed,
+    pickFolder,
     get isOpen() { return open; },
     open(id) {
       if (id && chat.thread(id)) { view = 'thread'; threadId = id; asDefault = false; }
@@ -1485,8 +2191,9 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     },
     close: () => setOpen(false),
     summon() {
-      // Wait a beat: the key that asked for the chat must not be typed into it.
-      setTimeout(() => setOpen(true), 0);
+      // Wait a beat: the key that asked for the chat must not be typed into it. With the window away the key
+      // goes to the bar (the same key again, with nothing typed, opens the window).
+      setTimeout(() => { if (open) setOpen(true); else quick.focus({ preventScroll: true }); }, 0);
     },
     openProject(id) {
       if (chat.projects.some((p) => p.id === id)) projectId = id;
@@ -1514,14 +2221,18 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       }
       // Before the chats have loaded there is no telling which one is his: the words wait in the box, as typed ones do.
       if (!chat.loaded) { tell(words); return null; }
+      // The window is away: the words go where the bar is aimed (to the Chairman when he was named), and the
+      // answer shows under the bar. What is typed in the bar and not yet sent stays there.
+      if (!open) { if (chairman && !barStarting) aimAt({ kind: 'chair' }, { tell: true }); return barSend(words, false); }
       const first = defaultId ? chat.thread(defaultId) : null;
-      setOpen(true);
       if (first) show('thread', first.id); else show('thread', null, true);
       speak();
       return first ? first.id : null;
     },
     askProject(id, text) {
-      if (!chat.loaded || starting || !text.trim() || !chat.projects.some((p) => p.id === id)) return false;
+      if (!chat.loaded || starting || barStarting || !text.trim() || !chat.projects.some((p) => p.id === id)) return false;
+      // The window is away: the new chat starts from the bar, and its answer shows under it.
+      if (!open) { aimAt({ kind: 'project', id }, { fresh: true, tell: true }); barSend(text.trim(), false); return true; }
       projectId = id;
       setOpen(true);
       show('home', null);

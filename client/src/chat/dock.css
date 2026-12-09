@@ -57,30 +57,128 @@ body.photo-mode .ow-chat, body.settings-open .ow-chat { visibility: hidden; }
 .ow-chat.dragging * { cursor: grabbing !important; }
 .ow-chat.dragging .owc-panel { animation: none; }
 
-/* ---- the small bar: type here and it goes to the default chat ---- */
+/* ---- the small bar: who it talks to, a box to type in, the microphone, and the news at its end ---- */
 .owc-bar {
   display: flex; align-items: center; width: 100%; height: 52px; padding: 0 0 0 8px; overflow: hidden;
-  border: 0; border-radius: 999px; background: var(--c-surface); color: var(--c-ink-2); box-shadow: var(--c-shadow), inset 0 0 0 1px var(--c-rim);
+  border: 0; border-radius: 26px; background: var(--c-surface); color: var(--c-ink-2); box-shadow: var(--c-shadow), inset 0 0 0 1px var(--c-rim);
   -webkit-backdrop-filter: blur(var(--blur)) saturate(1.6); backdrop-filter: blur(var(--blur)) saturate(1.6);
   font-size: 17px !important; text-align: left; cursor: grab;
 }
 .owc-bar:focus-within { box-shadow: var(--c-shadow), inset 0 0 0 1.5px color-mix(in srgb, var(--c-ink) 24%, transparent); }
 .owc-bar.live { color: var(--c-ink); }
-.owc-quick { flex: 1; min-width: 108px; height: 100%; padding: 0 6px 0 10px; border: 0; background: none; color: var(--c-ink); font: inherit; font-size: 16px; cursor: text; }
-.owc-quick::placeholder { color: var(--c-ink-2); opacity: 1; }
-.ow-chat .owc-quick:focus-visible { outline: none; }
-/* Who is working, before the box: it opens the list. */
-.owc-state {
-  display: flex; align-items: center; gap: 9px; flex: 0 1 auto; min-width: 0; max-width: 58%; height: 38px; padding: 0 10px 0 12px;
-  border: 0; border-radius: 999px; background: none; color: var(--c-ink) !important; font-size: 14px !important; font-weight: 500 !important;
+/* The box: one line at rest. */
+.owc-quick {
+  flex: 1; min-width: 72px; height: 52px; min-height: 0; margin: 0; padding: 14px 6px 14px 6px; resize: none; overflow: hidden; border: 0; border-radius: 0; background: none;
+  color: var(--c-ink); font: inherit; font-size: 16px; line-height: 24px; white-space: nowrap; cursor: text; scrollbar-width: thin;
 }
-.owc-state:hover { background: var(--c-dim); }
-.owc-state-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* The key that opens the window is the end of the bar, and a button that does the same. */
-.owc-key { flex: none; align-self: stretch; padding: 0 17px 0 14px; border: 0; border-radius: 0; background: var(--c-dim); }
-.owc-key:hover { background: color-mix(in srgb, var(--c-ink) 12%, transparent); }
-.owc-key kbd { color: var(--c-ink-2); font: 500 14px/1.4 Inter, system-ui, sans-serif; }
-.owc-key:hover kbd { color: var(--c-ink); }
+.owc-quick::placeholder { color: var(--c-ink-2); opacity: 1; text-overflow: ellipsis; }
+/* What the empty box says stays on one line, however narrow the box is. */
+.owc-bar .owc-quick:placeholder-shown { overflow: hidden; white-space: nowrap; }
+.ow-chat .owc-quick:focus-visible { outline: none; }
+/* Who gets what is typed: one word before the box. It opens the list of names. */
+.owc-to {
+  flex: none; max-width: 136px; min-height: 36px; padding: 4px 9px; overflow: hidden; border: 0; border-radius: 10px; background: none;
+  color: var(--c-ink) !important; font-size: 15px !important; font-weight: 600 !important; text-overflow: ellipsis; white-space: nowrap;
+}
+.owc-to b { font-weight: inherit; }
+.owc-to:hover, .owc-to[aria-expanded="true"] { background: var(--c-dim); }
+.owc-to-pre { display: none; color: var(--c-ink-2); font-weight: 500; white-space: pre; }
+/* The news, at the end of the bar: replies that wait for you, or who is working. With no news it says Chats. */
+.owc-state {
+  display: flex; align-items: center; gap: 8px; flex: none; align-self: stretch; min-width: 0; padding: 0 17px 0 14px;
+  border: 0; border-radius: 0; background: var(--c-dim); color: var(--c-ink) !important; font-size: 14px !important; font-weight: 500 !important; white-space: nowrap;
+}
+.owc-state:hover { background: color-mix(in srgb, var(--c-ink) 12%, transparent); }
+.owc-state .owc-dot[data-s=""] { display: none; }
+.owc-go { display: none; }
+/* Open for writing: the box takes the whole width and grows to five lines, with who it goes to and Send under it. */
+.owc-bar.writing { flex-wrap: wrap; height: auto; padding: 2px 8px 8px; cursor: default; }
+.owc-bar.writing .owc-quick { order: -1; flex: 0 0 100%; height: 46px; min-height: 46px; max-height: 134px; padding: 12px 10px 4px; overflow-y: auto; font-size: 17px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.owc-bar.writing .owc-to { max-width: 62%; font-weight: 600 !important; }
+.owc-bar.writing .owc-to-pre { display: inline; }
+.owc-bar.writing .owc-state { display: none; }
+.owc-bar.writing .owc-go { display: block; min-height: 40px; margin-left: auto; padding: 6px 20px; font-size: 15px !important; }
+.owc-bar.writing .owc-speak { align-self: center; min-width: 0; min-height: 36px; padding: 4px 9px; border-radius: 10px; font-size: 15px !important; }
+
+/* ---- on the map: the lines under the bar say who it talks to, so the bar is only the box, Speak, and Send once there are words ---- */
+.ow-chat.listing .owc-bar { align-items: flex-end; height: auto; min-height: 52px; padding: 0; cursor: default; }
+.ow-chat.listing .owc-to, .ow-chat.listing .owc-state { display: none; }
+.ow-chat.listing .owc-quick { max-height: 134px; padding: 14px 6px 14px 20px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ow-chat.listing .owc-speak { align-self: flex-end; height: 52px; min-width: 0; padding: 0 14px; }
+.ow-chat.listing .owc-bar.typed .owc-go { display: block; flex: none; min-height: 40px; margin: 6px 6px 6px 0; padding: 6px 19px; font-size: 15px !important; }
+/* The Chairman's line comes first; the projects follow it (city/board.ts, in the slot), then the way to all of them. */
+.owc-lines { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; padding: 0 6px; }
+.owc-line {
+  display: flex; align-items: center; gap: 12px; width: 100%; min-height: 50px; padding: 0 14px 0 11px; border: 0; border-radius: 20px; background: none;
+  color: var(--c-ink) !important; font-size: 16px !important; text-align: left;
+}
+.owc-line:hover { background: var(--c-dim); }
+.owc-line .owc-face { width: 28px; height: 28px; margin: 0; border-radius: 9px; }
+.owc-line b { flex: 1 1 auto; min-width: 3ch; overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.owc-line small { flex: 0 1 auto; max-width: 58%; overflow: hidden; color: var(--c-ink-3); font-size: 15px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.owc-line small[data-tone="work"] { color: var(--c-ok); }
+.owc-line small[data-tone="new"] { color: var(--c-warn); }
+.owc-line small[data-tone="error"] { color: var(--c-bad); }
+/* The line the bar talks to: filled, and its name in bold. */
+.owc-line.on, .owc-line.on:hover { background: color-mix(in srgb, var(--c-ink) 10%, transparent); }
+.owc-line.on b { font-weight: 600; }
+.owc-chair-open:empty { display: none; }
+.ow-chat.listing .city-board { padding-top: 0; padding-bottom: 2px; }
+/* The Chairman's reply is open above the projects: they take less, so the whole list stays clear of the corner of the screen. */
+.ow-chat.listing:not(.moved):has(.owc-chair-open > .owc-peek:not([hidden])) .city-board { max-height: max(160px, calc(100vh - 600px)); max-height: max(160px, calc(100dvh - 600px)); }
+.owc-more { display: flex; align-items: center; gap: 2px; padding: 0 8px 6px; }
+.owc-more[hidden] { display: none; }
+.owc-more .push { margin-left: auto; }
+.owc-more .owc-link[aria-expanded="true"] { color: var(--c-ink) !important; }
+/* The list of every project takes the place of the lines while it is open. */
+.ow-chat.finding.listing .owc-lines, .ow-chat.finding.listing .owc-slot { display: none; }
+/* A reply opened in place, under its line: the line is its heading. */
+.owc-peek.bare { padding: 0 2px 6px 6px; }
+.owc-peek.bare .owc-peek-head { display: none; }
+.owc-chair-open .owc-peek.bare { padding: 2px 0 6px; }
+.city-board .owc-peek { grid-column: 1 / -1; min-width: 0; line-height: 1.55; cursor: default; }
+.city-board .owc-peek-body { padding: 0 12px 2px 16px; }
+.city-board-agents > .owc-peek { padding: 0 2px 4px 6px; }
+/* The project's own line of actions starts a new chat: the reply does not offer it twice. */
+.city-board .owc-peek [data-act="peek-fresh"] { display: none; }
+/* The chat whose reply is open: its line is filled, and Open chat is offered once (in the reply). */
+.city-board-agent:has(> .owc-peek:not([hidden])) > button { background: color-mix(in srgb, var(--c-ink) 9%, transparent); }
+.city-board-agent:has(> .owc-peek:not([hidden])) > button b { font-weight: 600; }
+.city-board-agent:has(> .owc-peek:not([hidden])) > .city-board-do [data-do$="|chat"] { display: none; }
+
+/* ---- under the bar: the list of names, a reply, a problem. One surface with the bar while any of them shows, and with the lines on the map. ---- */
+.ow-chat.under:not(.open), .ow-chat.listing:not(.open) {
+  border-radius: 26px; background: var(--c-surface); box-shadow: var(--c-shadow), inset 0 0 0 1px var(--c-rim);
+  -webkit-backdrop-filter: blur(var(--blur)) saturate(1.6); backdrop-filter: blur(var(--blur)) saturate(1.6);
+}
+.ow-chat.under:not(.open) .owc-bar, .ow-chat.listing:not(.open) .owc-bar { border-radius: 26px 26px 0 0; background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+/* A chat under its project, in the list of names. */
+.owc-find .owc-row.in { width: auto; margin-left: 14px; }
+.owc-find { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; max-height: min(336px, calc(100vh - 150px)); padding: 0 6px 6px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--c-edge) transparent; }
+.owc-find .owc-row { width: 100%; margin: 0; padding: 0 12px 0 10px; border-radius: 14px; }
+.owc-find-heading { padding: 10px 12px 2px; color: var(--c-ink-2); font-size: 14px; font-weight: 600; }
+.owc-find .owc-row-sub { max-width: 52%; }
+.owc-find .owc-quiet { margin: 8px 12px; }
+.owc-find > .owc-link { justify-self: start; margin: 2px 0 0 2px; }
+.owc-find .pmark, .owc-peek .pmark {
+  display: inline-grid; place-items: center; flex: none; width: 26px; height: 26px; margin: 0; border-radius: 8px; vertical-align: 0;
+  background: var(--pc, #475569); color: #fff; font: 700 11px/1 Inter, system-ui, sans-serif; font-style: normal; letter-spacing: .02em;
+}
+.owc-find .pmark.logo { background: #fff; box-shadow: inset 0 0 0 1px rgba(20, 20, 15, .12); }
+.owc-find .pmark.logo img { width: 19px; height: 19px; object-fit: contain; border-radius: 4px; }
+.owc-peek { padding: 0 6px 6px; }
+.owc-peek-head { display: flex; align-items: center; gap: 11px; min-height: 44px; padding: 0 12px 0 10px; }
+.owc-peek-head b { flex: 1; min-width: 0; overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.owc-peek-body { max-height: min(216px, calc(100vh - 260px)); padding: 0 12px 2px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--c-edge) transparent; }
+.owc-peek-body > :first-child { margin-top: 2px; }
+.owc-peek-body .owc-quiet { margin: 4px 0 8px; }
+.owc-peek-body .owc-live { margin: 8px 0 4px; }
+/* What you said last: two quiet lines over the answer. */
+.owc-peek-you { display: -webkit-box; margin: 0 0 8px; overflow: hidden; color: var(--c-ink-2); -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
+.owc-peek-acts { display: flex; flex-wrap: wrap; gap: 2px; padding: 4px 2px 0; }
+.owc-peek-acts .owc-link.main { color: var(--c-ink) !important; font-weight: 600 !important; }
+.owc-peek-acts .owc-link.push { margin-left: auto; }
+.owc-bar-problem { margin: 0; padding: 2px 18px 12px; color: var(--c-bad); font-size: 15px; }
 /* Speak: say it instead of typing it (voice/). While it listens it fills with the sound of your voice. */
 .owc-speak {
   flex: none; align-self: stretch; min-width: 64px; padding: 0 11px; border: 0; border-radius: 0; background: none;
@@ -375,6 +473,9 @@ body.chat-docked .city-view-roster { right: calc(17px + var(--ow-chat-w)); }
   body.has-chat .city-view-roster { top: 78px; max-height: min(520px, calc(100vh - 157px)); }
 }
 body.has-chat #hud.ow-earth-hud #toasts { top: 78px; }
+/* With a reply or the list of names open under the bar, what sits under it steps left of it. */
+body.chat-under #hud.ow-earth-hud #toasts { right: calc(16px + 456px); }
+@media (min-width: 661px) { body.chat-under .city-view-roster { right: calc(17px + 456px); } }
 body.chat-docked #hud.ow-earth-hud #toasts { right: calc(16px + var(--ow-chat-w)); }
 /* With the window open, the compass and the caption under it center on the part of the city still showing, and
    the view buttons take the row below so a long building name never runs under them. */

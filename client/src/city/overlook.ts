@@ -768,6 +768,8 @@ export class CityOverlook {
   get pickedSite() { return !this.active ? null : this.picked ?? (this.spot?.site && !this.card.hidden ? this.spot.site : null); }
   /** Put the picked building away (the list of projects, when the open project is picked again). */
   clearPick() { this.pickNothing(); }
+  /** Whether the one followed was chosen by the camera itself (the tour of a city left alone), not by you. */
+  get touring() { return this.selected !== null && this.selected === this.tourPick; }
   /** Whether picking someone on the map opens the residents panel beside it (off when the chat window shows them). */
   autoRoster = true;
   /** How much of the right edge of the screen is taken by the list of projects, in pixels: the card keeps out of it. */

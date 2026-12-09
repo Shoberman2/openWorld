@@ -5,7 +5,7 @@
 // Coding CLIs work in the project's own folder and keep their session, so a follow-up continues the same
 // conversation. Vendor keys talk only: the whole thread is sent each turn.
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, constants as FS, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, isAbsolute, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -346,12 +346,15 @@ function finishTurn(turn: Turn, error?: string) {
   });
   saveNow(t);
   logEvent('chat_turn', { engine: t.model.split(':')[0], ok: !turn.message.error, stopped: turn.stopped, mode: t.mode, effort: t.options.effort ?? null, fast: !!t.options.fast });
-  // Whatever was sent while it worked goes next (a stop has already emptied the queue).
-  const next = queues.get(t.id)?.shift();
+  // Whatever was sent while it worked goes next (a stop has already emptied the queue). It stays in the queue until
+  // it starts: a stop, a project removed or another message sent in that moment cannot lose it or send it astray.
+  const next = queues.get(t.id)?.[0];
   if (next) {
-    syncQueue(t);
     setTimeout(() => {
-      if (!threads.has(t.id) || turns.has(t.id)) return;
+      const waiting = queues.get(t.id);
+      if (!threads.has(t.id) || turns.has(t.id) || waiting?.[0] !== next) return;
+      waiting.shift();
+      syncQueue(t);
       startTurn(t, next).catch((e: Error) => {
         // Could not start (too many agents working, the model is gone): the message is kept in the thread with the reason.
         const failed: ChatMessage = { id: randomUUID(), role: 'assistant', ts: Date.now(), parts: [], error: `Your queued message was not sent: "${next.text.slice(0, 200)}". ${e.message}` };
@@ -673,6 +676,8 @@ function reopen(projectId: string) {
 async function startTurn(t: Stored, ask: Ask) {
   const text = ask.text.trim();
   if (!text) throw fail(400, 'Type a message first.');
+  const project = projectOf(t.projectId);
+  if (project.missing) throw fail(409, `The folder for ${project.name} is unavailable. Restore it before continuing this project.`);
   reopen(t.projectId);
   if (turns.has(t.id)) {
     // Still working: the message waits its turn, with the settings it was written under.
@@ -685,7 +690,6 @@ async function startTurn(t: Stored, ask: Ask) {
   }
   if (turns.size >= MAX_RUNNING) throw fail(429, `${MAX_RUNNING} agents are already working. Wait for one to finish, or stop one.`);
   const model = await resolveModel(ask.model ?? t.model);
-  const project = projectOf(t.projectId);
   const access = ask.access;
   if (access === 'read' || access === 'edit' || access === 'full') t.access = access;
   if (ask.mode) t.mode = ask.mode;
@@ -770,7 +774,27 @@ function projectFolders(): ChatFolder[] {
   };
   look(home, true);
   return [...found.entries()].sort((a, b) => b[1] - a[1]).slice(0, 40)
-    .map(([dir]) => ({ dir, name: basename(dir), added: added.has(dir) }));
+    .map(([dir]) => { const repo = originName(dir); return { dir, name: basename(dir), added: added.has(dir), ...(repo ? { repo } : {}) }; });
+}
+
+/** The repository a folder was cloned from, by name ("openWorld"), read from its own git settings. Nothing is run. */
+function originName(dir: string): string | null {
+  let fd: number | null = null;
+  try {
+    // Only a plain file in a plain folder is read, and 64 KB of it at most: never through a link, never a pipe or a device.
+    const git = join(dir, '.git'), file = join(git, 'config');
+    if (!lstatSync(git).isDirectory() || !lstatSync(file).isFile()) return null;
+    fd = openSync(file, FS.O_RDONLY | (FS.O_NOFOLLOW ?? 0) | (FS.O_NONBLOCK ?? 0));
+    const info = fstatSync(fd);
+    if (!info.isFile() || info.size > 65536) return null;
+    const bytes = Buffer.alloc(info.size);
+    const text = bytes.toString('utf8', 0, readSync(fd, bytes, 0, bytes.length, 0));
+    const origin = /\[remote "origin"\]([^[]*)/.exec(text)?.[1] ?? '';
+    const url = /^\s*url\s*=\s*(\S+)\s*$/m.exec(origin)?.[1] ?? '';
+    const name = url.replace(/[/\\]+$/, '').split(/[/:\\]/).pop()?.replace(/\.git$/i, '') ?? '';
+    return /^[\w.-]{1,48}$/.test(name) ? name : null;
+  } catch { return null; }
+  finally { if (fd !== null) try { closeSync(fd); } catch { /* already closed */ } }
 }
 
 function addProject(rawDir: string, rawName?: string): ChatProject {
@@ -839,8 +863,10 @@ export function registerChat(app: Express, h: Handler, send: (msg: ServerMsg) =>
   app.post('/api/chat/threads', h(async (req) => {
     const ask = askOf(req);
     if (!ask.text.trim()) throw fail(400, 'Type a message first.');
+    const projectId = String(req.body?.projectId ?? 'general');
+    const project = allProjects().find((item) => item.id === projectId);
+    if (!project) throw fail(404, 'That project is no longer available. Choose a project and try again.');
     const model = await resolveModel(ask.model);
-    const project = projectOf(String(req.body?.projectId ?? 'general'));
     const t = newThread(project.id, model.id);
     try {
       await startTurn(t, { ...ask, model: model.id });
