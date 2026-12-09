@@ -246,7 +246,12 @@ async function start(where: CityId | GeoPlace) {
       boardTick = 0;
       // Picked on the map itself: the bar is aimed at its project (at the Chairman, for his building), cursor in the box.
       // Two folders on this computer carry its name: the bar asks which, by path, and sends nothing on a guess.
-      if (!fromList) { const to = siteTarget(site); if (to) dock.aim(to, { focus: true }); else if (!site.repo.showcase && !chatCity?.isWorkplace(site)) dock.pickFolder(site.repo.name); }
+      // The folders on this computer are looked up on the first such pick; when they are in, `found` (below) aims the bar.
+      if (!fromList) {
+        const to = siteTarget(site);
+        if (to) dock.aim(to, { focus: true });
+        else if (!site.repo.showcase && !chatCity?.isWorkplace(site) && !dock.pickFolder(site.repo.name) && dock.findFolders()) awaited = site.repo.name;
+      }
       return true;
     },
   }, !!residents) : null;
@@ -258,6 +263,8 @@ async function start(where: CityId | GeoPlace) {
   boardHost.className = 'city-board-host';
   /** The map is being moved from the list or the bar, not by a pick on the map itself. */
   let fromList = false;
+  /** The building picked while the folders on this computer were still being looked up: it may turn out to have one. */
+  let awaited: string | null = null;
   /** Show a building on the map as the one picked (none: put the pick away), without the bar being aimed again by it. */
   const showOnMap = (site: Site | null) => {
     if (!overlook) return;
@@ -1658,6 +1665,16 @@ async function start(where: CityId | GeoPlace) {
     folderMark: (name) => markHtml(siteNamedLike(name)?.repo ?? chatRepo({ id: '', name, dir: '/' })),
     // Aimed from the bar (Tab, a name, a reply): the map shows that building, and the list opens its line.
     aimed: (line) => { showOnMap(line === 'chair' ? null : lineSite(line)); },
+    // The folders are in: a building picked a moment ago that one of them belongs to takes the bar now (never over words in the box).
+    found: () => {
+      boardTick = 0;
+      const name = awaited, site = overlook?.pickedSite;
+      awaited = null;
+      if (!name || !site || site.repo.name !== name || !dock || dock.isOpen || dock.line !== 'chair') return;
+      const to = siteTarget(site);
+      if (to?.kind === 'folder') dock.aim(to, { soft: true, focus: true });
+      else if (!to) dock.pickFolder(name);
+    },
     lines: () => (board && dock?.listing ? board.lines.map(lineTarget).filter((x): x is BarTarget => !!x) : null),
     speak,
     watch: (id) => {

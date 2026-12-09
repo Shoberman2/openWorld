@@ -44,6 +44,8 @@ export interface DockHooks {
   folderMark?(name: string): string;
   /** The bar was aimed from here (a key, a name, a reply): the map shows that building. `line`: "chair", "p:<project>" or "f:<folder>". */
   aimed?(line: string): void;
+  /** The project folders on this computer have just been looked up. */
+  found?(): void;
   /** Who each line listed under the bar talks to, top to bottom (Tab walks them). Null while no lines are listed. */
   lines?(): BarTarget[] | null;
   /**
@@ -94,6 +96,8 @@ export interface ChatDock {
   folderNamed(name: string): ChatFolder | null;
   /** Several folders carry this name: the list of names opens on them, each with its path, so one is picked by hand. False when there is nothing to pick between, or words wait in the box. */
   pickFolder(name: string): boolean;
+  /** Look for the project folders on this computer, unless that was done in the last minute. True when a look was started (`hooks.found` says when they are in). */
+  findFolders(): boolean;
 }
 
 /** Who the bar talks to: the Chairman, one chat, a new chat in one project, or a new chat in a folder on this computer that is not a project yet. */
@@ -558,10 +562,11 @@ export function installChatDock(hooks: DockHooks): ChatDock {
   /** Folders on this computer that are not projects yet. Each can be talked to from the bar: its first message makes it one. */
   const fresh = () => found.filter((f) => !chat.projects.some((p) => p.dir === f.dir));
   /** Ask which folders on this computer look like projects, at most once a minute. */
-  function findFolders() {
-    if (Date.now() - foundAt < 60_000) return;
+  function findFolders(): boolean {
+    if (Date.now() - foundAt < 60_000) return false;
     foundAt = Date.now();
-    void chat.folders().then((list) => { found = list; if (finding) renderFind(); }, () => { foundAt = 0; });
+    void chat.folders().then((list) => { found = list; if (finding) renderFind(); hooks.found?.(); }, () => { foundAt = 0; });
+    return true;
   }
   /** The folders that carry a name: by the repository they were cloned from, else by what the folder itself is called. */
   function foldersNamed(name: string): ChatFolder[] {
@@ -2169,7 +2174,9 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     if (view === 'thread' && !renaming) { const t = current(), sub = head.querySelector('.owc-head-sub'); if (t && sub) sub.textContent = headLine(t); }
   }, 1000);
 
-  void chat.start().then(findFolders, () => null);
+  // The folders on this computer are looked for when the bar is first used (a click in its box, its list, a building
+  // picked on the map), never at start: macOS may ask the person about Desktop or Documents, and it should ask then.
+  void chat.start();
   place();
   render();
 
@@ -2183,6 +2190,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     aim: (to, how) => aimAt(to, how),
     folderNamed,
     pickFolder,
+    findFolders,
     get isOpen() { return open; },
     open(id) {
       if (id && chat.thread(id)) { view = 'thread'; threadId = id; asDefault = false; }
