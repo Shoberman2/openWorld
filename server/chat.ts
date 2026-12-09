@@ -5,7 +5,8 @@
 // Coding CLIs work in the project's own folder and keep their session, so a follow-up continues the same
 // conversation. Vendor keys talk only: the whole thread is sent each turn.
 import { randomUUID } from 'node:crypto';
-import { closeSync, constants as FS, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { constants as FS, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { lstat, open as openFile, readdir, stat, type FileHandle } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, isAbsolute, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -754,47 +755,62 @@ function newThread(projectId: string, model: string): Stored {
 const SKIP_DIRS = new Set(['Library', 'Applications', 'Movies', 'Music', 'Pictures', 'Public', 'node_modules', 'Downloads']);
 const MARKERS = ['.git', 'package.json', 'pyproject.toml', 'Cargo.toml', 'go.mod', 'Package.swift'];
 
-function projectFolders(): ChatFolder[] {
-  const home = homedir();
-  const added = new Set(projects.map((p) => p.dir));
+/**
+ * The folders under the home folder that look like projects, newest first. Nothing here holds the server up: macOS
+ * may stop to ask the person whether the app can look in Desktop or Documents, and that question can stay up for as
+ * long as they are away. So every step waits its turn off the main thread, one at a time, and a second request joins
+ * the look that is already under way instead of starting another.
+ */
+let looking: Promise<{ dir: string; repo: string | null }[]> | null = null;
+async function lookForFolders(): Promise<{ dir: string; repo: string | null }[]> {
   const found = new Map<string, number>();
-  const look = (parent: string, deeper: boolean) => {
+  const look = async (parent: string, deeper: boolean): Promise<void> => {
     let names: string[] = [];
-    try { names = readdirSync(parent); } catch { return; }
+    try { names = await readdir(parent); } catch { return; }
     for (const name of names) {
       if (name.startsWith('.') || SKIP_DIRS.has(name)) continue;
       const dir = join(parent, name);
       try {
-        if (!statSync(dir).isDirectory()) continue;
-        const marker = MARKERS.find((m) => existsSync(join(dir, m)));
-        if (marker) found.set(dir, statSync(join(dir, marker)).mtimeMs);
-        else if (deeper) look(dir, false);
+        if (!(await stat(dir)).isDirectory()) continue;
+        let marked = false;
+        for (const m of MARKERS) {
+          const at = await stat(join(dir, m)).catch(() => null);
+          if (at) { found.set(dir, at.mtimeMs); marked = true; break; }
+        }
+        if (!marked && deeper) await look(dir, false);
       } catch { /* unreadable: skip */ }
     }
   };
-  look(home, true);
-  return [...found.entries()].sort((a, b) => b[1] - a[1]).slice(0, 40)
-    .map(([dir]) => { const repo = originName(dir); return { dir, name: basename(dir), added: added.has(dir), ...(repo ? { repo } : {}) }; });
+  await look(homedir(), true);
+  const out: { dir: string; repo: string | null }[] = [];
+  for (const [dir] of [...found.entries()].sort((a, b) => b[1] - a[1]).slice(0, 40)) out.push({ dir, repo: await originName(dir) });
+  return out;
+}
+async function projectFolders(): Promise<ChatFolder[]> {
+  looking ??= lookForFolders().finally(() => { looking = null; });
+  const list = await looking;
+  const added = new Set(projects.map((p) => p.dir));
+  return list.map(({ dir, repo }) => ({ dir, name: basename(dir), added: added.has(dir), ...(repo ? { repo } : {}) }));
 }
 
 /** The repository a folder was cloned from, by name ("openWorld"), read from its own git settings. Nothing is run. */
-function originName(dir: string): string | null {
-  let fd: number | null = null;
+async function originName(dir: string): Promise<string | null> {
+  let file: FileHandle | null = null;
   try {
     // Only a plain file in a plain folder is read, and 64 KB of it at most: never through a link, never a pipe or a device.
-    const git = join(dir, '.git'), file = join(git, 'config');
-    if (!lstatSync(git).isDirectory() || !lstatSync(file).isFile()) return null;
-    fd = openSync(file, FS.O_RDONLY | (FS.O_NOFOLLOW ?? 0) | (FS.O_NONBLOCK ?? 0));
-    const info = fstatSync(fd);
+    const git = join(dir, '.git'), path = join(git, 'config');
+    if (!(await lstat(git)).isDirectory() || !(await lstat(path)).isFile()) return null;
+    file = await openFile(path, FS.O_RDONLY | (FS.O_NOFOLLOW ?? 0) | (FS.O_NONBLOCK ?? 0));
+    const info = await file.stat();
     if (!info.isFile() || info.size > 65536) return null;
     const bytes = Buffer.alloc(info.size);
-    const text = bytes.toString('utf8', 0, readSync(fd, bytes, 0, bytes.length, 0));
+    const text = bytes.toString('utf8', 0, (await file.read(bytes, 0, bytes.length, 0)).bytesRead);
     const origin = /\[remote "origin"\]([^[]*)/.exec(text)?.[1] ?? '';
     const url = /^\s*url\s*=\s*(\S+)\s*$/m.exec(origin)?.[1] ?? '';
     const name = url.replace(/[/\\]+$/, '').split(/[/:\\]/).pop()?.replace(/\.git$/i, '') ?? '';
     return /^[\w.-]{1,48}$/.test(name) ? name : null;
   } catch { return null; }
-  finally { if (fd !== null) try { closeSync(fd); } catch { /* already closed */ } }
+  finally { await file?.close().catch(() => null); }
 }
 
 function addProject(rawDir: string, rawName?: string): ChatProject {
