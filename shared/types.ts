@@ -763,7 +763,8 @@ export interface ChatProject {
   finishedAt?: string;
 }
 
-export interface ChatFolder { dir: string; name: string; added: boolean }
+/** `repo`: the name of the repository the folder was cloned from, when it has one (the name its building carries in the city). */
+export interface ChatFolder { dir: string; name: string; added: boolean; repo?: string }
 
 export type ChatPart =
   | { t: 'text'; text: string }

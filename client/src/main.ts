@@ -62,10 +62,10 @@ import { installNowBar } from './ui/nowBar.ts';
 import { keymap } from './keymap.ts';
 import { installTeam } from './team/index.ts';
 import { loadShowcase, visitWord } from './showcase.ts';
-import { installChatDock, masterThreadId, MASTER_NAME, type ChatDock } from './chat/dock.ts';
+import { installChatDock, masterThreadId, MASTER_NAME, type BarTarget, type ChatDock } from './chat/dock.ts';
 import { installBrandChips } from './city/brand.ts';
 import { installDemoDock } from './chat/demoDock.ts';
-import { chat, type ChatMessage } from './chat/store.ts';
+import { chat, type ChatMessage, type ChatThreadInfo } from './chat/store.ts';
 import { ChatCity, buildingName, chatRepo, threadOf } from './chat/city.ts';
 import { buildBoardroom } from './rooms/boardroom.ts';
 import { Voice, type Outcome } from './voice/index.ts';
@@ -244,6 +244,8 @@ async function start(where: CityId | GeoPlace) {
         return !!project;
       }
       boardTick = 0;
+      // Picked on the map itself: the bar is aimed at its project (at the Chairman, for his building), cursor in the box.
+      if (!fromList) { const to = siteTarget(site); if (to) dock.aim(to, { focus: true }); }
       return true;
     },
   }, !!residents) : null;
@@ -253,13 +255,53 @@ async function start(where: CityId | GeoPlace) {
   // It goes into the window once the chat is set up (below); until then it waits in this holder.
   const boardHost = document.createElement('div');
   boardHost.className = 'city-board-host';
-  const board = overlook && residents && !DEMO ? new ProjectBoard(boardHost, {
-    open: (key) => {
-      const s = key ? siteByRepo.get(key) : null;
-      if (s) overlook.showSite(s); else overlook.clearPick();
-      boardTick = 0;
+  /** The map is being moved from the list or the bar, not by a pick on the map itself. */
+  let fromList = false;
+  /** Show a building on the map as the one picked (none: put the pick away), without the bar being aimed again by it. */
+  const showOnMap = (site: Site | null) => {
+    if (!overlook) return;
+    fromList = true;
+    try { if (site) overlook.showSite(site); else overlook.clearPick(); } finally { fromList = false; }
+    boardTick = 0;
+  };
+  /** The same name whatever its capitals and dashes. */
+  const plainName = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const siteNamedLike = (name: string) => siteByRepo.get(name) ?? [...siteByRepo.values()].find((x) => plainName(x.repo.name) === plainName(name)) ?? null;
+  /** Who the bar talks to for a building: the Chairman for his, its project, or the folder on this computer that carries its name. */
+  const siteTarget = (site: Site): BarTarget | null => {
+    if (!chatCity || !dock) return null;
+    if (chatCity.isHeadquarters(site)) return { kind: 'chair' };
+    const own = chatCity.projectOf(site);
+    if (own) return { kind: 'project', id: own.id };
+    const folder = site.repo.showcase ? null : dock.folderNamed(site.repo.name);
+    return folder ? { kind: 'folder', dir: folder.dir, name: site.repo.name } : null;
+  };
+  /** Who the bar talks to for a line of the list. */
+  const lineTarget = (line: BoardProject | null | undefined): BarTarget | null => (!line?.aim ? null
+    : line.aim.startsWith('p:') ? { kind: 'project', id: line.aim.slice(2) } : { kind: 'folder', dir: line.aim.slice(2), name: line.name });
+  /** The building a line of the bar stands for ("p:<project>", "f:<folder>"), when it has one of its own here. */
+  const lineSite = (line: string): Site | null => {
+    if (!chatCity || !dock || !sitesHere()) return null;
+    if (line.startsWith('p:')) { const site = chatCity.site(line.slice(2)); return site && chatCity.projectOf(site)?.id === line.slice(2) ? site : null; }
+    const to = dock.target;
+    return line.startsWith('f:') && to.kind === 'folder' ? siteNamedLike(to.name) : null;
+  };
+  const board: ProjectBoard | null = overlook && residents && !DEMO ? new ProjectBoard(boardHost, {
+    open: (key, closed) => {
+      const line = board?.lines.find((p) => p.key === (key ?? closed)) ?? null;
+      showOnMap(key ? siteByRepo.get(key) ?? null : null);
+      // The line picked is who the bar talks to from now on. Put away, the bar goes back to the Chairman.
+      const to = lineTarget(line);
+      if (key) { if (to) dock?.aim(to, { focus: true }); }
+      else if (line?.aim && dock?.line === line.aim) dock.aim({ kind: 'chair' }, { focus: true });
     },
-    follow: (id) => { overlook.watch(id); boardTick = 0; },
+    follow: (id) => {
+      overlook.watch(id);
+      boardTick = 0;
+      // One of your chats: what it last said opens under its line, and the bar answers it.
+      if (id.startsWith('chat:')) dock?.aim({ kind: 'thread', id: id.slice(5) });
+    },
+    read: (thread) => { dock?.aim({ kind: 'thread', id: thread }, { toggle: true, focus: true }); },
     member: (id, action) => {
       if (id === MASTER) { if (action === 'meet') void visitMaster(); else dock?.openMaster(); return; }
       const r = residents.snapshot.find((x) => x.id === id);
@@ -268,11 +310,13 @@ async function start(where: CityId | GeoPlace) {
       else inspectResident(id);
     },
     project: (key, action) => {
+      const line = board?.lines.find((p) => p.key === key) ?? null;
       const s = siteByRepo.get(key);
-      if (!s) return;
-      const project = chatCity?.projectOf(s);
-      if (action === 'drop') void dropIn({ point: s.top.clone(), site: s });
-      else if (action === 'chat') { if (project) dock?.openProject(project.id); }
+      const project = line?.aim?.startsWith('p:') ? chat.projects.find((p) => p.id === line.aim!.slice(2)) ?? null : null;
+      // A new chat is started from the bar: it is aimed at the project, whatever waits there. Every chat it has is in the window.
+      if (action === 'chat') { const to = lineTarget(line); if (to) dock?.aim(to, { fresh: true, focus: true }); }
+      else if (action === 'all') { if (project) dock?.openProject(project.id); }
+      else if (action === 'drop') { if (s) void dropIn({ point: s.top.clone(), site: s }); }
       else if (project && project.id !== 'general') {
         void chat.finishProject(project.id, action === 'finish').then(() => { tagNews = ''; boardTick = 0; }, (e: Error) => toast(esc(e.message)));
       }
@@ -304,13 +348,46 @@ async function start(where: CityId | GeoPlace) {
     }
     return boxes;
   }
-  function boardProjects(): BoardProject[] | null {
-    if (!residents || !sitesHere()) return null;
+  /** When a chat last moved, in a word or two, for the end of its line. */
+  const agoWords = (iso: string | null) => {
+    const sec = iso ? Math.max(0, (Date.now() - Date.parse(iso)) / 1000) : NaN;
+    if (!Number.isFinite(sec)) return 'Asleep';
+    return sec < 50 ? 'Just now' : sec < 3600 ? `${Math.max(1, Math.round(sec / 60))} min ago` : sec < 86400 ? `${Math.round(sec / 3600)} h ago` : `${Math.round(sec / 86400)} d ago`;
+  };
+  const waits = (t: ChatThreadInfo) => t.unread && t.status !== 'running';
+  /** A chat whose agent is not on duty, as a line under its project: what it was asked, and whether it answered. */
+  const chatRow = (t: ChatThreadInfo): BoardMember => {
+    const accent = chatAccent(t.id);
+    const [doing, tone]: [string, BoardTone] = t.status === 'running' ? [t.lastAction || 'Working', 'work'] : t.status === 'error' ? ['Hit a problem', 'error'] : t.unread ? ['Replied', 'wait'] : [agoWords(t.finishedAt ?? t.updatedAt), 'rest'];
+    return { id: `chat:${t.id}`, name: t.title, doing, tone, accent: cssColor(accent), kind: botFamily(accent), thread: t.id, idle: true };
+  };
+  /** A project's chats that are not listed yet: the ones that wait for you, then the latest, until the project shows four. */
+  const moreChats = (projectId: string, have: BoardMember[]) => {
+    const listed = new Set(have.map((m) => m.thread));
+    const rest = chat.threads.filter((t) => t.projectId === projectId && t.id !== masterThreadId() && !listed.has(t.id))
+      .sort((a, b) => Number(waits(b)) - Number(waits(a)) || Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+    let room = 4 - have.filter((m) => m.thread && m.id !== MASTER).length;
+    const out: BoardMember[] = [];
+    for (const t of rest) {
+      if (out.length >= 6 || (room <= 0 && !waits(t) && t.status !== 'running')) break;
+      out.push(chatRow(t));
+      room--;
+    }
+    return out;
+  };
+  /** How many of a project's chats have answered and wait to be read. */
+  const repliesIn = (projectId: string) => chat.threads.filter((t) => t.projectId === projectId && t.id !== masterThreadId() && waits(t) && t.status !== 'error').length;
+  /**
+   * The lines of the list under the chat bar. `aimLine`: the line the bar talks to ("p:<project>", "f:<folder>"),
+   * which is listed whatever goes on in it.
+   */
+  function boardProjects(aimLine: string | null = null): BoardProject[] | null {
+    if (!residents) return null;
     const roster = residents.snapshot;
     const counts = agentsByRepo();
     const followed = overlook?.selected ? roster.find((r) => r.id === overlook.selected) ?? null : null;
     const busy: BoardProject[] = [], quiet: BoardProject[] = [], done: BoardProject[] = [];
-    for (const s of place.sites) {
+    for (const s of sitesHere() ? place.sites : []) {
       const works = !!chatCity?.isWorkplace(s);
       const members: BoardMember[] = [];
       if (works) for (const c of chatCity!.crew(s, 8)) {
@@ -337,24 +414,35 @@ async function start(where: CityId | GeoPlace) {
         }
         m.meet = followed.indoors ? 'Enter meeting room' : 'Meet at street level';
       }
-      const n = counts.get(s.repo.name) ?? 0;
-      if (!members.length && !works && !n) continue;
-      const progress = works ? chatCity!.progress(s) : null;
-      const lead = members.find((m) => m.tone === 'work') ?? members[0];
+      const hq = works && chatCity!.isHeadquarters(s);
+      // The Chairman at work is said on his own line, over the list: he is not counted among those working in his building.
+      const n = Math.max(0, (counts.get(s.repo.name) ?? 0) - (hq && chatCity!.masterThread()?.status === 'running' ? 1 : 0));
+      const own = works ? chatCity!.projectOf(s) : null;
+      // A building that carries the name of a folder on this computer can be talked to, though it is not a project yet.
+      const folder = !own && !hq && !s.repo.showcase ? dock?.folderNamed(s.repo.name) ?? null : null;
+      const aim = own ? `p:${own.id}` : folder ? `f:${folder.dir}` : undefined;
+      const replies = own ? repliesIn(own.id) : 0;
+      if (!members.length && !works && !n && !(aim && aim === aimLine)) continue;
+      // The Chairman has his own line over the list: his building is listed for the others in it, never for him alone.
+      const crew = hq ? members.filter((m) => m.id !== MASTER) : members;
+      const progress = works && !hq ? chatCity!.progress(s) : null;
+      const lead = crew.find((m) => m.tone === 'work') ?? crew[0];
       const over = works && !members.length && !n && !!chatCity!.finished(s);
-      const tone: BoardTone = progress?.tone ?? (n ? 'work' : lead?.tone ?? 'rest');
+      let tone: BoardTone = progress?.tone ?? (n ? 'work' : lead?.tone ?? 'rest');
       // The line's right end: the same news in a word or two, so the list reads down like a table.
-      const hands = Math.max(n, members.filter((m) => m.tone === 'work').length);
-      const brief = tone === 'error' ? 'Hit a problem'
+      const hands = Math.max(n, crew.filter((m) => m.tone === 'work').length);
+      let brief = tone === 'error' ? 'Hit a problem'
         : tone === 'work' ? (hands > 1 ? `${hands} working` : lead?.thread && lead.tone === 'work' ? lead.doing : 'Working')
         : tone === 'wait' ? (lead?.doing === 'At the desk' ? 'At the desk' : 'Waiting for you')
         : tone === 'way' ? 'On the way'
-        : over ? 'Finished' : works && chatCity!.isHeadquarters(s) ? 'The Chairman is in' : 'Nobody in';
-      const own = works ? chatCity!.projectOf(s) : null;
-      (members.length ? busy : over ? done : quiet).push({
-        key: s.repo.name, name: s.repo.name, mark: markHtml(s.repo), members, finished: over, brief,
-        chat: !!own, finish: own && own.id !== 'general' ? (own.finishedAt ? 'reopen' : 'finish') : undefined,
-        words: progress?.words ?? (n ? `${n} working` : lead ? `${lead.name}: ${lead.doing}` : over ? 'Finished' : 'Nobody in'),
+        : over ? 'Finished' : hq ? 'The Chairman is in' : folder ? 'On this Mac' : 'Nobody in';
+      // An answer that waits to be read comes first, and keeps the project listed after its agent has gone home.
+      if (replies && tone !== 'error') { tone = 'wait'; brief = replies > 1 ? `${replies} replied` : 'Replied'; }
+      const rows = own ? [...members, ...moreChats(own.id, members)] : members;
+      (members.length || replies ? busy : over ? done : quiet).push({
+        key: s.repo.name, name: s.repo.name, mark: markHtml(s.repo), members: rows, finished: over, brief,
+        chat: !!aim, aim, finish: own && own.id !== 'general' ? (own.finishedAt ? 'reopen' : 'finish') : undefined,
+        words: replies ? brief : progress?.words ?? (n ? `${n} working` : lead ? `${lead.name}: ${lead.doing}` : over ? 'Finished' : hq ? 'The Chairman is in' : folder ? 'A folder on this Mac. Its first message makes it a project.' : 'Nobody in'),
         tone,
       });
     }
@@ -365,6 +453,27 @@ async function start(where: CityId | GeoPlace) {
     if (picked && !all.some((p) => p.key === picked.repo.name)) {
       const words = picked.repo.showcase ? visitWord(picked.repo) : tierWord(picked.repo);
       all.push({ key: picked.repo.name, name: picked.repo.name, mark: markHtml(picked.repo), members: [], brief: words, words, tone: 'rest', place: true });
+    }
+    // Projects with no building of their own here (it is still going up, or the map is of another place): the ones
+    // with work or an answer in them, and the one the bar talks to.
+    const sited = new Set(all.map((p) => p.aim));
+    for (const p of chat.projects) {
+      const aim = `p:${p.id}`;
+      if (sited.has(aim)) continue;
+      const mine = chat.threads.filter((t) => t.projectId === p.id && t.id !== masterThreadId());
+      const working = mine.filter((t) => t.status === 'running'), replies = repliesIn(p.id), failed = mine.some((t) => waits(t) && t.status === 'error');
+      if (aim !== aimLine && (p.missing || p.finishedAt || (!working.length && !replies && !failed))) continue;
+      const tone: BoardTone = failed ? 'error' : replies ? 'wait' : working.length ? 'work' : 'rest';
+      const brief = failed ? 'Hit a problem' : replies ? (replies > 1 ? `${replies} replied` : 'Replied') : working.length > 1 ? `${working.length} working` : working.length ? working[0].lastAction || 'Working' : mine.length ? 'Nobody in' : 'No chats yet';
+      all.push({
+        key: aim, name: p.name, mark: markHtml(chatRepo(p)), members: moreChats(p.id, []), brief, words: brief, tone, chat: true, aim, nowhere: true,
+        finished: !!p.finishedAt && !working.length, finish: p.id !== 'general' ? (p.finishedAt ? 'reopen' : 'finish') : undefined,
+      });
+    }
+    // The folder the bar talks to, when no building carries its name: its first message makes it a project.
+    const to = dock?.target;
+    if (aimLine?.startsWith('f:') && to?.kind === 'folder' && !sited.has(aimLine)) {
+      all.push({ key: aimLine, name: to.name, mark: markHtml(siteNamedLike(to.name)?.repo ?? chatRepo({ id: '', name: to.name, dir: to.dir })), members: [], brief: 'On this Mac', words: 'A folder on this Mac. Its first message makes it a project.', tone: 'rest', chat: true, aim: aimLine, nowhere: true });
     }
     return all;
   }
@@ -1542,6 +1651,10 @@ async function start(where: CityId | GeoPlace) {
     accent: (id) => cssColor(chatAccent(id)),
     kind: (id) => botFamily(chatAccent(id)),
     visitMaster: () => { void visitMaster(); },
+    folderMark: (name) => markHtml(siteNamedLike(name)?.repo ?? chatRepo({ id: '', name, dir: '/' })),
+    // Aimed from the bar (Tab, a name, a reply): the map shows that building, and the list opens its line.
+    aimed: (line) => { showOnMap(line === 'chair' ? null : lineSite(line)); },
+    lines: () => (board && dock?.listing ? board.lines.map(lineTarget).filter((x): x is BarTarget => !!x) : null),
     speak,
     watch: (id) => {
       if (id === masterThreadId()) { void visitMaster(); return; }
@@ -1644,6 +1757,8 @@ async function start(where: CityId | GeoPlace) {
   let resyncResidents = 0;
   let greeted: string | null = null;
   let tagTick = 0, tagNews = '', boardTick = 0;
+  /** What the map was on at the last look (the building picked, the agent followed), to tell when it moved by itself. */
+  let mapWas: string | null = null, followWas: string | null = null, mapShown = false;
   const entranceVisitors: THREE.Vector3[] = [];
   let labelsForMap = false;
   const youAt = new THREE.Vector3();
@@ -1747,9 +1862,33 @@ async function start(where: CityId | GeoPlace) {
       const show = isOverhead && !inReplay && !interior && !generic && !busy;
       // The list opens the project the map is on: the building whose card is up, or the one the followed agent works in.
       const followed = show && overlook.selected ? residents?.snapshot.find((r) => r.id === overlook.selected) ?? null : null;
-      board.update(show ? boardProjects() : null, show, { project: overlook.pickedSite?.repo.name ?? followed?.site.repo.name ?? null, agent: followed?.id ?? null });
+      const mapKey = show ? overlook.pickedSite?.repo.name ?? followed?.site.repo.name ?? null : null;
+      if (dock) {
+        // On the map the lines under the bar say who it talks to. In a narrow window the residents panel takes
+        // their place while it is open (overlook.css), and the bar says who it talks to itself, as on the street.
+        dock.listing = show && !(window.innerWidth > 700 && window.innerWidth <= 1100 && document.body.classList.contains('city-roster-open'));
+        // You moved the map (an agent picked on it, or the pick put away): the bar follows, unless words wait in its box.
+        // An agent the camera went to see by itself (the tour of a city left alone) never changes who the bar talks to.
+        const yours = overlook.touring ? null : followed;
+        const barKey = show ? overlook.pickedSite?.repo.name ?? yours?.site.repo.name ?? null : null;
+        if (show && mapShown && !dock.isOpen && (barKey !== mapWas || (yours?.id ?? null) !== followWas)) {
+          const thread = yours?.id.startsWith('chat:') ? yours.id.slice(5) : null;
+          const site = barKey ? siteByRepo.get(barKey) ?? null : null;
+          if (thread && chat.thread(thread)) dock.aim({ kind: 'thread', id: thread }, { soft: true });
+          else if (site) { const to = siteTarget(site); if (to) dock.aim(to, { soft: true }); }
+          else if (mapWas && board.lines.find((p) => p.aim === dock.line)?.key === mapWas) dock.aim({ kind: 'chair' }, { soft: true });
+        }
+        mapWas = barKey;
+        followWas = yours?.id ?? null;
+        mapShown = show;
+      }
+      const lines = show ? boardProjects(dock?.line ?? null) : null;
+      // With nothing picked on the map, the line the bar talks to is the one open.
+      const aimKey = lines?.find((p) => !!p.aim && p.aim === dock?.line)?.key ?? null;
+      // The camera's own tour opens the line of the one it went to see only while the bar is on the Chairman: a line you picked stays open.
+      board.update(lines, show, { project: overlook.touring ? aimKey ?? mapKey : mapKey ?? aimKey, agent: followed?.id ?? null, aimed: aimKey });
       // Nothing on the map goes under the list: the card over a building stays beside it, and tags there wait.
-      overlook.rightInset = window.innerWidth >= 900 ? board.inset : 0;
+      overlook.rightInset = window.innerWidth >= 900 ? Math.max(board.inset, dock?.inset ?? 0) : 0;
       labels.keepOut = show ? panelBoxes() : [];
       if (!show) labels.hot = null;
     }

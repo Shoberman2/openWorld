@@ -207,8 +207,9 @@ class ChatStore {
 
   folders() { return call<ChatFolder[]>('GET', '/api/chat/folders'); }
 
-  async addProject(dir: string): Promise<ChatProject> {
-    const p = await call<ChatProject>('POST', '/api/chat/projects', { dir });
+  /** `name`: what to call it, when the folder's own name is not it (the repository it was cloned from). */
+  async addProject(dir: string, name?: string): Promise<ChatProject> {
+    const p = await call<ChatProject>('POST', '/api/chat/projects', name ? { dir, name } : { dir });
     if (!this.projects.some((x) => x.id === p.id)) { this.projects = [...this.projects, p]; this.emit({ kind: 'state' }); }
     return p;
   }

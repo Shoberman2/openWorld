@@ -229,15 +229,19 @@ body.city-board-shown .ow-chat:not(.open) {
 body.city-board-shown .ow-chat:not(.open) .owc-bar { border-radius: 26px 26px 0 0; background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
 .city-board button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; text-align: left; }
 .city-board button:focus-visible { outline: 2px solid var(--c-ink); outline-offset: -2px; }
-.city-board section { display: grid; border-radius: 20px; }
-.city-board section.open { background: var(--c-dim); }
+.city-board > section { display: grid; grid-template-columns: minmax(0, 1fr); border-radius: 20px; }
+.city-board > section.open { background: var(--c-dim); }
+/* The line the bar talks to: filled, and its name in bold (as the Chairman's is, over the list). */
+.city-board section.aimed:not(.open) .city-board-project { background: color-mix(in srgb, var(--c-ink) 10%, transparent); }
+.city-board-project b { font-weight: 500; }
+.city-board section.aimed .city-board-project b, .city-board section.open .city-board-project b, .city-board section:not([data-tone="rest"]) .city-board-project b { font-weight: 600; }
 /* A project: its mark, its name, and at the right end its news in the tone of that news. */
 .city-board-project { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 50px; padding: 0 14px 0 11px; border-radius: 20px; }
 .city-board-project:hover { background: var(--c-dim); }
 .city-board section.open .city-board-project:hover, .city-board-agent > button:hover { background: color-mix(in srgb, var(--c-ink) 7%, transparent); }
 .city-board .city-board-project .pmark { width: 28px; height: 28px; margin: 0; border-radius: 9px; font-size: 11.5px; vertical-align: 0; }
 .city-board .city-board-project .pmark.logo img { width: 21px; height: 21px; border-radius: 4px; }
-.city-board-project b { flex: 1 1 auto; min-width: 3ch; font-size: 16px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.city-board-project b { flex: 1 1 auto; min-width: 3ch; font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .city-board-project small { flex: 0 1 auto; max-width: 58%; font-size: 15px; font-weight: 500; color: var(--c-ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .city-board-project small::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 50%; background: var(--c-ink-3); opacity: .45; vertical-align: 1px; }
 .city-board section[data-tone="work"] .city-board-project small { color: var(--c-ok); }
@@ -252,7 +256,14 @@ body.city-board-shown .ow-chat:not(.open) .owc-bar { border-radius: 26px 26px 0 
 @media (prefers-reduced-motion: reduce) { .city-board-project small::before { animation: none !important; } }
 /* The project picked: its agents on one line each (who, and what each is doing), then what you can do with it. */
 .city-board-agents { display: grid; gap: 1px; padding: 0 0 6px; }
-.city-board-agent { display: grid; }
+.city-board-agent { display: grid; grid-template-columns: minmax(0, 1fr); }
+/* One of your chats: what it was asked takes the line, and what its agent is doing sits at the end of it. */
+.city-board-agent[data-row] > button b { flex: 1 1 auto; min-width: 0; max-width: none; }
+.city-board-agent[data-row] > button small { flex: none; max-width: 52%; }
+/* A chat whose agent has gone home: quieter than the ones on duty, in bold while its answer waits. */
+.city-board-agent.idle b { font-weight: 500; }
+.city-board-agent.idle[data-tone="wait"] b, .city-board-agent.idle[data-tone="error"] b { font-weight: 600; }
+.city-board-agent.idle[data-tone="rest"] small { color: var(--c-ink-3); }
 .city-board-agent > button { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 14px 0 16px; border-radius: 14px; }
 body.overlooking-city .city-board .bot-chip { flex: none; margin: 0 3px 0 2px; vertical-align: 0; }
 .city-board-agent b { flex: none; max-width: 45%; font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -269,14 +280,12 @@ body.overlooking-city .city-board .bot-chip { flex: none; margin: 0 3px 0 2px; v
 .city-board-none { margin: 0; padding: 2px 16px 4px 51px; font-size: 15px; color: var(--c-ink-2); }
 .city-board section.finished .pmark { filter: grayscale(1); opacity: .6; }
 .city-board section.finished .city-board-project b { color: var(--c-ink-2); font-weight: 500; }
-/* A phone: the map is the screen. The window is the bar, and opens a project in place only while one is picked. */
+/* A phone: the lines are how the bar is aimed there too, so they stay, in half the screen at most. */
 @media (max-width: 700px) {
   .ow-chat .city-board { max-height: 50vh; max-height: 50dvh; }
-  .ow-chat .city-board:not(.picked) { display: none; }
-  .ow-chat .city-board section:not(.open) { display: none; }
 }
 /* The residents panel (opened from the chat) shares that corner: beside the window where there is room, in the list's place where there is not. */
-@media (min-width: 1101px) { body.overlooking-city.city-board-shown:not(.chat-open) .city-view-roster { right: 426px; } }
+@media (min-width: 1101px) { body.overlooking-city.city-board-shown:not(.chat-open) .city-view-roster, body.overlooking-city.chat-lines .city-view-roster { right: calc(17px + 456px); } }
 @media (min-width: 701px) and (max-width: 1100px) { body.overlooking-city.city-roster-open .ow-chat .city-board:not([hidden]) { display: none; } }
 body.overlooking-city .wlabel.project.done .pmark { filter: grayscale(.85); }
 /* The project under the pointer in the list: its tag on the map steps forward so you see where it is. */

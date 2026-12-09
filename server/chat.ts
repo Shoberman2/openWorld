@@ -673,6 +673,8 @@ function reopen(projectId: string) {
 async function startTurn(t: Stored, ask: Ask) {
   const text = ask.text.trim();
   if (!text) throw fail(400, 'Type a message first.');
+  const project = projectOf(t.projectId);
+  if (project.missing) throw fail(409, `The folder for ${project.name} is unavailable. Restore it before continuing this project.`);
   reopen(t.projectId);
   if (turns.has(t.id)) {
     // Still working: the message waits its turn, with the settings it was written under.
@@ -685,7 +687,6 @@ async function startTurn(t: Stored, ask: Ask) {
   }
   if (turns.size >= MAX_RUNNING) throw fail(429, `${MAX_RUNNING} agents are already working. Wait for one to finish, or stop one.`);
   const model = await resolveModel(ask.model ?? t.model);
-  const project = projectOf(t.projectId);
   const access = ask.access;
   if (access === 'read' || access === 'edit' || access === 'full') t.access = access;
   if (ask.mode) t.mode = ask.mode;
@@ -770,7 +771,19 @@ function projectFolders(): ChatFolder[] {
   };
   look(home, true);
   return [...found.entries()].sort((a, b) => b[1] - a[1]).slice(0, 40)
-    .map(([dir]) => ({ dir, name: basename(dir), added: added.has(dir) }));
+    .map(([dir]) => { const repo = originName(dir); return { dir, name: basename(dir), added: added.has(dir), ...(repo ? { repo } : {}) }; });
+}
+
+/** The repository a folder was cloned from, by name ("openWorld"), read from its own git settings. Nothing is run. */
+function originName(dir: string): string | null {
+  try {
+    const file = join(dir, '.git', 'config');
+    if (statSync(file).size > 65536) return null;
+    const origin = /\[remote "origin"\]([^[]*)/.exec(readFileSync(file, 'utf8'))?.[1] ?? '';
+    const url = /^\s*url\s*=\s*(\S+)\s*$/m.exec(origin)?.[1] ?? '';
+    const name = url.replace(/[/\\]+$/, '').split(/[/:\\]/).pop()?.replace(/\.git$/i, '') ?? '';
+    return /^[\w.-]{1,48}$/.test(name) ? name : null;
+  } catch { return null; }
 }
 
 function addProject(rawDir: string, rawName?: string): ChatProject {
@@ -839,8 +852,10 @@ export function registerChat(app: Express, h: Handler, send: (msg: ServerMsg) =>
   app.post('/api/chat/threads', h(async (req) => {
     const ask = askOf(req);
     if (!ask.text.trim()) throw fail(400, 'Type a message first.');
+    const projectId = String(req.body?.projectId ?? 'general');
+    const project = allProjects().find((item) => item.id === projectId);
+    if (!project) throw fail(404, 'That project is no longer available. Choose a project and try again.');
     const model = await resolveModel(ask.model);
-    const project = projectOf(String(req.body?.projectId ?? 'general'));
     const t = newThread(project.id, model.id);
     try {
       await startTurn(t, { ...ask, model: model.id });
