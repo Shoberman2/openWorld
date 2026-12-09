@@ -2016,7 +2016,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     renderFind();
     renderPeek();
   });
-  quick.addEventListener('focus', () => { hooks.freeCursor(); setWriting(true); findFolders(); });
+  quick.addEventListener('focus', () => { hooks.freeCursor(); setWriting(true); });
   // Left empty, the bar folds back to one line; with words in it, it stays open on them.
   quick.addEventListener('blur', () => { if (!quick.value) { setWriting(false); if (finding) setFinding(null); } });
   // A press on the names or on Send is not a reason for the box to lose the cursor.
@@ -2174,8 +2174,9 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     if (view === 'thread' && !renaming) { const t = current(), sub = head.querySelector('.owc-head-sub'); if (t && sub) sub.textContent = headLine(t); }
   }, 1000);
 
-  // The folders on this computer are looked for when the bar is first used (a click in its box, its list, a building
-  // picked on the map), never at start: macOS may ask the person about Desktop or Documents, and it should ask then.
+  // The folders on this computer are looked for when projects are asked for (the bar's list of names, or a building of
+  // your own picked on the map), never at start or for a message to the Chairman: macOS may ask the person about
+  // Desktop or Documents, and it should ask then.
   void chat.start();
   place();
   render();
