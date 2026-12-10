@@ -85,6 +85,20 @@ test('everything else is not a command, and keeps its words for the Chairman', (
   assert.equal(told.addressed, true);
 });
 
+test('the Chairman answers to the name he was given', () => {
+  const named = { ...known, chair: 'Atlas' };
+  const heard = understand('Atlas, what is everyone working on?', named);
+  assert.equal(heard.addressed, true);
+  assert.equal(heard.text, 'What is everyone working on?');
+  assert.deepEqual(understand('Hey Atlas, make it night', named).intent, { do: 'time', to: 'night' });
+  assert.deepEqual(understand('Ask Atlas to check the build', named).intent, { do: 'ask', project: null, text: 'Check the build' });
+  assert.deepEqual(understand('Visit Atlas', named).intent, { do: 'chairman' });
+  // His title still works, and the name means nothing in the middle of a sentence or without one given.
+  assert.equal(understand('Chairman, hello there', named).addressed, true);
+  assert.equal(understand('The atlas is on the shelf', named).addressed, false);
+  assert.equal(understand('Atlas, hello there', known).addressed, false);
+});
+
 test('silence and stock phrases are nothing', () => {
   for (const said of ['', ' ', 'you', 'Thank you.', '[BLANK_AUDIO]', '(music)', 'Thanks for watching!']) assert.equal(isNothing(said), true, said);
   for (const said of ['night', 'Go home', 'Stop']) assert.equal(isNothing(said), false, said);

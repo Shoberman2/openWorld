@@ -118,8 +118,12 @@ const threads = new Map<string, Stored>();
 const turns = new Map<string, Turn>();
 let projects: ChatProject[] = readJson<ChatProject[]>(PROJECTS, []).filter((p) => p && typeof p.id === 'string' && typeof p.dir === 'string');
 /** Your standing instructions for every chat. */
-const settings = { instructions: '', ...readJson<{ instructions?: string }>(SETTINGS, {}) };
+const settings = { instructions: '', chairName: '', welcomed: false, ...readJson<{ instructions?: string; chairName?: string; welcomed?: boolean }>(SETTINGS, {}) };
 if (typeof settings.instructions !== 'string') settings.instructions = '';
+/** A name for the Chairman: one short line of plain words (it is shown on the page and told to the model). */
+const chairNameOf = (said: unknown) => (typeof said === 'string' ? said : '').replace(/[\u0000-\u001f\u007f<>`"\\]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 24).trim();
+settings.chairName = chairNameOf(settings.chairName);
+settings.welcomed = settings.welcomed === true;
 /** What waits behind each working agent (the thread itself only carries the words, for the page). */
 const queues = new Map<string, Waiting[]>();
 let broadcast: (msg: ServerMsg) => void = () => {};
@@ -487,7 +491,8 @@ function briefing(self: Stored) {
       lines.push(`  - "${t.title}": ${state}${t.preview ? `. Latest: ${t.preview.replace(/\s+/g, ' ').slice(0, 140)}` : ''}`);
     }
   }
-  return `${CHAIR}\n\nThe city right now:\n${lines.join('\n') || 'No other chats yet.'}`;
+  const named = settings.chairName ? ` The user has named you ${settings.chairName}: that is your name here, and you answer to it.` : '';
+  return `${CHAIR}${named}\n\nThe city right now:\n${lines.join('\n') || 'No other chats yet.'}`;
 }
 
 /** Everything an agent in this project is told besides the message itself (`chair`: the Chairman's own chat, with his briefing). */
@@ -737,7 +742,7 @@ async function startTurn(t: Stored, ask: Ask) {
   try {
     if (FAKE) {
       const told = rulesFor(project, false) !== HOUSE;
-      runFake(turn, text, [model.label, t.options.effort ? `${t.options.effort} effort` : '', t.options.fast ? 'fast' : '', told ? 'with your instructions' : '', ask.chair ? `as the Chairman, briefed on ${Math.max(0, threads.size - 1)} other chats` : ''].filter(Boolean).join(', '));
+      runFake(turn, text, [model.label, t.options.effort ? `${t.options.effort} effort` : '', t.options.fast ? 'fast' : '', told ? 'with your instructions' : '', ask.chair ? `as ${settings.chairName || 'the Chairman'}, briefed on ${Math.max(0, threads.size - 1)} other chats` : ''].filter(Boolean).join(', '));
     } else if (model.agent) runCli(turn, model.engine as CliEngine, model.model, text, project);
     else void runApi(turn, model.engine as Exclude<ChatEngineId, CliEngine>, model.model, project).then(
       () => finishTurn(turn),
@@ -886,6 +891,8 @@ export function registerChat(app: Express, h: Handler, send: (msg: ServerMsg) =>
       threads: [...threads.values()].map(info).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
       ...c,
       instructions: settings.instructions,
+      chairName: settings.chairName,
+      welcomed: settings.welcomed,
     };
   }));
   app.get('/api/chat/search', h(async (req) => ({
@@ -1022,6 +1029,20 @@ export function registerChat(app: Express, h: Handler, send: (msg: ServerMsg) =>
     writeJson(SETTINGS, settings);
     logEvent('chat_instructions_saved', { scope: 'all', length: settings.instructions.length });
     return { instructions: settings.instructions };
+  }));
+
+  // The Chairman's name, and whether his tour at the first launch is behind you.
+  app.put('/api/chat/chair', h(async (req) => {
+    if (typeof req.body?.name === 'string') {
+      settings.chairName = chairNameOf(req.body.name);
+      logEvent('chat_chair_named', { named: !!settings.chairName, length: settings.chairName.length });
+    }
+    if (typeof req.body?.welcomed === 'boolean' && req.body.welcomed !== settings.welcomed) {
+      settings.welcomed = req.body.welcomed;
+      logEvent('chat_tour', { done: settings.welcomed, how: typeof req.body?.how === 'string' ? req.body.how.slice(0, 16) : null });
+    }
+    writeJson(SETTINGS, settings);
+    return { chairName: settings.chairName, welcomed: settings.welcomed };
   }));
 
   app.delete('/api/chat/projects/:id', h(async (req) => {

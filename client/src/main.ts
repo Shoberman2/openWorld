@@ -63,7 +63,8 @@ import { installNowBar } from './ui/nowBar.ts';
 import { keymap } from './keymap.ts';
 import { installTeam } from './team/index.ts';
 import { loadShowcase, visitWord } from './showcase.ts';
-import { installChatDock, masterThreadId, MASTER_NAME, type BarTarget, type ChatDock } from './chat/dock.ts';
+import { installChatDock, masterThreadId, type BarTarget, type ChatDock } from './chat/dock.ts';
+import { chairName, givenChairName, TheChair } from './chat/chairName.ts';
 import { installBrandChips } from './city/brand.ts';
 import { installDemoDock } from './chat/demoDock.ts';
 import { chat, type ChatMessage, type ChatThreadInfo } from './chat/store.ts';
@@ -773,7 +774,7 @@ async function start(where: CityId | GeoPlace) {
         const doing = t?.status === 'running' ? t.lastAction || 'Working' : t?.status === 'error' ? 'Hit a problem' : t?.unread ? 'Done, waiting for you' : 'At his desk';
         seen.add(`room:${MASTER}`);
         labels.set(`room:${MASTER}`, new THREE.Vector3(spot.position.x, spot.position.y + 2.3, spot.position.z),
-          `${MASTER_NAME}<small>${esc((t?.title ?? 'Ask him anything').slice(0, 48))}</small><small>${esc(doing.slice(0, 48))}</small>`, { cls: 'agent', maxDist: 22 });
+          `${esc(chairName())}<small>${esc((t?.title ?? 'Ask him anything').slice(0, 48))}</small><small>${esc(doing.slice(0, 48))}</small>`, { cls: 'agent', maxDist: 22 });
         continue;
       }
       const r = residents?.snapshot.find((x) => x.id === spot.id);
@@ -1007,7 +1008,7 @@ async function start(where: CityId | GeoPlace) {
     const t = chatCity?.masterThread() ?? null;
     const working = t?.status === 'running', fresh = !working && !!t?.unread;
     return {
-      id: MASTER, name: MASTER_NAME, seed: 11, action: () => dock?.openMaster(), task: t?.title ?? 'Ask him anything', accent: masterAccent(),
+      id: MASTER, name: chairName(), seed: 11, action: () => dock?.openMaster(), task: t?.title ?? 'Ask him anything', accent: masterAccent(),
       waiting: fresh, resting: !working && !fresh, label: 'Speak to the Chairman', lead: true,
       listening: voice?.state.phase === 'listening', talking: !!voice?.state.talking,
     };
@@ -1638,6 +1639,7 @@ async function start(where: CityId | GeoPlace) {
     known: () => ({
       projects: [...new Set([...place.sites.map((s) => s.repo.name), ...(DEMO ? [] : chat.projects.map((p) => p.name))])],
       chats: DEMO ? [] : chat.threads.filter((t) => t.id !== masterThreadId()).map((t) => ({ id: t.id, title: t.title })),
+      chair: DEMO ? undefined : givenChairName() || undefined,
     }),
     run: obey,
     ask: DEMO ? undefined : (text, chairman) => { voicePending = { thread: dock?.hear(text, chairman) ?? null, text, at: Date.now() }; },
@@ -1678,6 +1680,8 @@ async function start(where: CityId | GeoPlace) {
   const dock: ChatDock | null = DEMO ? null : installChatDock({
     freeCursor: () => input.free(),
     keyLabel: () => keymap.label('chat'),
+    tourKeys: () => ({ speak: keymap.label('speak'), map: keymap.label('map'), walk: keymap.label('city-view') }),
+    chairLook: () => ({ accent: cssColor(masterAccent()), kind: botFamily(masterAccent()) }),
     openSettings: (page) => toggleSettings(page),
     openInbox: () => { openCityInbox(readCityInbox); },
     inboxCount: () => attentionCount(readCityInbox()),
@@ -1720,7 +1724,7 @@ async function start(where: CityId | GeoPlace) {
     if (e.kind !== 'thread' || !e.was || e.was.status !== 'running') return;
     const t = chat.thread(e.id);
     if (!t || t.status === 'running' || !t.unread) return;
-    const note = toast(t.id === masterThreadId() ? `<b>The ${MASTER_NAME}</b> · ${t.status === 'error' ? 'hit a problem' : 'new reply'}` : `<b>${esc(t.title)}</b> · ${t.status === 'error' ? 'hit a problem' : 'new reply'} in <b>${esc(chat.project(t.projectId).name)}</b>`, 9000);
+    const note = toast(t.id === masterThreadId() ? `<b>${esc(TheChair())}</b> · ${t.status === 'error' ? 'hit a problem' : 'new reply'}` : `<b>${esc(t.title)}</b> · ${t.status === 'error' ? 'hit a problem' : 'new reply'} in <b>${esc(chat.project(t.projectId).name)}</b>`, 9000);
     note.style.cursor = 'pointer';
     note.addEventListener('click', () => { note.remove(); dock?.open(t.id); });
     // And when OpenWorld is not the window in front: a desktop notification, if you asked for them.
@@ -2103,6 +2107,9 @@ async function start(where: CityId | GeoPlace) {
   // (Not when you were brought straight into a building, and ?view=street|map overrides the setting.)
   const viewQ = link.get('view');
   if (overlook && !interior && !generic && !linkRepo && (viewQ === 'map' || (viewQ !== 'street' && prefs.startView === 'map'))) await toggleCityView();
+  // The first time the city is up, the Chairman opens the chat himself, shows you around and asks for his name.
+  // (Not when a link brought you straight into a building: that visit comes first.)
+  if (!interior && !linkRepo) dock?.welcome();
   // Once a day, when something happened while you were away: a gentle nudge toward the briefing.
   const showDailyBriefing = () => {
     if (overlook?.active) { setTimeout(showDailyBriefing, 3500); return; }

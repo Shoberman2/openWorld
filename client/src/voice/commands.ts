@@ -26,6 +26,8 @@ export interface Known {
   /** Project names, as their buildings are called. */
   projects: string[];
   chats: { id: string; title: string }[];
+  /** The name the Chairman was given, when he has one: he answers to it as he does to his title. */
+  chair?: string;
 }
 
 export interface Understood {
@@ -170,6 +172,13 @@ const RULES: Rule[] = [
 /** Read one sentence. */
 export function understand(said: string, known: Known): Understood {
   let text = tidy(said);
+  // Called by the name he was given ("Atlas, …", "Ask Atlas to …", "Visit Atlas"): the same as his title.
+  const given = known.chair?.trim();
+  if (given) {
+    const name = given.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
+    text = text.replace(new RegExp(`^((?:(?:hey|hi|ok|okay|hello|so|and|excuse me)[ ,]+)?)${name}(?=[,.:;!?]*(?:\\s|$))`, 'i'), '$1Chairman')
+      .replace(new RegExp(`^((?:ask|tell|go to|go see|see|visit|take me to|bring me to|show me|find|walk to|meet|meet with)\\s+)${name}(?=[,.:;!?]*(?:\\s|$))`, 'i'), '$1the Chairman');
+  }
   const address = text.match(ADDRESS);
   const addressed = !!address;
   if (address) text = capital(text.slice(address[0].length).trim());

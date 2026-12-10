@@ -7,6 +7,7 @@ import { openPanel, panelOpen, toast, type Panel } from './panel.ts';
 import { DEMO } from '../demo.ts';
 import { canNotify, setNotify } from '../background.ts';
 import { esc } from '../interact.ts';
+import { theChairs } from '../chat/chairName.ts';
 import { agentsTab } from './agentKeys.ts';
 import { teamTab } from '../team/settingsTab.ts';
 import { Ear } from '../voice/ear.ts';
@@ -218,7 +219,7 @@ function display(page: HTMLElement) {
         <div class="st-row">
           <div class="st-act"><b>Speak</b><span>Press Speak in the chat bar${keymap.keys('speak')[0] ? `, or ${keymap.label('speak')},` : ''} and say what you want: "Show the map", "Make it night", "Let it snow", "Go to" a project by name${DEMO ? '' : ', "Visit the Chairman". Anything else goes to the Chairman'}. Your voice is turned into words on this computer and is never sent anywhere. The first time, it downloads a speech model.</span></div>
         </div>
-        ${toggle('voice-replies', 'Spoken replies', DEMO ? 'What was done is said aloud, when Sound is on.' : "What was done, and the Chairman's answer to what you asked aloud, are read to you, when Sound is on.", prefs.voiceReplies)}
+        ${toggle('voice-replies', 'Spoken replies', DEMO ? 'What was done is said aloud, when Sound is on.' : `What was done, and ${esc(theChairs())} answer to what you asked aloud, are read to you, when Sound is on.`, prefs.voiceReplies)}
         ${toggle('voice-keep', 'Keep listening', DEMO ? 'The microphone stays on after you press Speak, until you press it again or say "Stop listening".' : 'The microphone stays on after you press Speak, until you press it again or say "Stop listening". To ask the Chairman while it is on, start with his name: "Chairman, what is everyone working on?"', prefs.voiceKeep)}
       </section>` : ''}`;
   };

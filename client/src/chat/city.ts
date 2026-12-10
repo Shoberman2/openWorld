@@ -9,6 +9,7 @@ import { windowTexture } from '../city/signals.ts';
 import { setEntranceLocks } from '../city/entrance.ts';
 import { officeLit } from '../city/worklight.ts';
 import { chat } from './store.ts';
+import { chairName } from './chairName.ts';
 
 /** How long an agent stays at its desk after answering, in case you write back. */
 export const STAY_MS = 150_000;
@@ -206,13 +207,13 @@ export class ChatCity {
     const rank = (t: ChatThreadInfo) => (t.status === 'running' ? 0 : t.status === 'error' ? 1 : onDuty(t, now) ? 2 : 3);
     const master = this.masterId;
     const chairman: CrewMember[] = this.isHeadquarters(site) && !this.masterThread()
-      ? [{ id: '', name: 'Chairman', title: 'Ask him anything', doing: 'At his desk', tone: 'rest', master: true }] : [];
+      ? [{ id: '', name: chairName(), title: 'Ask him anything', doing: 'At his desk', tone: 'rest', master: true }] : [];
     return [...chairman, ...this.threadsAt(site).sort((a, b) => rank(a) - rank(b)).slice(0, most).map((t): CrewMember => {
       // The Chairman is never on the way and never at home: working, done and waiting to be read, or at his desk.
       if (t.id === master) {
         const [doing, tone]: [string, CrewMember['tone']] = t.status === 'running' ? [t.lastAction || 'Working', 'work'] : t.status === 'error' ? ['Hit a problem', 'error']
           : t.unread ? ['Done, waiting for you', 'wait'] : ['At his desk', 'rest'];
-        return { id: t.id, name: 'Chairman', title: t.title, doing, tone, master: true };
+        return { id: t.id, name: chairName(), title: t.title, doing, tone, master: true };
       }
       const inside = here.some((x) => x.thread === t);
       const [doing, tone]: [string, CrewMember['tone']] = t.status === 'running' ? (inside ? [t.lastAction || 'Working', 'work'] : ['On the way', 'way'])

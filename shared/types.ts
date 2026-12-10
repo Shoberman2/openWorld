@@ -839,6 +839,10 @@ export interface ChatState {
   setupHint: string | null;
   /** What every agent is told, in every chat (your own standing instructions). */
   instructions: string;
+  /** The name you gave the Chairman ('' until he has one: he is "the Chairman"). */
+  chairName: string;
+  /** The Chairman has shown you around: his tour at the first launch is over, or was passed up. */
+  welcomed: boolean;
 }
 
 export interface UsageWindow { label: string; usedPercent: number; resetsAt?: string; windowMins?: number }

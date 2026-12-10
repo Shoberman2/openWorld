@@ -45,7 +45,8 @@
 }
 .ow-chat[data-glass="solid"] { --glass: 100%; --blur: 0px; }
 .ow-chat[data-glass="clear"] { --glass: 52%; --blur: 14px; }
-.ow-chat.open { width: 460px; }
+/* Wide enough for the header to say what the agent is doing beside Full screen. */
+.ow-chat.open { width: 500px; }
 /* Over the whole screen: the city still shows through and around it. */
 .ow-chat.open.full { top: 12px; right: 12px; bottom: 12px; left: 12px; width: auto; }
 .ow-chat [hidden] { display: none !important; }
@@ -236,7 +237,7 @@ body.photo-mode .ow-chat, body.settings-open .ow-chat { visibility: hidden; }
 .owc-head h2 { flex: 1; margin: 0; color: var(--c-ink); font-size: 22px; font-weight: 600; line-height: 1.2; letter-spacing: -.025em; text-transform: none; }
 .owc-head h2.owc-head-side { flex: none; width: calc(clamp(280px, 30%, 400px) + 4px); }
 .owc-head > .owc-link:first-child { margin-left: -10px; }
-.owc-head-main { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; padding: 0 6px; line-height: 1.3; }
+.owc-head-main { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; padding: 0 6px; line-height: 1.3; }
 .owc-head-side + .owc-head-main { padding-left: 0; }
 .owc-head-words { flex: 1; min-width: 0; }
 .owc-head-main b { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -288,10 +289,14 @@ body.photo-mode .ow-chat, body.settings-open .ow-chat { visibility: hidden; }
 .owc-default { min-height: 48px; }
 .owc-default .owc-row-main { font-weight: 600; }
 .owc-chat-search {
-  display: block; box-sizing: border-box; width: 100%; min-height: 44px; margin: 4px 0 8px; padding: 8px 12px;
-  border: 0; border-radius: 12px; background: var(--c-dim); color: var(--c-ink); font: inherit;
+  display: block; box-sizing: border-box; width: 100%; min-height: 44px; margin: 4px 0 8px; padding: 8px 14px;
+  border: 0; border-radius: 12px; background: var(--c-dim); color: var(--c-ink); font: inherit; font-size: 16px !important; -webkit-appearance: none; appearance: none;
 }
 .owc-chat-search::placeholder { color: var(--c-ink-3); opacity: 1; }
+.ow-chat .owc-chat-search:focus-visible { outline: 2px solid var(--c-ink); outline-offset: 0; }
+/* Beside the chat the column is already the quiet fill: the box is a shade deeper so it reads as a box. */
+.owc-side .owc-chat-search { background: color-mix(in srgb, var(--c-ink) 7%, transparent); }
+.owc-search-hit small { margin-top: 1px; }
 .owc-search-results { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
 .owc-search-line { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .owc-search-line strong { color: var(--c-ink); font-weight: 700; }
@@ -348,7 +353,7 @@ body.photo-mode .ow-chat, body.settings-open .ow-chat { visibility: hidden; }
 /* Under a reply: take it along, and what it took. */
 .owc-reply-foot { display: flex; align-items: center; gap: 10px; }
 .owc-took { margin-top: 6px; color: var(--c-ink-3); font-size: 13px; font-variant-numeric: tabular-nums; }
-.owc-whole { min-height: 34px; margin-right: 2px; padding: 4px 10px; font-size: 14px !important; white-space: nowrap; }
+.owc-whole { min-height: 34px; margin-right: 0; padding: 4px 7px; font-size: 14px !important; white-space: nowrap; }
 .owc-inbox { margin: 2px 0 0 -10px; color: var(--c-warn) !important; }
 .owc-setup { margin-top: 8px; padding: 14px 16px; border-radius: 16px; background: var(--c-dim); }
 .owc-setup p { margin: 0 0 6px; }
@@ -491,6 +496,8 @@ body.photo-mode .ow-chat, body.settings-open .ow-chat { visibility: hidden; }
 .owc-pop.owc-completions { animation: none; }
 .owc-completion-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
 .owc-completion-list .owc-opt[aria-selected="true"] { background: var(--c-dim); }
+/* The row the arrow keys are on is not a setting that is picked: no check after it. */
+.owc-completion-list .owc-opt[aria-selected="true"]::after { content: none; }
 .owc-completion-list .owc-opt span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .owc-completion-list.files small { display: inline; margin-left: 8px; }
 .owc-completion-note { margin: 8px 12px; color: var(--c-ink-3); font-size: 14px; }
@@ -571,3 +578,24 @@ body.chat-docked:not(.earth-mode) #minimap:not(.big), body.chat-full:not(.earth-
 .owc-demo .owc-get { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 20px; }
 .owc-demo a.owc-send, .owc-demo a.owc-link { display: inline-flex; align-items: center; margin-left: 0; text-decoration: none; }
 .owc-demo a.owc-link { font-size: 16px !important; }
+
+/* The Chairman's tour at the first launch (welcome.ts): his words read like any reply, your answers are the
+   quiet text buttons an empty chat offers, and the last one is a box for his name. */
+.owc-tour { display: flex; flex-direction: column; gap: 22px; }
+.owc-tour-who { display: flex; align-items: center; gap: 8px; }
+.owc-tour-who .owc-face { width: 28px; height: 28px; margin: 0; border-radius: 9px; }
+.owc-tour-says .owc-text p { margin: 0 0 10px; }
+.owc-tour-says .owc-text p:last-child { margin-bottom: 0; }
+.owc-tour-says.fresh, .owc-tour-answers, .owc-tour-name { animation: owc-tour-in .28s ease-out both; }
+.owc-tour-answers { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: -8px; }
+.owc-tour-answers .owc-starter { font-weight: 600; }
+.owc-tour-name { display: flex; align-items: stretch; max-width: 380px; min-height: 52px; margin-top: -6px; border-radius: 999px; background: var(--c-dim); overflow: hidden; }
+.owc-tour-name:focus-within { box-shadow: 0 0 0 2px var(--c-ink); }
+.owc-tour-name input { flex: 1; min-width: 0; padding: 0 8px 0 20px; border: 0; outline: 0; background: none; color: var(--c-ink); font: inherit; font-size: 16px; }
+.ow-chat .owc-tour-name input:focus-visible { outline: none; }
+.owc-tour-name input::placeholder { color: var(--c-ink-3); opacity: 1; }
+.owc-tour-name button { flex: none; padding: 0 22px; border: 0; border-radius: 999px; background: var(--c-ink); color: var(--c-bg, #fff); font: inherit; font-size: 16px; font-weight: 600; cursor: pointer; }
+.owc-tour-name button:disabled { background: color-mix(in srgb, var(--c-ink) 22%, transparent); cursor: default; }
+.ow-chat .owc-tour-name button:focus-visible { outline-offset: -4px; outline-color: var(--c-bg); }
+@keyframes owc-tour-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .owc-tour-says.fresh, .owc-tour-answers, .owc-tour-name { animation: none; } }
