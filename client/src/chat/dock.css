@@ -287,6 +287,15 @@ body.photo-mode .ow-chat, body.settings-open .ow-chat { visibility: hidden; }
 .owc-proj > .owc-row { padding-left: 30px; }
 .owc-default { min-height: 48px; }
 .owc-default .owc-row-main { font-weight: 600; }
+.owc-chat-search {
+  display: block; box-sizing: border-box; width: 100%; min-height: 44px; margin: 4px 0 8px; padding: 8px 12px;
+  border: 0; border-radius: 12px; background: var(--c-dim); color: var(--c-ink); font: inherit;
+}
+.owc-chat-search::placeholder { color: var(--c-ink-3); opacity: 1; }
+.owc-search-results { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+.owc-search-line { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.owc-search-line strong { color: var(--c-ink); font-weight: 700; }
+.owc-search-note { margin: 8px 12px; color: var(--c-ink-3); font-size: 14px; }
 .owc-row.on, .owc-row.on:hover { background: color-mix(in srgb, var(--c-ink) 10%, transparent); }
 /* Beside the chat there is less room: New chat shows for the project under the pointer. */
 .owc-side .owc-proj-head > .owc-link { margin-right: -6px; opacity: 0; }
@@ -479,6 +488,12 @@ body.photo-mode .ow-chat, body.settings-open .ow-chat { visibility: hidden; }
 .owc-opt span { flex: 1; min-width: 0; }
 .owc-opt small { display: block; color: var(--c-ink-2); font-size: 14px; line-height: 1.4; }
 .owc-opt.quiet { color: var(--c-ink-2) !important; }
+.owc-pop.owc-completions { animation: none; }
+.owc-completion-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+.owc-completion-list .owc-opt[aria-selected="true"] { background: var(--c-dim); }
+.owc-completion-list .owc-opt span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.owc-completion-list.files small { display: inline; margin-left: 8px; }
+.owc-completion-note { margin: 8px 12px; color: var(--c-ink-3); font-size: 14px; }
 /* what can be set on the model you have */
 .owc-settings { display: grid; gap: 14px; margin: 4px 4px 10px; padding: 14px; border-radius: 14px; background: var(--c-dim); }
 .owc-setting { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 8px 12px; }

@@ -8,9 +8,10 @@
 // over the whole screen. It never pauses the world, because the world is the rest of the interface: send a
 // message here and the agent walks out of its apartment over there.
 import './dock.css';
-import type { ChatAccess, ChatFolder, ChatMessage, ChatMode, ChatModelOption, ChatOptions, ChatPart, ChatThreadInfo, ChatTurnUsage, UsageReport } from '../../../shared/types.ts';
+import type { ChatAccess, ChatFolder, ChatMessage, ChatMode, ChatModelOption, ChatOptions, ChatPart, ChatSearchHit, ChatThreadInfo, ChatTurnUsage, UsageReport } from '../../../shared/types.ts';
 import { chat, type ChatEvent, type SendWith } from './store.ts';
 import { renderMarkdown } from './markdown.ts';
+import { matchSlash, rankCommands } from './slash.ts';
 import { onPrefs, prefs, setPref, type Prefs } from '../prefs.ts';
 import { away } from '../background.ts';
 
@@ -145,7 +146,7 @@ interface Saved {
   /** The chat the bar talks to. */
   defaultId?: string | null;
 }
-type Pop = 'model' | 'mode' | 'access' | 'project' | 'more' | 'menu' | 'delete' | null;
+type Pop = 'model' | 'mode' | 'access' | 'project' | 'more' | 'menu' | 'delete' | 'composer' | null;
 /** One line in the list of who the bar can talk to. `inset`: a chat under its project. `fresh`: a folder that is not a project yet. */
 interface Choice { target: BarTarget; label: string; sub: string; tone: Tone; thread: ChatThreadInfo | null; projectId: string | null; inset?: boolean; fresh?: boolean; title?: string }
 type Tone = 'work' | 'new' | 'error' | 'rest';
@@ -245,6 +246,18 @@ export function installChatDock(hooks: DockHooks): ChatDock {
   let rulesSaved = false;
   let modelFilter = '';
   let pop: Pop = null;
+  let searchQuery = '';
+  let searchHits: ChatSearchHit[] | null = null;
+  let searchProblem = false;
+  let searchTimer: number | undefined;
+  let searchRequest: AbortController | undefined;
+  type Suggestion = { label: string; detail?: string; apply(): void };
+  type ComposerMenu = {
+    key: string; kind: 'commands' | 'files'; rows: Suggestion[]; at: number;
+    note?: string; request?: AbortController; timer?: number;
+  };
+  let composerMenu: ComposerMenu | null = null;
+  let dismissedTrigger = '';
   let renaming = false;
   /** A new chat whose first message is on its way to the server. */
   let starting: { text: string } | null = null;
@@ -341,6 +354,8 @@ export function installChatDock(hooks: DockHooks): ChatDock {
   const panel = root.querySelector<HTMLElement>('.owc-panel')!;
   const head = root.querySelector<HTMLElement>('.owc-head')!;
   const body = root.querySelector<HTMLElement>('.owc-body')!;
+  const homeWrap = el('div', 'owc-home');
+  const homeList = el('div', '');
   const popEl = root.querySelector<HTMLElement>('.owc-pop')!;
   const foot = root.querySelector<HTMLElement>('.owc-foot')!;
   const problemEl = root.querySelector<HTMLElement>('.owc-problem')!;
@@ -998,8 +1013,120 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     return { text: mine.length === 1 ? '1 chat' : `${mine.length} chats`, tone: 'rest' };
   }
 
+  function highlightSearch(into: HTMLElement, text: string) {
+    const query = searchQuery.trim();
+    const literal = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const match = new RegExp(literal, 'iu').exec(text);
+    if (!match) { into.textContent = text; return; }
+    into.append(text.slice(0, match.index), el('strong', '', match[0]), text.slice(match.index + match[0].length));
+  }
+
+  function renderSearchResults(list: HTMLElement) {
+    const normal = list.querySelector<HTMLElement>('.owc-list-normal')!;
+    const results = list.querySelector<HTMLElement>('.owc-search-results')!;
+    const searching = searchQuery.trim().length >= 2;
+    normal.hidden = searching;
+    results.hidden = !searching;
+    results.replaceChildren();
+    if (!searching) return;
+    if (!searchHits?.length) {
+      const words = searchProblem ? 'Search could not be reached' : searchHits ? 'No chats found' : 'Searching chats';
+      results.append(el('p', 'owc-search-note', words));
+      return;
+    }
+    for (const hit of searchHits) {
+      const row = el('button', 'owc-opt owc-search-hit');
+      row.type = 'button';
+      row.dataset.act = 'thread';
+      row.dataset.id = hit.threadId;
+      if (hit.messageId) row.dataset.mid = hit.messageId;
+      const words = el('span', 'owc-search-words');
+      const title = el('span', 'owc-search-line');
+      highlightSearch(title, hit.title);
+      words.append(title);
+      if (hit.snippet) {
+        const snippet = el('small', 'owc-search-line');
+        highlightSearch(snippet, hit.snippet);
+        words.append(snippet);
+      }
+      row.append(words);
+      results.append(row);
+    }
+  }
+
+  function setSearchQuery(value: string) {
+    if (searchQuery === value) return;
+    searchQuery = value;
+    searchHits = null;
+    searchProblem = false;
+    window.clearTimeout(searchTimer);
+    searchRequest?.abort();
+    const update = () => {
+      for (const list of [homeList, sideList]) {
+        const field = list.querySelector<HTMLInputElement>('.owc-chat-search');
+        if (!field) continue;
+        if (field.value !== value) field.value = value;
+        renderSearchResults(list);
+      }
+    };
+    update();
+    const query = value.trim();
+    if (query.length < 2) return;
+    const request = new AbortController();
+    searchRequest = request;
+    searchTimer = window.setTimeout(async () => {
+      try {
+        const res = await fetch(`/api/chat/search?q=${encodeURIComponent(query)}`, { signal: request.signal });
+        if (!res.ok) throw new Error(String(res.status));
+        const { hits } = await res.json() as { hits: ChatSearchHit[] };
+        if (request.signal.aborted) return;
+        searchHits = hits;
+      } catch {
+        if (request.signal.aborted) return;
+        searchProblem = true;
+      }
+      update();
+    }, 120);
+  }
+
+  function focusChatSearch(query: string) {
+    if (!split && view !== 'home') show('home');
+    setSearchQuery(query);
+    const focus = () => {
+      if (!open || (!split && view !== 'home') || searchQuery !== query) return;
+      const field = (split ? sideList : homeList).querySelector<HTMLInputElement>('.owc-chat-search');
+      field?.focus();
+      field?.setSelectionRange(query.length, query.length);
+    };
+    if (chat.loaded) focus();
+    else void chat.refresh().then(focus);
+  }
+
   /** The whole list, into the window (when it is narrow) or the column beside the chat (when it is wide). */
   function listInto(wrap: HTMLElement) {
+    let normal = wrap.querySelector<HTMLElement>('.owc-list-normal');
+    if (!normal) {
+      const field = el('input', 'owc-chat-search');
+      field.type = 'text';
+      field.placeholder = 'Search chats';
+      field.setAttribute('aria-label', 'Search chats');
+      field.autocomplete = 'off';
+      field.value = searchQuery;
+      field.addEventListener('input', () => setSearchQuery(field.value));
+      field.addEventListener('keydown', (ev) => {
+        if (ev.key !== 'Escape' || ev.isComposing) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        setSearchQuery('');
+      });
+      const results = el('div', 'owc-search-results');
+      results.setAttribute('aria-live', 'polite');
+      normal = el('div', 'owc-list-normal');
+      wrap.append(field, results, normal);
+      renderSearchResults(wrap);
+    }
+    wrap = normal;
+    wrap.replaceChildren();
     // The Chairman comes first: the master agent, one conversation that needs no project, the one the bar talks to.
     const first = defaultId ? chat.thread(defaultId) : null;
     if (first) {
@@ -1143,8 +1270,10 @@ export function installChatDock(hooks: DockHooks): ChatDock {
   setInterval(() => { if (open && !away()) { void loadUsage(); drawUsage(); } }, 60_000);
 
   function renderHome() {
-    body.replaceChildren();
-    const wrap = el('div', 'owc-home');
+    if (homeWrap.parentElement !== body) body.replaceChildren(homeWrap);
+    // Keep the list mounted while rebuilding the content around it, so typing keeps its caret.
+    for (const child of [...homeWrap.children]) if (child !== homeList) child.remove();
+    const wrap = document.createDocumentFragment();
     if (chat.problem && !chat.loaded) {
       wrap.append(el('p', 'owc-quiet', `The chat could not be reached. ${chat.problem}`));
       const again = el('button', 'owc-link', 'Try again');
@@ -1174,20 +1303,21 @@ export function installChatDock(hooks: DockHooks): ChatDock {
           starters(empty);
           wrap.append(empty);
         }
-        listInto(wrap);
+        if (homeList.parentElement !== homeWrap) homeWrap.append(homeList);
+        listInto(homeList);
         const used = el('section', 'owc-usage');
         used.setAttribute('aria-label', 'How much of each plan is used');
         usageInto(used);
-        wrap.append(used);
+        homeWrap.append(used);
       }
     }
-    body.append(wrap);
+    homeList.hidden = split || !chat.loaded;
+    homeWrap.prepend(wrap);
   }
   /** The list beside the open chat, in a window wide enough for both. */
   function renderSide() {
     if (!split) return;
     const y = sideList.scrollTop;
-    sideList.replaceChildren();
     if (chat.loaded) listInto(sideList);
     sideList.scrollTop = y;
     drawUsage();
@@ -1544,6 +1674,174 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     grow();
   }
 
+  function composerProject() {
+    const t = view === 'thread' ? current() : null;
+    return chat.project(t ? t.projectId : view === 'thread' && asDefault ? 'general' : projectId);
+  }
+
+  function setComposerMode(next: ChatMode) {
+    const t = view === 'thread' ? current() : null;
+    if (t) void chat.patch(t.id, { mode: next }).then(renderTools, () => null);
+    else draftMode = next;
+    remember();
+    setPop(null);
+    renderTools();
+    input.focus();
+  }
+
+  function toggleUsage() {
+    usageShut = !usageShut;
+    try { localStorage.setItem('ow.chat.usage', usageShut ? 'shut' : 'open'); } catch { /* private mode */ }
+    drawUsage();
+  }
+
+  function newChat(pid: string) {
+    projectId = pid;
+    show('home');
+  }
+
+  function composerCommands() {
+    return [
+      { name: 'new', description: 'New chat in this project', run: () => newChat(composerProject().id) },
+      mode === 'full'
+        ? { name: 'window', description: 'Back to a window', run: () => setMode('win') }
+        : { name: 'full', description: 'Chat over the whole screen', run: () => setMode('full') },
+      { name: 'plan', description: 'Plan first, change nothing', run: () => setComposerMode('plan') },
+      { name: 'work', description: 'Switch back to work mode', run: () => setComposerMode('work') },
+      { name: 'model', description: 'Choose the model', run: () => setPop('model') },
+      { name: 'project', description: 'Add a project', run: () => show('folders') },
+      { name: 'usage', description: 'Check plan usage now', run: () => { if (usageShut) toggleUsage(); void loadUsage(true); } },
+      { name: 'search', description: 'Search every chat', run: () => focusChatSearch('') },
+    ];
+  }
+
+  function clearComposerMenu() {
+    window.clearTimeout(composerMenu?.timer);
+    composerMenu?.request?.abort();
+    composerMenu = null;
+  }
+
+  function replaceComposerText(text: string, start: number, end: number) {
+    if (pop === 'composer') setPop(null);
+    input.setRangeText(text, start, end, 'end');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+
+  function slashSearchQuery() {
+    return /^\/search[ \t]+([\s\S]*)$/i.exec(input.value)?.[1];
+  }
+
+  function updateComposerMenu() {
+    if (!open || foot.hidden || document.activeElement !== input || (pop && pop !== 'composer')) return;
+    const cursor = input.selectionStart;
+    const value = input.value;
+    const collapsed = cursor === input.selectionEnd;
+    const slash = collapsed ? matchSlash(value, cursor) : null;
+    const mention = collapsed && !slash ? /(?:^|\s)@([^\s@]*)$/.exec(value.slice(0, cursor)) : null;
+    const project = composerProject();
+    const key = slash || mention ? JSON.stringify([draftKey(), project.id, mode, value, cursor]) : '';
+    if (composerMenu?.key === key) return;
+    if (!key || dismissedTrigger === key) {
+      if (!key) dismissedTrigger = '';
+      if (pop === 'composer') setPop(null);
+      return;
+    }
+    dismissedTrigger = '';
+    clearComposerMenu();
+    const menu: ComposerMenu = { key, kind: slash ? 'commands' : 'files', rows: [], at: 0 };
+    composerMenu = menu;
+    pop = 'composer';
+    if (slash) {
+      const end = cursor + (/^[a-z]*/i.exec(value.slice(cursor))?.[0].length ?? 0);
+      menu.rows = rankCommands(slash.query, composerCommands()).map((command) => ({
+        label: `/${command.name}`, detail: command.description,
+        apply: () => {
+          const query = command.name === 'search' ? slashSearchQuery() : undefined;
+          replaceComposerText('', 0, query === undefined ? end : value.length);
+          if (query === undefined) command.run();
+          else focusChatSearch(query);
+        },
+      }));
+      if (!menu.rows.length) menu.note = 'No matching command';
+    } else if (!project.dir) menu.note = 'This chat has no project folder';
+    else {
+      const query = mention![1];
+      const start = cursor - query.length - 1;
+      const end = cursor + (/^\S*/.exec(value.slice(cursor))?.[0].length ?? 0);
+      const request = new AbortController();
+      menu.request = request;
+      menu.note = 'Finding files';
+      menu.timer = window.setTimeout(async () => {
+        try {
+          const res = await fetch(`/api/chat/projects/${encodeURIComponent(project.id)}/files?q=${encodeURIComponent(query)}`, { signal: request.signal });
+          if (!res.ok) throw new Error(String(res.status));
+          const { files } = await res.json() as { files: string[] };
+          if (composerMenu !== menu) return;
+          menu.rows = files.map((path) => {
+            const slashAt = path.lastIndexOf('/');
+            return {
+              label: path.slice(slashAt + 1), detail: slashAt < 0 ? undefined : path.slice(0, slashAt),
+              apply: () => replaceComposerText(`${path} `, start, end + (value[end] === ' ' ? 1 : 0)),
+            };
+          });
+          menu.note = menu.rows.length ? undefined : 'No file by that name';
+        } catch {
+          if (composerMenu !== menu) return;
+          menu.note = 'Files could not be reached';
+        }
+        menu.request = undefined;
+        renderPop();
+      }, 120);
+    }
+    popEl.scrollTop = 0;
+    renderPop();
+  }
+
+  function pickComposerOption(index: number) {
+    const menu = composerMenu;
+    updateComposerMenu();
+    if (composerMenu === menu) menu?.rows[index]?.apply();
+  }
+
+  function composerMenuKey(ev: KeyboardEvent): boolean {
+    updateComposerMenu();
+    const menu = composerMenu;
+    if (menu && ev.key === 'Escape') {
+      ev.preventDefault();
+      ev.stopPropagation();
+      dismissedTrigger = menu.key;
+      setPop(null);
+      return true;
+    }
+    if (menu?.rows.length && (ev.key === 'ArrowDown' || ev.key === 'ArrowUp')) {
+      ev.preventDefault();
+      const len = menu.rows.length;
+      menu.at = (menu.at + (ev.key === 'ArrowDown' ? 1 : len - 1)) % len;
+      renderPop();
+      popEl.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+      return true;
+    }
+    if (!ev.shiftKey && (ev.key === 'Enter' || ev.key === 'Tab')) {
+      const query = slashSearchQuery();
+      if (query !== undefined && (!pop || pop === 'composer')) {
+        ev.preventDefault();
+        replaceComposerText('', 0, input.value.length);
+        focusChatSearch(query);
+        return true;
+      }
+      if (menu?.rows.length) {
+        ev.preventDefault();
+        pickComposerOption(menu.at);
+        return true;
+      }
+      if (menu?.request && ev.key === 'Enter') {
+        ev.preventDefault();
+        return true;
+      }
+    }
+    return false;
+  }
+
   // ---------- small menus ----------
   function option(text: string, act: string, data: Record<string, string>, checked: boolean, sub?: string) {
     const b = el('button', 'owc-opt');
@@ -1560,15 +1858,38 @@ export function installChatDock(hooks: DockHooks): ChatDock {
   }
 
   function renderPop() {
+    const menu = pop === 'composer' ? composerMenu : null;
     popEl.hidden = !pop;
     popEl.replaceChildren();
     const top = pop === 'more' || pop === 'menu' || pop === 'delete';
-    popEl.className = `owc-pop${top ? ' top' : ''}`;
+    popEl.className = `owc-pop${top ? ' top' : ''}${menu ? ' owc-completions' : ''}`;
+    input.removeAttribute('aria-controls');
+    input.removeAttribute('aria-activedescendant');
     // The window is only as tall as what is in it: a menu gets the room it needs while it is open.
     panel.dataset.pop = pop ? (top ? 'top' : 'low') : '';
     if (!pop) return;
     const t = view === 'thread' ? current() : null;
-    if (pop === 'model') {
+    if (menu) {
+      if (menu.note) {
+        const note = el('p', 'owc-completion-note', menu.note);
+        note.setAttribute('role', 'status');
+        popEl.append(note);
+      } else {
+        const list = el('div', `owc-completion-list ${menu.kind}`);
+        list.id = 'owc-composer-choices';
+        list.setAttribute('role', 'listbox');
+        list.setAttribute('aria-label', menu.kind === 'commands' ? 'Commands' : 'Project files');
+        menu.rows.forEach(({ label, detail }, i) => {
+          const row = option(label, 'composer-option', { index: String(i) }, i === menu.at, detail);
+          row.id = `owc-composer-choice-${i}`;
+          row.tabIndex = -1;
+          list.append(row);
+        });
+        popEl.append(list);
+        input.setAttribute('aria-controls', list.id);
+        input.setAttribute('aria-activedescendant', `owc-composer-choice-${menu.at}`);
+      }
+    } else if (pop === 'model') {
       if (!chat.models.length) popEl.append(el('p', 'owc-quiet', chat.setupHint ?? 'No model is connected yet.'));
       const picked = pickedModel();
       const chosen = picked?.id;
@@ -1661,7 +1982,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     if (!popEl.classList.contains('top')) popEl.style.bottom = `${foot.offsetHeight + 6}px`;
     else popEl.style.bottom = '';
   }
-  const setPop = (next: Pop) => { pop = pop === next ? null : next; modelFilter = ''; renderPop(); };
+  const setPop = (next: Pop) => { clearComposerMenu(); pop = pop === next ? null : next; modelFilter = ''; renderPop(); };
 
   // ---------- putting it together ----------
   function renderBody() {
@@ -1683,17 +2004,23 @@ export function installChatDock(hooks: DockHooks): ChatDock {
   }
 
   /** Go to a page of the window. `fresh`: a thread page with no thread yet is the Chairman's chat about to start. */
-  function show(next: View, id: string | null = threadId, fresh = false) {
+  function show(next: View, id: string | null = threadId, fresh = false, messageId?: string) {
     drafts.set(draftKey(), input.value);
     view = next;
     asDefault = next === 'thread' && !id && fresh;
+    clearComposerMenu();
+    dismissedTrigger = '';
     pop = null;
     renaming = false;
     problem = null;
     sending = null;
+    const jump = () => {
+      if (!messageId || view !== 'thread' || threadId !== id) return;
+      body.querySelector(`article.owc-msg[data-mid="${CSS.escape(messageId)}"]`)?.scrollIntoView({ block: 'center', behavior: 'instant' });
+    };
     if (next === 'thread') {
       threadId = id;
-      if (id && !chat.messages(id)) void chat.read(id).catch((e: Error) => { problem = e.message; renderTools(); });
+      if (id && !chat.messages(id)) void chat.read(id).then(jump, (e: Error) => { problem = e.message; renderTools(); });
       const t = current();
       if (t?.unread && t.status !== 'running') void chat.patch(t.id, { read: true }).catch(() => null);
     }
@@ -1706,6 +2033,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     render();
     loadDraft();
     if (open && next !== 'folders' && next !== 'rules' && next !== 'custom') input.focus({ preventScroll: true });
+    jump();
   }
 
   /** Put the window away as the bar, open it as a window, or open it over the whole screen. */
@@ -1743,6 +2071,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       if (focus && !foot.hidden) input.focus({ preventScroll: true });
     } else {
       drafts.set(draftKey(), input.value);
+      clearComposerMenu();
       pop = null;
       input.blur();
       renderBar();
@@ -1909,7 +2238,10 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     // Anywhere in the box is the box.
     if (!hit && target.closest('.owc-compose')) input.focus({ preventScroll: true });
     if (!hit && target.closest('.owc-bar')) quick.focus({ preventScroll: true });
-    if (!hit) { if (pop && !target.closest('.owc-pop')) setPop(null); return; }
+    if (!hit) {
+      if (pop && !target.closest('.owc-pop') && !(pop === 'composer' && target.closest('.owc-compose'))) setPop(null);
+      return;
+    }
     const t = current();
     switch (hit.dataset.act) {
       case 'list': setOpen(true); show('home'); break;
@@ -1936,7 +2268,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       case 'peek-close': closePeek(); quick.focus({ preventScroll: true }); break;
       case 'close': case 'min': setOpen(false); break;
       case 'full': setMode(mode === 'full' ? 'win' : 'full'); break;
-      case 'usage-fold': usageShut = !usageShut; try { localStorage.setItem('ow.chat.usage', usageShut ? 'shut' : 'open'); } catch { /* private mode */ } drawUsage(); break;
+      case 'usage-fold': toggleUsage(); break;
       case 'usage-refresh': void loadUsage(true); break;
       case 'default': show('thread', null, true); break;
       case 'fold': {
@@ -1960,8 +2292,8 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       case 'all-settings': if (pop) setPop(null); hooks.openSettings?.(); break;
       case 'inbox': if (pop) setPop(null); hooks.openInbox?.(); break;
       case 'residents': if (pop) setPop(null); hooks.showResidents?.(); break;
-      case 'thread': show('thread', hit.dataset.id!); break;
-      case 'new': projectId = hit.dataset.pid!; show('home'); break;
+      case 'thread': show('thread', hit.dataset.id!, false, hit.dataset.mid); break;
+      case 'new': newChat(hit.dataset.pid!); break;
       case 'starter': input.value = hit.textContent ?? ''; grow(); input.focus(); break;
       case 'folders': show('folders'); break;
       case 'add-folder': void addFolder(hit.dataset.dir!); break;
@@ -1973,6 +2305,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       case 'more': setPop('more'); break;
       case 'menu': setPop('menu'); break;
       case 'pop-close': setPop(null); break;
+      case 'composer-option': pickComposerOption(Number(hit.dataset.index)); break;
       case 'set-model': {
         const id = hit.dataset.id!;
         // A model comes with the settings you last gave it.
@@ -1987,14 +2320,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       }
       case 'set-effort': setOptions({ ...pickedOptions(), effort: hit.dataset.v! }); break;
       case 'set-fast': { const next = { ...pickedOptions() }; if (next.fast) delete next.fast; else next.fast = true; setOptions(next); break; }
-      case 'set-mode':
-        if (view === 'thread' && t) void chat.patch(t.id, { mode: hit.dataset.v as ChatMode }).then(renderTools, () => null);
-        else draftMode = hit.dataset.v as ChatMode;
-        remember();
-        setPop(null);
-        renderTools();
-        input.focus();
-        break;
+      case 'set-mode': setComposerMode(hit.dataset.v as ChatMode); break;
       case 'rules': rulesProject = view === 'thread' && t ? t.projectId : projectId; show('rules'); break;
       case 'unqueue': if (t) void chat.unqueue(t.id, hit.dataset.qid!).catch(() => null); break;
       case 'copy-reply': {
@@ -2076,15 +2402,23 @@ export function installChatDock(hooks: DockHooks): ChatDock {
   });
 
   // ---------- keys ----------
-  input.addEventListener('input', () => {
+  input.addEventListener('input', (ev) => {
     grow();
     if (problem) problem = null;
     // While an agent works the button follows the box: Stop when it is empty, Queue once there are words.
     const want = current()?.status === 'running' && view === 'thread' ? (input.value.trim() ? 'queue' : 'run') : 'idle';
     if (problemEl.textContent || tools.dataset.state !== want) renderTools();
+    if (!(ev as InputEvent).isComposing) updateComposerMenu();
+  });
+  input.addEventListener('selectionchange', updateComposerMenu);
+  input.addEventListener('compositionend', updateComposerMenu);
+  input.addEventListener('blur', () => { if (pop === 'composer') setPop(null); });
+  popEl.addEventListener('pointerdown', (ev) => {
+    if (pop === 'composer' && (ev.target as HTMLElement).closest('[data-act="composer-option"]')) ev.preventDefault();
   });
   input.addEventListener('keydown', (ev) => {
-    if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); void send(); }
+    if (ev.isComposing || composerMenuKey(ev)) return;
+    if (ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); void send(); }
   });
   quick.addEventListener('keydown', (ev) => {
     if (ev.isComposing) return;

@@ -698,6 +698,8 @@ export interface CityTranscriptEntry {
 
 // ---------- City chat: OpenWorld's own conversations, with any model, saved on this computer ----------
 // GET    /api/chat                         -> ChatState
+// GET    /api/chat/search?q=               -> {hits: ChatSearchHit[]}
+// GET    /api/chat/projects/:id/files?q=   -> {files: string[]}
 // GET    /api/chat/threads/:id             -> ChatThread
 // POST   /api/chat/threads {projectId, model?, access?, mode?, options?, text}  -> ChatThread   (starts the first turn)
 // POST   /api/chat/threads/:id/messages {text, model?, access?, mode?, options?} -> ChatThreadInfo
@@ -817,6 +819,14 @@ export interface ChatThreadInfo {
 
 export interface ChatThread extends ChatThreadInfo {
   messages: ChatMessage[];
+}
+
+export interface ChatSearchHit {
+  threadId: string;
+  title: string;
+  messageId?: string;
+  role?: ChatMessage['role'];
+  snippet?: string;
 }
 
 export interface ChatState {

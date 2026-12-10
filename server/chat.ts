@@ -19,6 +19,7 @@ import { loopback } from './guard.ts';
 import { keyFor, keyedChatModels, providerStatuses, runner, runnerEnv } from './providers/index.ts';
 import { compatConfig } from './providers/compat.ts';
 import type { ParsedEvent } from './providers/common.ts';
+import { projectFiles, searchChats } from './chat-search.ts';
 
 const ROOT = join(HOME, 'chat');
 const THREADS = join(ROOT, 'threads');
@@ -887,6 +888,9 @@ export function registerChat(app: Express, h: Handler, send: (msg: ServerMsg) =>
       instructions: settings.instructions,
     };
   }));
+  app.get('/api/chat/search', h(async (req) => ({
+    hits: searchChats(threads.values(), typeof req.query.q === 'string' ? req.query.q : ''),
+  })));
   const askOf = (req: Request): Ask => ({
     text: String(req.body?.text ?? '').slice(0, 60_000),
     model: req.body?.model ? String(req.body.model) : null,
@@ -976,6 +980,13 @@ export function registerChat(app: Express, h: Handler, send: (msg: ServerMsg) =>
   }));
 
   app.get('/api/chat/folders', h(async () => projectFolders()));
+
+  app.get('/api/chat/projects/:id/files', h(async (req) => {
+    const id = String(req.params.id);
+    const project = id === GENERAL.id ? GENERAL : projects.find((p) => p.id === id);
+    if (!project) throw fail(404, 'That project is not in OpenWorld.');
+    return { files: await projectFiles(id, project.dir, typeof req.query.q === 'string' ? req.query.q : '') };
+  }));
 
   app.post('/api/chat/projects', h(async (req) => addProject(String(req.body?.dir ?? ''), req.body?.name ? String(req.body.name) : undefined)));
 
