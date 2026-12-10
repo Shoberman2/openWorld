@@ -825,3 +825,7 @@ export interface ChatState {
   /** What every agent is told, in every chat (your own standing instructions). */
   instructions: string;
 }
+
+export interface UsageWindow { label: string; usedPercent: number; resetsAt?: string; windowMins?: number }
+export interface ProviderUsage { provider: 'claude' | 'codex' | 'grok' | 'opencode'; name: string; plan?: string; windows: UsageWindow[]; checkedAt: string; note?: string }
+export interface UsageReport { providers: ProviderUsage[] }
