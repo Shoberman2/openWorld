@@ -42,6 +42,20 @@ export const C = {
   labelHalo: 'rgba(255,255,255,0.9)',
 };
 
+/**
+ * The same map seen as a photo from above, for a place no satellite ever flew over (the Default City):
+ * each light map color has an aerial one. Water is left clear, so the real sea imagery shows around the island.
+ */
+const AERIAL: Record<string, string> = {
+  [C.park]: '#5d7d43', [C.wood]: '#3f6034', [C.grass]: '#6b8a4c', [C.sand]: '#d9c99c', [C.ice]: '#eef2f4', [C.rock]: '#8c887f', [C.farm]: '#8a9060',
+  [C.residential]: '#96928a', [C.commercial]: '#9d9890', [C.industrial]: '#8e8c8a', [C.school]: '#a39d8c', [C.hospital]: '#a59c98',
+  [C.cemetery]: '#62805a', [C.pitch]: '#4f8a46',
+};
+const AERIAL_LAND = '#8f8b82', AERIAL_ROAD = '#4b4d52', AERIAL_WALK = '#b3ad9f', AERIAL_PATH = '#c2baa8', AERIAL_RAIL = '#5f5a54';
+const ROOFS = ['#c9c4b9', '#b4afa5', '#a3a09a', '#d6d1c6', '#bdb3a2', '#9a9c9f', '#c4b9a8', '#aeb2b3'];
+/** The look a style tile is drawn in. */
+export type TileLook = 'map' | 'aerial';
+
 const LANDCOVER: Record<string, string> = { wood: C.wood, forest: C.wood, grass: C.grass, wetland: C.grass, sand: C.sand, ice: C.ice, rock: C.rock, farmland: C.farm };
 const LANDUSE: Record<string, string> = {
   residential: C.residential, suburb: C.residential, neighbourhood: C.residential, commercial: C.commercial, retail: C.commercial,
@@ -181,10 +195,12 @@ export function parseTile(vt: VectorTile): Parsed {
  * Render style tile (sz, x, y) from a parsed data tile at dz (dz <= sz) into a px-sized canvas.
  * When sz > dz, only the matching sub-square of the data tile is drawn, magnified.
  */
-export function renderTile(pt: Parsed | null, sz: number, x: number, y: number, dz: number, px: number, cv: OffscreenCanvas | HTMLCanvasElement) {
+export function renderTile(pt: Parsed | null, sz: number, x: number, y: number, dz: number, px: number, cv: OffscreenCanvas | HTMLCanvasElement, look: TileLook = 'map') {
   cv.width = cv.height = px;
   const g = cv.getContext('2d', { willReadFrequently: true }) as CanvasRenderingContext2D;
-  if (!pt) { g.fillStyle = sz < 6 ? C.water : C.land; g.fillRect(0, 0, px, px); return cv; }
+  const aerial = look === 'aerial';
+  // An aerial tile with nothing on it stays clear: the imagery under it is the picture.
+  if (!pt) { if (!aerial) { g.fillStyle = sz < 6 ? C.water : C.land; g.fillRect(0, 0, px, px); } return cv; }
   const f = 2 ** (sz - dz);
   const ox = x - Math.floor(x / f) * f, oy = y - Math.floor(y / f) * f;
   const ext = pt.ext;
@@ -199,7 +215,7 @@ export function renderTile(pt: Parsed | null, sz: number, x: number, y: number, 
   const pxPerCss = px / TILE;
   const metersPerPx = mpp(sz, lat) / pxPerCss; // meters per canvas px
 
-  g.fillStyle = C.land;
+  g.fillStyle = aerial ? AERIAL_LAND : C.land;
   g.fillRect(0, 0, px, px);
   g.lineCap = 'round';
   g.lineJoin = 'round';
@@ -214,10 +230,46 @@ export function renderTile(pt: Parsed | null, sz: number, x: number, y: number, 
   };
 
   for (const a of pt.fills) {
-    if (!vis(a.bb)) continue;
-    g.fillStyle = a.color;
+    if (!vis(a.bb) || (aerial && a.color === C.water)) continue;
+    g.fillStyle = aerial ? AERIAL[a.color] ?? AERIAL_LAND : a.color;
     path(a, true);
     g.fill('evenodd');
+    // Trees: a park seen from above is mottled, not flat.
+    if (aerial && sz >= 15 && (a.color === C.park || a.color === C.wood || a.color === C.grass)) {
+      g.save();
+      g.clip('evenodd');
+      const step = Math.max(9, 16 / metersPerPx), r = step * (a.color === C.grass ? 0.22 : 0.34);
+      const bx0 = Math.max(a.bb[0], vx0) * k + offX, by0 = Math.max(a.bb[1], vy0) * k + offY, bx1 = Math.min(a.bb[2], vx1) * k + offX, by1 = Math.min(a.bb[3], vy1) * k + offY;
+      g.fillStyle = a.color === C.wood ? '#2f4c29' : '#486a36';
+      g.beginPath();
+      // Placed by where they are on the ground, so neighboring tiles agree.
+      const wx = -x * px, wy = -y * px;
+      for (let ty = Math.floor((by0 - wy) / step); ty * step + wy < by1; ty++) for (let tx = Math.floor((bx0 - wx) / step); tx * step + wx < bx1; tx++) {
+        const h = Math.sin(tx * 127.1 + ty * 311.7) * 43758.5453, j = h - Math.floor(h), h2 = Math.sin(tx * 269.5 + ty * 183.3) * 43758.5453, j2 = h2 - Math.floor(h2);
+        if (j < (a.color === C.wood ? 0.1 : 0.42)) continue;
+        const cx = (tx + 0.2 + j * 0.6) * step + wx, cy = (ty + 0.2 + j2 * 0.6) * step + wy;
+        g.moveTo(cx + r, cy); g.arc(cx, cy, r * (0.7 + j2 * 0.5), 0, Math.PI * 2);
+      }
+      g.fill();
+      g.restore();
+    }
+  }
+  if (aerial) {
+    // The sea is cut out, then the shallows are painted behind the land: a pale ring that fades into deep water.
+    g.globalCompositeOperation = 'destination-out';
+    for (const a of pt.fills) if (a.color === C.water && vis(a.bb)) { path(a, true); g.fill('evenodd'); }
+    g.globalCompositeOperation = 'destination-over';
+    for (const [meters, color] of [[14, 'rgba(226,214,170,.95)'], [40, 'rgba(92,176,180,.55)'], [95, 'rgba(58,138,160,.32)'], [190, 'rgba(40,104,140,.18)']] as const) {
+      g.strokeStyle = color;
+      g.lineWidth = Math.max(1, (meters * 2) / metersPerPx);
+      for (const a of pt.fills) if (a.color === C.water && vis(a.bb)) {
+        // Only the island's shore (the inner ring): the tile's own edge is open sea, not a coast.
+        g.beginPath();
+        for (const r of a.rings.slice(1)) { g.moveTo(r[0] * k + offX, r[1] * k + offY); for (let i = 2; i < r.length; i += 2) g.lineTo(r[i] * k + offX, r[i + 1] * k + offY); g.closePath(); }
+        g.stroke();
+      }
+    }
+    g.globalCompositeOperation = 'source-over';
   }
 
   // Rivers and streams.
@@ -233,7 +285,7 @@ export function renderTile(pt: Parsed | null, sz: number, x: number, y: number, 
   }
 
   // Buildings.
-  if (sz >= 14) {
+  if (sz >= 14 && !aerial) {
     g.fillStyle = C.building;
     g.strokeStyle = C.buildingEdge;
     g.lineWidth = Math.max(0.5, px / 512);
@@ -260,14 +312,14 @@ export function renderTile(pt: Parsed | null, sz: number, x: number, y: number, 
 
   // Roads: paths, rail, then casings and fills from small to big.
   if (sz >= 15) {
-    g.strokeStyle = C.path;
+    g.strokeStyle = aerial ? AERIAL_PATH : C.path;
     g.lineWidth = Math.max(0.8 * pxPerCss, 2 / metersPerPx);
-    g.setLineDash([3 * pxPerCss, 2 * pxPerCss]);
+    if (!aerial) g.setLineDash([3 * pxPerCss, 2 * pxPerCss]);
     for (const p of pt.paths) if (vis(p.bb)) { path(p, false); g.stroke(); }
     g.setLineDash([]);
   }
   if (sz >= 11) {
-    g.strokeStyle = C.rail;
+    g.strokeStyle = aerial ? AERIAL_RAIL : C.rail;
     g.lineWidth = Math.max(0.8, 1.2 * pxPerCss);
     for (const p of pt.rails) if (vis(p.bb)) { path(p, false); g.stroke(); }
   }
@@ -284,10 +336,10 @@ export function renderTile(pt: Parsed | null, sz: number, x: number, y: number, 
         const w = width(st);
         if (pass === 'case') {
           if (sz < 11 && r.cls !== 'motorway' && r.cls !== 'trunk' && r.cls !== 'primary') continue;
-          g.strokeStyle = st.casing;
-          g.lineWidth = w + Math.max(1, w * 0.25);
+          g.strokeStyle = aerial ? AERIAL_WALK : st.casing;
+          g.lineWidth = w + Math.max(1, w * (aerial ? 0.5 : 0.25));
         } else {
-          g.strokeStyle = st.fill;
+          g.strokeStyle = aerial ? AERIAL_ROAD : st.fill;
           g.lineWidth = w;
         }
         g.globalAlpha = r.tunnel ? 0.45 : 1;
@@ -297,5 +349,24 @@ export function renderTile(pt: Parsed | null, sz: number, x: number, y: number, 
     }
   }
   g.globalAlpha = 1;
+  // From above, roofs sit over the streets and throw a short shadow to the south-east.
+  if (aerial && sz >= 13) {
+    const sh = Math.max(1, 7 / metersPerPx);
+    g.fillStyle = 'rgba(20,24,30,.38)';
+    for (const b of pt.buildings) {
+      if (!vis(b.bb)) continue;
+      g.save(); g.translate(sh, sh); path(b, true); g.fill('evenodd'); g.restore();
+    }
+    g.lineWidth = Math.max(0.5, px / 512);
+    g.strokeStyle = 'rgba(40,40,40,.35)';
+    for (const b of pt.buildings) {
+      if (!vis(b.bb)) continue;
+      const h = Math.sin(b.bb[0] * 12.9898 + b.bb[1] * 78.233) * 43758.5453;
+      g.fillStyle = ROOFS[Math.floor((h - Math.floor(h)) * ROOFS.length)];
+      path(b, true);
+      g.fill('evenodd');
+      if (sz >= 15) g.stroke();
+    }
+  }
   return cv;
 }

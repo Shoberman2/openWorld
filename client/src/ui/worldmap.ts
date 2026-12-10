@@ -10,8 +10,10 @@ import { setOverlayOpen } from './panel.ts';
 import { haversine } from '../earth/frame.ts';
 import { ATTRIBUTION, formatDistance } from './hud.ts';
 import { Globe, type GlobeLayer } from './globe.ts';
-import { kbd, keymap } from '../keymap.ts';
+import { keymap } from '../keymap.ts';
+import { onPrefs, prefs } from '../prefs.ts';
 import './hud.css';
+import './worldmap.css';
 
 export interface WorldMapOpts {
   map: TileMap;
@@ -31,6 +33,17 @@ export interface WorldMapOpts {
   zoom?: number;
   /** Opened from the Teleport button: frame your buildings and list them beside the map. */
   teleport?: boolean;
+  /** The cities a world can stand in, the one it stands in now marked. Picking another moves everything there. */
+  cities?: { id: string; name: string; line: string; here: boolean }[];
+  onCity?: (id: string) => void;
+  /** Move the whole city (your buildings and agents) to a picked spot. */
+  onMoveCity?: (lat: number, lon: number, name: string) => void;
+  /** Leave the map for the chat. */
+  onChat?: () => void;
+  /** Open on a list instead of the bare map. */
+  tab?: 'cities' | 'places' | 'settings';
+  /** Open with the cursor in the search box. */
+  search0?: boolean;
 }
 
 export const FAMOUS_PLACES: { name: string; sub: string; lat: number; lon: number }[] = [
@@ -70,7 +83,7 @@ export function openWorldMap(opts: WorldMapOpts): { close(): void } {
   const prevStyle = map.style;
   const here0 = opts.here();
   let lat = here0.lat, lon = here0.lon, zoom = opts.zoom ?? 15;
-  let tab: 'map' | 'places' | 'settings' = 'map';
+  let tab: 'map' | 'cities' | 'places' | 'settings' = 'map';
   let selected: { lat: number; lon: number; name: string } | null = null;
   const dpr = Math.min(2, window.devicePixelRatio || 1);
 
@@ -80,23 +93,27 @@ export function openWorldMap(opts: WorldMapOpts): { close(): void } {
     <canvas></canvas>
     <canvas class="ow-wm-ov" style="pointer-events:none"></canvas>
     <div class="ow-wm-layers hidden">
-      <button data-l="clouds" class="on">☁ Clouds</button><button data-l="storms">⛈ Rain &amp; storms</button><button data-l="wind">🌬 Wind</button>
-      <small>Live conditions · Open-Meteo, 15° grid</small>
+      <button type="button" data-l="clouds" class="on">Clouds</button><button type="button" data-l="storms">Rain and storms</button><button type="button" data-l="wind">Wind</button>
+      <small>Live conditions</small>
     </div>
     <div class="ow-wm-bar">
-      <button data-tab="map" class="on">Map</button><button data-tab="places">Places</button><button data-tab="settings">Settings</button>
-      <button class="ow-wm-style" title="Street map / satellite">🛰 Satellite</button>
-      <form><input type="text" placeholder="Search anywhere on Earth" autocomplete="off" /></form>
-      <button class="ow-wm-x" title="Close (M / Esc)">✕</button>
+      ${opts.onChat ? '<button type="button" class="ow-wm-chat" title="Leave the map and open the chat">Back to chat</button>' : ''}
+      <form><input type="text" placeholder="Search anywhere on Earth" aria-label="Search anywhere on Earth" autocomplete="off" /></form>
+      ${opts.cities?.length ? '<button type="button" data-tab="cities" aria-expanded="false">Cities</button>' : ''}<button type="button" data-tab="places" aria-expanded="false">Places</button><button type="button" data-tab="settings" aria-expanded="false">Settings</button>
+      <div class="ow-wm-style" role="group" aria-label="Map or satellite"><button type="button" data-style="map" aria-pressed="true">Map</button><button type="button" data-style="satellite" aria-pressed="false">Satellite</button></div>
+      <button type="button" class="ow-wm-x" title="Close the map (${keymap.label('map')} or Esc)">Close</button>
     </div>
     <div class="ow-wm-results"></div>
-    <div class="ow-wm-zoom"><button data-z="1">+</button><button data-z="-1">−</button><div class="ow-wm-z"></div></div>
+    <div class="ow-wm-zoom"><button type="button" data-z="1" aria-label="Zoom in" title="Zoom in">+</button><button type="button" data-z="-1" aria-label="Zoom out" title="Zoom out">−</button><div class="ow-wm-z" title="Zoom level"></div></div>
     <div class="ow-wm-sheet hidden"></div>
     <div class="ow-wm-card"></div>
     <div class="ow-wm-tp hidden"><h5>Teleport inside</h5><p>Click one of your buildings on the map, or pick it here.</p><input class="ow-wm-tp-q" type="text" placeholder="Find a building" autocomplete="off" /><div class="ow-wm-tp-list"></div></div>
-    <div class="ow-wm-tip hidden"><b></b><span>Click to teleport inside</span></div>
-    <div class="ow-wm-attrib">${ATTRIBUTION}</div>`;
+    <div class="ow-wm-tip hidden"><b></b><span>Click to teleport inside</span></div>`;
   document.body.appendChild(el);
+  // Dark when the chat is, like the bar in the corner.
+  const theme = () => { el.dataset.theme = prefs.chatTheme; };
+  theme();
+  const offPrefs = onPrefs(theme);
   const cv = el.querySelector('canvas')!;
   const g = cv.getContext('2d')!;
   const ov = el.querySelector<HTMLCanvasElement>('.ow-wm-ov')!;
@@ -122,7 +139,7 @@ export function openWorldMap(opts: WorldMapOpts): { close(): void } {
   const sheet = el.querySelector<HTMLDivElement>('.ow-wm-sheet')!;
   const results = el.querySelector<HTMLDivElement>('.ow-wm-results')!;
   const input = el.querySelector<HTMLInputElement>('input')!;
-  const styleBtn = el.querySelector<HTMLButtonElement>('.ow-wm-style')!;
+  const styleEl = el.querySelector<HTMLDivElement>('.ow-wm-style')!;
   const zLabel = el.querySelector<HTMLDivElement>('.ow-wm-z')!;
   const tpEl = el.querySelector<HTMLDivElement>('.ow-wm-tp')!;
   const tip = el.querySelector<HTMLDivElement>('.ow-wm-tip')!;
@@ -155,25 +172,30 @@ export function openWorldMap(opts: WorldMapOpts): { close(): void } {
       card.innerHTML = `
         <div><h4>${esc(selected.name)}</h4><p>${fmtCoord(selected.lat, selected.lon)} · ${formatDistance(d, !!opts.imperial)} from you</p></div>
         <div class="ow-wm-acts">
-          <button data-a="drop"><i>⤓</i>Drop here</button>
-          <button data-a="nav"><i>➤</i>Navigate here</button>
-          ${opts.onAutopilot ? '<button data-a="auto"><i>✈</i>Autopilot</button>' : ''}
-          <button data-a="back"><i>◎</i>Back to you</button>
+          <button type="button" class="main" data-a="drop" title="Stand on this spot">Drop here</button>
+          <button type="button" data-a="nav" title="Mark it, and follow the marker there">Navigate here</button>
+          ${opts.onAutopilot ? '<button type="button" data-a="auto" title="Fly there by itself">Autopilot</button>' : ''}
+          ${opts.onMoveCity ? '<button type="button" data-a="move" title="Your buildings and agents move to this spot">Move city here</button>' : ''}
+          <button type="button" data-a="back" title="Bring the map back to where you stand">Back to you</button>
         </div>
-        <div class="ow-wm-help"><span><kbd>drag</kbd>Move</span><span><kbd>wheel</kbd>Zoom</span><span><kbd>click</kbd>Pick a spot, or a building to teleport in</span><span>${kbd('map')}Close</span></div>`;
+        ${HELP}`;
     } else {
       card.innerHTML = `
         <div><h4>You are here</h4><p>${fmtCoord(h.lat, h.lon)}</p></div>
-        <div class="ow-wm-acts"><button data-a="back"><i>◎</i>Back to you</button></div>
-        <div class="ow-wm-help"><span><kbd>drag</kbd>Move</span><span><kbd>wheel</kbd>Zoom</span><span><kbd>click</kbd>Pick a spot, or a building to teleport in</span><span>${kbd('map')}Close</span></div>`;
+        <div class="ow-wm-acts"><button type="button" data-a="back" title="Bring the map back to where you stand">Back to you</button></div>
+        ${HELP}`;
     }
   };
+  /** How the map works, in one line, and where its credits went. */
+  const HELP = `<p class="ow-wm-help">Drag to move, scroll to zoom, click a spot to pick it or one of your buildings to go inside. <button type="button" data-a="credits">Map credits</button></p>`;
   card.addEventListener('click', (e) => {
     const a = (e.target as HTMLElement).closest('button')?.dataset.a;
     if (!a) return;
     if (a === 'back') { const h = opts.here(); lat = h.lat; lon = h.lon; zoom = Math.max(zoom, 15); selected = null; renderCard(); dirty = true; return; }
+    if (a === 'credits') { setTab('settings'); sheet.querySelector('.ow-wm-credits')?.scrollIntoView({ block: 'end' }); return; }
     if (!selected) return;
     const s = selected;
+    if (a === 'move') { api.close(); opts.onMoveCity?.(s.lat, s.lon, s.name); }
     if (a === 'drop') { api.close(); opts.onDrop(s.lat, s.lon, s.name); }
     if (a === 'nav') { api.close(); opts.onNavigate(s.lat, s.lon, s.name); }
     if (a === 'auto') { api.close(); opts.onAutopilot?.(s.lat, s.lon, s.name); }
@@ -192,7 +214,19 @@ export function openWorldMap(opts: WorldMapOpts): { close(): void } {
 
   // ---- tabs ----
   const renderSheet = () => {
-    if (tab === 'places') {
+    if (tab === 'cities') {
+      const cities = opts.cities ?? [];
+      sheet.innerHTML = `<h5>Your city stands in</h5>${cities.map((c) => `<button type="button" class="ow-wm-row city tall" data-c="${esc(c.id)}" aria-current="${c.here}"><div><b>${esc(c.name)}</b><small>${esc(c.line)}</small></div><i></i></button>`).join('')}
+        <h5>Anywhere else</h5><div class="ow-wm-row tall"><div><b>Any place on Earth</b><small>Search for it or click it on the map, then choose Move city here. Drop here takes only you.</small></div><button type="button" data-find>Search</button></div>`;
+      sheet.querySelectorAll<HTMLButtonElement>('[data-c]').forEach((b) => b.addEventListener('click', () => {
+        const c = cities.find((x) => x.id === b.dataset.c);
+        if (!c) return;
+        if (c.here) { setTab('map'); return; }
+        api.close();
+        opts.onCity?.(c.id);
+      }));
+      sheet.querySelector('[data-find]')?.addEventListener('click', () => { setTab('map'); input.focus(); });
+    } else if (tab === 'places') {
       // Teammates get their own list; `mk` holds projects first, then teammates, so the buttons' indexes line up.
       const all = opts.markers().filter((m) => m.label);
       const mk = [...all.filter((m) => m.group !== 'team'), ...all.filter((m) => m.group === 'team')];
@@ -200,30 +234,39 @@ export function openWorldMap(opts: WorldMapOpts): { close(): void } {
       const mates = mk.slice(nProjects).filter((m) => m.teleport);
       const places = opts.places ?? FAMOUS_PLACES;
       const h = opts.here();
-      sheet.innerHTML = `${mates.length ? `<h5>Teammates</h5>${mates.map((m) => `<div class="ow-wm-row"><span class="dot" style="background:${esc(m.color)}"></span><div><b>${esc(m.label!)}</b><small>${esc(m.sub ?? '')} · ${formatDistance(haversine(h, m), !!opts.imperial)} away</small></div><button data-t="${mk.indexOf(m)}" title="Teleport to them">Teleport</button><button data-m="${mk.indexOf(m)}">Show</button></div>`).join('')}` : ''}${nProjects ? `<h5>Your projects</h5>${mk.slice(0, nProjects).map((m, i) => `<div class="ow-wm-row"><span class="dot" style="background:${esc(m.color)}"></span><div><b>${esc(m.label!)}</b><small>${formatDistance(haversine(h, m), !!opts.imperial)} away</small></div>${m.teleport ? `<button data-t="${i}" title="Teleport straight inside">Teleport inside</button>` : ''}<button data-m="${i}">Show</button></div>`).join('')}` : ''}
-        <h5>Around the world</h5>${places.map((p, i) => `<div class="ow-wm-row"><div><b>${esc(p.name)}</b><small>${esc(p.sub ?? '')}</small></div><button data-p="${i}">Go</button></div>`).join('')}`;
+      sheet.innerHTML = `${mates.length ? `<h5>Teammates</h5>${mates.map((m) => `<div class="ow-wm-row"><span class="dot" style="background:${esc(m.color)}"></span><div><b>${esc(m.label!)}</b><small>${esc(m.sub ?? '')} · ${formatDistance(haversine(h, m), !!opts.imperial)} away</small></div><button type="button" data-t="${mk.indexOf(m)}" title="Teleport to them">Teleport</button><button type="button" data-m="${mk.indexOf(m)}">Show</button></div>`).join('')}` : ''}${nProjects ? `<h5>Your projects</h5>${mk.slice(0, nProjects).map((m, i) => `<div class="ow-wm-row"><span class="dot" style="background:${esc(m.color)}"></span><div><b>${esc(m.label!)}</b><small>${formatDistance(haversine(h, m), !!opts.imperial)} away</small></div>${m.teleport ? `<button type="button" data-t="${i}" title="Teleport straight inside">Teleport inside</button>` : ''}<button type="button" data-m="${i}">Show</button></div>`).join('')}` : ''}
+        <h5>Around the world</h5>${places.map((p, i) => `<div class="ow-wm-row"><div><b>${esc(p.name)}</b><small>${esc(p.sub ?? '')}</small></div><button type="button" data-p="${i}" title="Show it on the map">Show</button></div>`).join('')}`;
       sheet.querySelectorAll<HTMLButtonElement>('button[data-t]').forEach((b) => b.addEventListener('click', () => teleport(mk[Number(b.dataset.t)])));
       sheet.querySelectorAll<HTMLButtonElement>('button[data-m]').forEach((b) => b.addEventListener('click', () => { const m = mk[Number(b.dataset.m)]; flyTo(m.lat, m.lon, 17, m.label); }));
       sheet.querySelectorAll<HTMLButtonElement>('button[data-p]').forEach((b) => b.addEventListener('click', () => { const p = places[Number(b.dataset.p)]; flyTo(p.lat, p.lon, 15, p.name); }));
     } else if (tab === 'settings') {
       const set = opts.settings ?? [];
-      sheet.innerHTML = `<h5>Settings</h5>${set.length ? set.map((s, i) => `<div class="ow-wm-row set" data-s="${i}"><div><b>${esc(s.label)}</b></div><span class="val">${esc(s.value())}</span></div>`).join('') : '<div class="ow-wm-row"><div><b>Nothing to tweak yet</b></div></div>'}`;
-      sheet.querySelectorAll<HTMLDivElement>('[data-s]').forEach((r) => r.addEventListener('click', () => { set[Number(r.dataset.s)].next(); renderSheet(); }));
+      const at = sheet.scrollTop;
+      sheet.innerHTML = `<h5>Settings</h5>${set.length ? set.map((s, i) => `<button type="button" class="ow-wm-row set" data-s="${i}"><div><b>${esc(s.label)}</b></div><span class="val">${esc(s.value())}</span></button>`).join('') : '<div class="ow-wm-row"><div><b>Nothing to change yet</b></div></div>'}
+        <h5>Map credits</h5><p class="ow-wm-credits">${ATTRIBUTION} · Weather: Open-Meteo</p>`;
+      sheet.querySelectorAll<HTMLButtonElement>('[data-s]').forEach((r) => r.addEventListener('click', () => { set[Number(r.dataset.s)].next(); renderSheet(); }));
+      sheet.scrollTop = at;
     }
   };
   const setTab = (t: typeof tab) => {
     tab = t;
-    el.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach((b) => b.classList.toggle('on', b.dataset.tab === t));
+    el.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach((b) => { b.classList.toggle('on', b.dataset.tab === t); b.setAttribute('aria-expanded', String(b.dataset.tab === t)); });
     sheet.classList.toggle('hidden', t === 'map');
-    if (t !== 'map') renderSheet();
+    if (t !== 'map') { sheet.scrollTop = 0; renderSheet(); }
   };
-  el.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach((b) => b.addEventListener('click', () => setTab(b.dataset.tab as typeof tab)));
-  styleBtn.addEventListener('click', () => {
-    map.style = map.style === 'map' ? 'satellite' : 'map';
-    styleBtn.textContent = map.style === 'map' ? '🛰 Satellite' : '🗺 Street map';
+  // A list's button opens it, and closes it again: the bare map is what is left.
+  el.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach((b) => b.addEventListener('click', () => setTab(tab === b.dataset.tab ? 'map' : (b.dataset.tab as typeof tab))));
+  const showStyle = () => styleEl.querySelectorAll<HTMLButtonElement>('[data-style]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.style === map.style)));
+  styleEl.addEventListener('click', (e) => {
+    const to = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-style]')?.dataset.style;
+    if (to !== 'map' && to !== 'satellite') return;
+    map.style = to;
+    showStyle();
     dirty = true;
   });
+  showStyle();
   el.querySelector('.ow-wm-x')!.addEventListener('click', () => api.close());
+  el.querySelector('.ow-wm-chat')?.addEventListener('click', () => { api.close(); opts.onChat?.(); });
   el.querySelectorAll<HTMLButtonElement>('[data-z]').forEach((b) => b.addEventListener('click', () => { zoom = clampZ(zoom + Number(b.dataset.z)); dirty = true; }));
 
   // ---- search ----
@@ -232,6 +275,7 @@ export function openWorldMap(opts: WorldMapOpts): { close(): void } {
     const q = input.value.trim();
     if (!q) return;
     results.innerHTML = '<div>Searching…</div>';
+    if (tab !== 'map') setTab('map');
     try {
       const hits = await opts.search(q);
       results.innerHTML = hits.length ? '' : '<div>No places found.</div>';
@@ -344,7 +388,7 @@ export function openWorldMap(opts: WorldMapOpts): { close(): void } {
     const W = cv.width, H = cv.height, cx = W / 2, cy = H / 2;
     if (ga < 1) pending = !map.draw(g, lat, lon, zoom, cx, cy, 0, dpr);
     else { g.fillStyle = '#05070d'; g.fillRect(0, 0, W, H); pending = false; }
-    zLabel.textContent = `z${zoom.toFixed(1)}`;
+    zLabel.textContent = zoom.toFixed(1);
     og.clearRect(0, 0, W, H);
     layersEl.classList.toggle('hidden', ga <= 0);
     if (ga > 0) {
@@ -459,6 +503,8 @@ export function openWorldMap(opts: WorldMapOpts): { close(): void } {
   }
   raf = requestAnimationFrame(frame);
   renderCard();
+  if (opts.tab) setTab(opts.tab);
+  if (opts.search0) input.focus();
 
   const api = {
     close() {
@@ -468,6 +514,7 @@ export function openWorldMap(opts: WorldMapOpts): { close(): void } {
       window.removeEventListener('keydown', onKey, true);
       window.removeEventListener('resize', resize);
       map.style = prevStyle;
+      offPrefs();
       globe?.dispose();
       el.remove();
       setOverlayOpen(false);
@@ -505,15 +552,3 @@ function drawWind(g: CanvasRenderingContext2D, gl: Globe, dpr: number) {
     g.stroke();
   }
 }
-
-const layerCss = document.createElement('style');
-layerCss.textContent = `
-.ow-wm-layers { position: absolute; left: 16px; top: 78px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; max-width: calc(100vw - 32px); padding: 5px;
-  border-radius: 12px; background: #f4ead8; border: 2px solid #2b2622; box-shadow: 0 6px 24px rgba(0,0,0,.3); }
-.ow-wm-layers.hidden { display: none; }
-.ow-wm-layers button { border: 0; background: transparent; padding: 6px 11px; border-radius: 9px; font: 600 13px Inter, sans-serif; color: #2b2622; cursor: pointer; }
-.ow-wm-layers button.on { background: #2b2622; color: #f4ead8; }
-.ow-wm-layers small { padding: 0 6px; font: 500 11px Inter, sans-serif; opacity: .7; }
-@media (max-width: 700px) { .ow-wm-layers { left: 8px; top: 112px; max-width: calc(100vw - 16px); } }
-`;
-document.head.appendChild(layerCss);

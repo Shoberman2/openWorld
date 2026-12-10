@@ -190,3 +190,5 @@
 
 /* A panel opened from this page (Agent control) sits over it, not behind it. */
 body:not(.settings-open) #title.landing:not(.hidden) ~ #panel-root { z-index: 30; }
+/* Sent straight on to a city (the switcher inside a city): nothing of this page shows on the way. */
+#title.landing.jumping { visibility: hidden; }

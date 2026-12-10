@@ -2,6 +2,7 @@
 // canvas in a light "Apple Maps" style. A worker fetches, parses and rasterizes tiles into bitmaps;
 // each frame just composites them (rotated for the minimap) and places labels on top.
 import { mercY, WORLD } from '../earth/frame.ts';
+import { DEFAULT_CITY_TILE as CITY } from '../../../shared/defaultCity.ts';
 import { C, DATA_MAX, TILE, type Label } from './tilerender.ts';
 import type { TileReq, TileRes } from './tilemap.worker.ts';
 
@@ -9,6 +10,7 @@ export type MapStyle = 'map' | 'satellite';
 
 const SAT_MAX = 15;
 const MAX_INFLIGHT = 6;
+const MAX_SAT = 6;
 
 /** Global mercator coordinates in 0..1 (u east, v south). */
 function uv(lat: number, lon: number) {
@@ -42,7 +44,8 @@ export class TileMap {
   private data = new LRU<{ labels: Label[] }>(160);
   private rendered = new LRU<ImageBitmap>(160, (b) => b.close());
   private sat = new LRU<ImageBitmap | null>(160, (b) => b?.close());
-  private satLoading = new Set<string>();
+  private satLoading = new Map<string, AbortController>();
+  private satWanted: string[] = []; // satellite pictures asked for this frame
   private failed = new Map<string, number>();
   private worker: Worker | null = null;
   private inflight = new Map<string, number>(); // style key -> request id
@@ -117,38 +120,54 @@ export class TileMap {
       if (this.inflight.size >= MAX_INFLIGHT) break;
       if (this.inflight.has(key) || this.rendered.has(key) || (this.failed.get(key) ?? 0) > Date.now()) continue;
       if (key.endsWith('@0') && this.data.has(key.slice(0, -2))) continue;
-      const [zxy, pxs] = key.split('@');
+      const [zxy, pxs, look] = key.split('@');
       const [sz, x, y] = zxy.split('/').map(Number);
       const id = this.nextId++;
       this.inflight.set(key, id);
       this.byId.set(id, key);
-      w.postMessage({ id, sz, x, y, dz: Math.min(sz, DATA_MAX), px: Number(pxs) } satisfies TileReq);
+      w.postMessage({ id, sz, x, y, dz: Math.min(sz, DATA_MAX), px: Number(pxs), ...(look === 'a' ? { look: 'aerial' as const } : {}) } satisfies TileReq);
     }
   }
 
   /** True once since the last call if new tiles arrived (lets callers skip redundant redraws). */
   takeDirty() { const d = this.dirtyFlag; this.dirtyFlag = false; return d; }
 
+  /** A satellite picture if it is here; otherwise it is asked for this frame (see pumpSat) and undefined comes back. */
   private loadSat(z: number, x: number, y: number) {
     const key = `${z}/${x}/${y}`;
     if (this.sat.has(key)) return this.sat.get(key) ?? null;
-    if (!this.satLoading.has(key) && (this.failed.get(`s${key}`) ?? 0) < Date.now()) {
-      this.satLoading.add(key);
-      fetch(`/api/tiles/sat/${key}`)
+    this.satWanted.push(key);
+    return undefined;
+  }
+
+  /**
+   * Fetch the satellite pictures this frame asked for: coarse ones first (one covers a whole screen, so there is
+   * always something to show), then nearest the middle. Pictures nobody wants any more (you zoomed or moved on)
+   * are dropped, so a fast zoom never waits behind the levels it passed through.
+   */
+  private pumpSat(cu: number, cv: number) {
+    const want = new Set(this.satWanted);
+    for (const [key, stop] of this.satLoading) if (!want.has(key)) { stop.abort(); this.satLoading.delete(key); }
+    const rank = (k: string) => { const [z, x, y] = k.split('/').map(Number), n = 2 ** z; return z * 4 + Math.hypot(wrapDu((x + 0.5) / n - cu), (y + 0.5) / n - cv) * n * 0.05; };
+    const list = [...want].filter((k) => !this.satLoading.has(k) && (this.failed.get(`s${k}`) ?? 0) < Date.now()).sort((a, b) => rank(a) - rank(b));
+    for (const key of list) {
+      if (this.satLoading.size >= MAX_SAT) break;
+      const stop = new AbortController();
+      this.satLoading.set(key, stop);
+      fetch(`/api/tiles/sat/${key}`, { signal: stop.signal })
         .then(async (res) => {
           if (res.status === 204) { this.sat.set(key, null); return; }
           if (!res.ok) throw new Error(String(res.status));
           this.sat.set(key, await createImageBitmap(await res.blob()));
         })
-        .catch(() => this.failed.set(`s${key}`, Date.now() + 15000))
-        .finally(() => this.satLoading.delete(key));
+        .catch(() => { if (!stop.signal.aborted) this.failed.set(`s${key}`, Date.now() + 15000); })
+        .finally(() => { if (this.satLoading.get(key) === stop) this.satLoading.delete(key); this.dirtyFlag = true; });
     }
-    return undefined;
   }
 
   /** Rendered style tile at zoom sz (data from min(sz, 14)). undefined = not ready yet. */
-  private styleTile(sz: number, x: number, y: number, px: number): ImageBitmap | undefined {
-    const key = `${sz}/${x}/${y}@${px}`;
+  private styleTile(sz: number, x: number, y: number, px: number, aerial = false): ImageBitmap | undefined {
+    const key = `${sz}/${x}/${y}@${px}${aerial ? '@a' : ''}`;
     const hit = this.rendered.get(key);
     if (!hit) this.wanted.push(key);
     return hit;
@@ -163,6 +182,7 @@ export class TileMap {
    */
   draw(g: CanvasRenderingContext2D, centerLat: number, centerLon: number, zoom: number, cx: number, cy: number, rotation = 0, dpr = 1): boolean {
     this.wanted.length = 0;
+    this.satWanted.length = 0;
     const W = g.canvas.width, H = g.canvas.height;
     const sat = this.style === 'satellite';
     const sz = Math.max(0, Math.min(sat ? SAT_MAX : 19, Math.round(zoom)));
@@ -193,6 +213,8 @@ export class TileMap {
         if (!ok) complete = false;
       }
     }
+    // No satellite ever flew over the Default City: its streets are drawn from above, over the real sea.
+    if (sat && !this.drawCity(g, c.u, c.v, zoom, dpr, (radius - 1) * tilePx)) complete = false;
     g.restore();
 
     if (this.labels) this.drawLabels(g, c.u, c.v, zoom, cx, cy, rotation, dpr, sat);
@@ -200,6 +222,7 @@ export class TileMap {
     const order = (k: string) => { const [zxy] = k.split('@'); const [, x, y] = zxy.split('/').map(Number); return Math.hypot(x + 0.5 - fx, y + 0.5 - fy); };
     this.wanted.sort((a, b) => order(a) - order(b));
     this.pump();
+    if (sat) this.pumpSat(c.u, c.v);
     return complete;
   }
 
@@ -221,6 +244,39 @@ export class TileMap {
     return false;
   }
 
+  /** The Default City's one map tile as an aerial picture, at its own sharpness (imagery stops at z15, the city does not). */
+  private drawCity(g: CanvasRenderingContext2D, cu: number, cv: number, zoom: number, dpr: number, reach: number) {
+    const vz = Math.max(CITY.z, Math.min(19, Math.round(zoom)));
+    const f = 2 ** (vz - CITY.z), n = 2 ** vz;
+    const scale = 2 ** (zoom - vz) * dpr, tilePx = TILE * scale;
+    // Too small to see, or nowhere near the view.
+    if (tilePx * f < 6) return true;
+    const fx = cu * n, fy = cv * n;
+    const px = Math.min(512, Math.max(256, Math.ceil((TILE * scale) / 128) * 128));
+    // `reach` is how far the canvas goes from its center, in canvas pixels.
+    const span = reach / tilePx;
+    let complete = true;
+    for (let ty = Math.max(CITY.y * f, Math.floor(fy - span)); ty <= Math.min(CITY.y * f + f - 1, Math.floor(fy + span)); ty++) {
+      for (let tx = Math.max(CITY.x * f, Math.floor(fx - span)); tx <= Math.min(CITY.x * f + f - 1, Math.floor(fx + span)); tx++) {
+        const x0 = (tx - fx) * tilePx, y0 = (ty - fy) * tilePx;
+        const t = this.styleTile(vz, tx, ty, px, true);
+        if (t) { g.drawImage(t, x0 - 0.3, y0 - 0.3, tilePx + 0.6, tilePx + 0.6); continue; }
+        complete = false;
+        // Until it is drawn, the piece of a coarser picture that covers it.
+        for (let up = 1; vz - up >= CITY.z; up++) {
+          const uf = 2 ** up, ax = Math.floor(tx / uf), ay = Math.floor(ty / uf);
+          let anc: ImageBitmap | undefined;
+          for (const p of [512, 384, 256]) { anc = this.rendered.peek(`${vz - up}/${ax}/${ay}@${p}@a`); if (anc) break; }
+          if (!anc) continue;
+          const s = anc.width / uf;
+          g.drawImage(anc, (tx - ax * uf) * s, (ty - ay * uf) * s, s, s, x0, y0, tilePx, tilePx);
+          break;
+        }
+      }
+    }
+    return complete;
+  }
+
   private drawSat(g: CanvasRenderingContext2D, sz: number, tx: number, ty: number, x0: number, y0: number, tilePx: number) {
     const pad = 0.6;
     const b = this.loadSat(sz, tx, ty);
@@ -235,6 +291,9 @@ export class TileMap {
       g.drawImage(anc, (tx - ax * f) * s, (ty - ay * f) * s, s, s, x0 - pad / 2, y0 - pad / 2, tilePx + pad, tilePx + pad);
       return false;
     }
+    // Nothing to show here yet: ask for the coarse picture over it too. It arrives first and covers the gap.
+    const up = Math.min(4, sz), f = 2 ** up;
+    if (up && !this.sat.has(`${sz - up}/${Math.floor(tx / f)}/${Math.floor(ty / f)}`)) this.satWanted.push(`${sz - up}/${Math.floor(tx / f)}/${Math.floor(ty / f)}`);
     return false;
   }
 

@@ -1,9 +1,9 @@
 // Map tile worker: fetches and parses vector tiles and rasterizes style tiles off the main thread.
 import { VectorTile } from '@mapbox/vector-tile';
 import Pbf from 'pbf';
-import { extractLabels, parseTile, renderTile, type Label, type Parsed } from './tilerender.ts';
+import { extractLabels, parseTile, renderTile, type Label, type Parsed, type TileLook } from './tilerender.ts';
 
-export interface TileReq { id: number; sz: number; x: number; y: number; dz: number; px: number }
+export interface TileReq { id: number; sz: number; x: number; y: number; dz: number; px: number; look?: TileLook }
 export interface TileRes { id: number; bitmap: ImageBitmap | null; dataKey: string; labels: Label[] | null; error?: string }
 
 const data = new Map<string, Promise<{ parsed: Parsed | null; labels: Label[] }>>();
@@ -39,7 +39,7 @@ self.onmessage = async (e: MessageEvent<TileReq>) => {
       return;
     }
     const cv = new OffscreenCanvas(r.px, r.px);
-    renderTile(d.parsed, r.sz, r.x, r.y, r.dz, r.px, cv);
+    renderTile(d.parsed, r.sz, r.x, r.y, r.dz, r.px, cv, r.look);
     const bitmap = cv.transferToImageBitmap();
     const labels = sentLabels.has(dataKey) ? null : d.labels;
     sentLabels.add(dataKey);

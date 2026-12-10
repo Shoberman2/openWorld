@@ -24,6 +24,21 @@ function lastStart(): GeoPlace {
   } catch { /* fall through */ }
   return CITY_CHOICES[0].place;
 }
+/** Asked from inside a city: start again in another one, straight past this page. */
+const JUMP_KEY = 'openworld.jump';
+export function jumpToCity(to: GeoPlace) {
+  store(WORLD_KEY, JSON.stringify(to));
+  try { sessionStorage.setItem(JUMP_KEY, JSON.stringify(to)); } catch { /* private mode: the landing opens on that city instead */ }
+  location.reload();
+}
+function takeJump(): GeoPlace | null {
+  try {
+    const raw = sessionStorage.getItem(JUMP_KEY);
+    sessionStorage.removeItem(JUMP_KEY);
+    const to = raw ? (JSON.parse(raw) as GeoPlace) : null;
+    return to && Number.isFinite(to.lat) && Number.isFinite(to.lon) ? to : null;
+  } catch { return null; }
+}
 /** The city a start belongs to, by name: "New York City" for Times Square. */
 const cityOf = (p: GeoPlace) => choiceFor(p)?.name ?? p.name;
 
@@ -221,6 +236,9 @@ export function installLanding(opts: { onStart: (where: CityId | GeoPlace) => vo
   $('play').addEventListener('click', () => go(first));
   // A link into a project (?repo=…) skips the title screen: straight into the world, then the building.
   if (new URLSearchParams(location.search).get('repo')) setTimeout(() => go(first), 0);
+  // Sent here by the city switcher: no title screen, straight into the city that was picked.
+  const jump = takeJump();
+  if (jump) { root.classList.add('jumping'); setTimeout(() => go(jump), 0); }
   // A saved session: continuing is the main button; the start place becomes "Start fresh".
   const saved = loadSession();
   const resume = () => { if (!saved) return; if (me?.connected) armResume(saved); go(saved.start); };
