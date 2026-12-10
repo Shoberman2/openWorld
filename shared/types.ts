@@ -779,7 +779,12 @@ export interface ChatMessage {
   model?: string;
   error?: string;
   stopped?: boolean;
+  /** Assistant messages: what the turn took, as far as its engine said. */
+  usage?: ChatTurnUsage;
 }
+
+/** What one turn took: how long, and the tokens and dollars its engine reported (a plan may already cover the dollars). */
+export interface ChatTurnUsage { ms?: number; inputTokens?: number; outputTokens?: number; costUsd?: number }
 
 export type ChatStatus = 'idle' | 'running' | 'error';
 

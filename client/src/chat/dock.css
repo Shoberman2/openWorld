@@ -222,7 +222,8 @@ body.photo-mode .ow-chat, body.settings-open .ow-chat { visibility: hidden; }
 .owc-main { display: flex; flex: 1; min-height: 0; }
 .owc-col { position: relative; display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
 /* The list beside the open chat, in a window wide enough for both. */
-.owc-side { flex: none; width: clamp(280px, 30%, 400px); margin: 0 0 12px 12px; padding: 4px 12px 10px 16px; overflow-y: auto; overscroll-behavior: contain; border-radius: 18px; background: var(--c-dim); scrollbar-width: thin; scrollbar-color: var(--c-edge) transparent; }
+.owc-side { display: flex; flex-direction: column; flex: none; width: clamp(280px, 30%, 400px); margin: 0 0 12px 12px; padding: 4px 0 10px; overflow: hidden; border-radius: 18px; background: var(--c-dim); scrollbar-width: thin; scrollbar-color: var(--c-edge) transparent; }
+.owc-side-list { flex: 1; min-height: 0; padding: 0 12px 0 16px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--c-edge) transparent; }
 /* The corner that sizes the window. */
 .owc-size { position: absolute; right: 0; bottom: 0; z-index: 3; width: 22px; height: 22px; cursor: nwse-resize; }
 .owc-size::after { content: ''; position: absolute; right: 7px; bottom: 7px; width: 8px; height: 8px; border: solid var(--c-ink-3); border-width: 0 2px 2px 0; border-radius: 0 0 4px; opacity: .4; }
@@ -307,7 +308,38 @@ body.photo-mode .ow-chat, body.settings-open .ow-chat { visibility: hidden; }
 .owc-row-sub[data-tone="work"] { color: var(--c-ok); }
 .owc-row-sub[data-tone="new"] { color: var(--c-warn); }
 .owc-row-sub[data-tone="error"] { color: var(--c-bad); }
-.owc-add { margin: 8px 0 0 -10px; }
+/* Projects: the name over them, and the plus that adds one. */
+.owc-list-head { display: flex; align-items: center; justify-content: space-between; min-height: 36px; margin: 10px 0 0; padding: 0 0 0 4px; color: var(--c-ink-3); font-size: 13px; font-weight: 600; }
+.owc-plus { display: grid; place-items: center; width: 32px; height: 32px; padding: 0 0 2px; border: 0; border-radius: 10px; background: none; color: var(--c-ink) !important; font-size: 22px !important; font-weight: 400; line-height: 1; }
+.owc-plus:hover { background: var(--c-dim); }
+/* Usage: how much of each plan is used. It keeps the bottom of the list. */
+.owc-usage { margin: 14px 0 0; padding: 4px 0 0; font-size: 13px; }
+.owc-usage:empty { display: none; }
+.owc-side > .owc-usage { flex: none; margin: 0; padding: 6px 16px 2px 20px; }
+.owc-usage-head { display: flex; align-items: baseline; gap: 10px; width: 100%; min-height: 32px; padding: 0 4px; border: 0; border-radius: 10px; background: none; text-align: left; }
+.owc-usage-head:hover { background: var(--c-dim); }
+.owc-usage-head b { color: var(--c-ink-3); font-size: 13px; font-weight: 600; }
+.owc-usage-sum { overflow: hidden; color: var(--c-ink-3); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.owc-usage-body { padding: 0 4px 2px; }
+.owc-usage-prov { display: flex; align-items: baseline; gap: 6px; margin: 6px 0 2px; }
+.owc-usage-prov b { font-size: 14px; font-weight: 600; }
+.owc-usage-prov small { color: var(--c-ink-3); font-size: 13px; }
+.owc-usage-row { padding: 3px 0 5px; }
+.owc-usage-words { display: flex; justify-content: space-between; gap: 8px; color: var(--c-ink-2); font-size: 13px; }
+.owc-usage-words em { color: var(--c-ink); font-style: normal; font-variant-numeric: tabular-nums; font-weight: 600; }
+.owc-meter { display: block; height: 4px; margin-top: 4px; overflow: hidden; border-radius: 2px; background: var(--c-edge); }
+.owc-meter i { display: block; height: 100%; border-radius: 2px; background: var(--c-ink); }
+.owc-usage-row[data-tone="warn"] .owc-meter i { background: var(--c-warn); }
+.owc-usage-row[data-tone="bad"] .owc-meter i { background: var(--c-bad); }
+.owc-usage-row[data-tone="bad"] em { color: var(--c-bad); }
+.owc-usage-note { margin: 2px 0 6px; color: var(--c-ink-3); font-size: 13px; }
+.owc-usage-note:empty { display: none; }
+.owc-usage-foot { display: flex; align-items: center; justify-content: space-between; margin: 4px 0 0; color: var(--c-ink-3); font-size: 13px; }
+.owc-usage-foot .owc-link { min-height: 28px; margin-right: -8px; padding: 2px 8px; font-size: 13px !important; }
+/* Under a reply: take it along, and what it took. */
+.owc-reply-foot { display: flex; align-items: center; gap: 10px; }
+.owc-took { margin-top: 6px; color: var(--c-ink-3); font-size: 13px; font-variant-numeric: tabular-nums; }
+.owc-whole { min-height: 34px; margin-right: 2px; padding: 4px 10px; font-size: 14px !important; white-space: nowrap; }
 .owc-inbox { margin: 2px 0 0 -10px; color: var(--c-warn) !important; }
 .owc-setup { margin-top: 8px; padding: 14px 16px; border-radius: 16px; background: var(--c-dim); }
 .owc-setup p { margin: 0 0 6px; }

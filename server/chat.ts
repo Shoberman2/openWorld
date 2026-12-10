@@ -12,10 +12,7 @@ import { basename, isAbsolute, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import type { ChildProcess } from 'node:child_process';
 import type { Express, Request, Response } from 'express';
-import type {
-  ChatAccess, ChatEngineId, ChatFolder, ChatMessage, ChatMode, ChatModelOption, ChatModelSetting, ChatOptions, ChatPart, ChatProject,
-  ChatState, ChatThread, ChatThreadInfo, ServerMsg,
-} from '../shared/types.ts';
+import type { ChatAccess, ChatEngineId, ChatFolder, ChatMessage, ChatMode, ChatModelOption, ChatModelSetting, ChatOptions, ChatPart, ChatProject, ChatState, ChatThread, ChatThreadInfo, ServerMsg, ChatTurnUsage } from '../shared/types.ts';
 import { subject } from '../shared/subject.ts';
 import { HOME, logEvent, readJson, run, spawnProc, writeJson } from './config.ts';
 import { loopback } from './guard.ts';
@@ -89,6 +86,31 @@ interface Turn {
   timer: NodeJS.Timeout | null;
   /** This turn is the Chairman's: he is briefed on the rest of the city. */
   chair?: boolean;
+  /** When it started, and what its engine has said it took so far. */
+  began: number;
+  usage?: ChatTurnUsage;
+}
+
+/** What a line of an engine's output says the turn took: tokens in and out, and dollars. Null for every other line. */
+function usageOf(engine: string, msg: any): ChatTurnUsage | null {
+  const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : undefined);
+  const sum = (...v: unknown[]) => { let n = 0; for (const x of v) n += num(x) ?? 0; return n || undefined; };
+  let got: ChatTurnUsage | null = null;
+  if (engine === 'claude' && msg?.type === 'result') {
+    const u = msg.usage ?? {};
+    got = { inputTokens: sum(u.input_tokens, u.cache_read_input_tokens, u.cache_creation_input_tokens), outputTokens: num(u.output_tokens), costUsd: num(msg.total_cost_usd) };
+  } else if (engine === 'codex' && msg?.type === 'turn.completed') {
+    const u = msg.usage ?? {};
+    got = { inputTokens: num(u.input_tokens), outputTokens: num(u.output_tokens) };
+  } else if (engine === 'grok' && msg?.type === 'end') {
+    got = { costUsd: num(msg.total_cost_usd ?? msg.data?.total_cost_usd) };
+  } else if (engine === 'gemini' && msg?.type === 'result') {
+    const u = msg.stats ?? msg.usage ?? {};
+    got = { inputTokens: num(u.input_tokens ?? u.inputTokens), outputTokens: num(u.output_tokens ?? u.outputTokens) };
+  }
+  if (!got) return null;
+  for (const k of Object.keys(got) as (keyof ChatTurnUsage)[]) if (got[k] === undefined) delete got[k];
+  return Object.keys(got).length ? got : null;
 }
 
 const threads = new Map<string, Stored>();
@@ -336,6 +358,7 @@ function finishTurn(turn: Turn, error?: string) {
   if (turn.stopped) turn.message.stopped = true;
   else if (error) turn.message.error = error.slice(0, 600);
   else if (!textOf(turn.message) && !turn.message.parts.length) turn.message.error = 'The model finished without saying anything.';
+  turn.message.usage = { ...turn.usage, ms: Math.max(0, Date.now() - turn.began) };
   broadcast({ type: 'chat:message', threadId: t.id, message: turn.message });
   const said = textOf(turn.message);
   touch(t, {
@@ -525,6 +548,8 @@ function runCli(turn: Turn, engine: CliEngine, model: string, prompt: string, pr
       }
       if (msg.type === 'result' && msg.is_error) lastError = String(msg.result ?? '');
     }
+    const took = usageOf(engine, msg);
+    if (took) turn.usage = { ...turn.usage, ...took };
     if (engine === 'grok') {
       if (msg.type === 'text' && typeof msg.data === 'string') { streamed += msg.data; appendText(turn, msg.data); }
       else if (msg.type === 'thought' && t.lastAction !== 'Thinking') touch(t, { lastAction: 'Thinking' });
@@ -655,7 +680,7 @@ function runFake(turn: Turn, prompt: string, label: string) {
   let i = 0;
   const next = () => {
     if (turn.stopped) { finishTurn(turn); return; }
-    if (i >= steps.length) { finishTurn(turn); return; }
+    if (i >= steps.length) { turn.usage = { inputTokens: 12400 + prompt.length * 7, outputTokens: 310, costUsd: 0.0421 }; finishTurn(turn); return; }
     steps[i++]();
     turn.timer = setTimeout(next, i <= 5 ? (slow || 320) : 28);
   };
@@ -702,7 +727,7 @@ async function startTurn(t: Stored, ask: Ask) {
   t.messages.push(userMessage, reply);
   // A chat is called by the subject of the first thing it was asked.
   if (t.messages.length === 2) t.title = subject(text);
-  const turn: Turn = { thread: t, message: reply, proc: null, abort: new AbortController(), stopped: false, timer: null, chair: !!ask.chair };
+  const turn: Turn = { thread: t, message: reply, proc: null, abort: new AbortController(), stopped: false, timer: null, chair: !!ask.chair, began: Date.now() };
   turns.set(t.id, turn);
   broadcast({ type: 'chat:message', threadId: t.id, message: userMessage });
   broadcast({ type: 'chat:message', threadId: t.id, message: reply });

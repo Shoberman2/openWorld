@@ -8,7 +8,7 @@
 // over the whole screen. It never pauses the world, because the world is the rest of the interface: send a
 // message here and the agent walks out of its apartment over there.
 import './dock.css';
-import type { ChatAccess, ChatFolder, ChatMessage, ChatMode, ChatModelOption, ChatOptions, ChatPart, ChatThreadInfo } from '../../../shared/types.ts';
+import type { ChatAccess, ChatFolder, ChatMessage, ChatMode, ChatModelOption, ChatOptions, ChatPart, ChatThreadInfo, ChatTurnUsage, UsageReport } from '../../../shared/types.ts';
 import { chat, type ChatEvent, type SendWith } from './store.ts';
 import { renderMarkdown } from './markdown.ts';
 import { onPrefs, prefs, setPref, type Prefs } from '../prefs.ts';
@@ -58,6 +58,22 @@ export interface DockHooks {
 /** The Chairman's chat: the one the bar talks to (null until its first message). The city seats him by it. */
 let master: string | null = null;
 export const masterThreadId = () => master;
+
+/** What a reply took, in a few words, with the detail for the hover. */
+function tookText(u?: ChatTurnUsage): { text: string; title: string } | null {
+  if (!u) return null;
+  const tokens = (u.inputTokens ?? 0) + (u.outputTokens ?? 0);
+  const short = (n: number) => (n >= 10_000 ? `${Math.round(n / 1000)}k` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
+  const secs = u.ms != null ? Math.round(u.ms / 1000) : null;
+  const time = secs == null ? '' : secs < 60 ? `${Math.max(1, secs)} s` : `${Math.floor(secs / 60)} min ${secs % 60} s`;
+  const text = [tokens ? `${short(tokens)} tokens` : '', time].filter(Boolean).join(' · ');
+  if (!text) return null;
+  const title = [
+    tokens ? `${(u.inputTokens ?? 0).toLocaleString()} tokens read, ${(u.outputTokens ?? 0).toLocaleString()} written.` : '',
+    u.costUsd ? `About $${u.costUsd < 0.01 ? u.costUsd.toFixed(4) : u.costUsd.toFixed(2)} at pay-as-you-go prices; a plan may already cover it.` : '',
+  ].filter(Boolean).join(' ');
+  return { text, title };
+}
 /** What the Chairman is called wherever his chat is listed. */
 export const MASTER_NAME = 'Chairman';
 
@@ -160,8 +176,6 @@ const LOOKS: Record<Prefs['look'], [string, string]> = {
 const WIN_W = 460, MIN_W = 360, MIN_H = 320, SPLIT_W = 700;
 const ICONS = {
   min: '<path d="M5 12h14"/>',
-  full: '<path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>',
-  window: '<path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7"/>',
   more: '<circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/>',
   caret: '<path d="m9 6 6 6-6 6"/>',
 };
@@ -286,7 +300,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     <section class="owc-panel" hidden aria-label="Chats with your agents">
       <header class="owc-head"></header>
       <div class="owc-main">
-        <nav class="owc-side" aria-label="Projects and chats" hidden></nav>
+        <nav class="owc-side" aria-label="Projects and chats" hidden><div class="owc-side-list"></div><section class="owc-usage" aria-label="How much of each plan is used"></section></nav>
         <div class="owc-col">
           <div class="owc-body"></div>
           <div class="owc-pop" hidden></div>
@@ -322,6 +336,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
   const moreEl = root.querySelector<HTMLElement>('.owc-more')!;
   const allEl = moreEl.querySelector<HTMLButtonElement>('[data-act="all"]')!;
   const side = root.querySelector<HTMLElement>('.owc-side')!;
+  const sideList = side.querySelector<HTMLElement>('.owc-side-list')!;
   const slot = root.querySelector<HTMLElement>('.owc-slot')!;
   const panel = root.querySelector<HTMLElement>('.owc-panel')!;
   const head = root.querySelector<HTMLElement>('.owc-head')!;
@@ -918,7 +933,13 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     // one button; then the window itself: put it away, or open it over the whole screen.
     const controls = el('div', 'owc-ctl');
     controls.append(control(t ? 'more' : 'menu', 'More', ICONS.more, true), control('min', 'Minimize', ICONS.min));
-    if (!phone()) controls.append(control('full', mode === 'full' ? 'Back to a window' : 'Full screen', mode === 'full' ? ICONS.window : ICONS.full));
+    // Over the whole screen and back: said in words, so it is found.
+    if (!phone()) {
+      const whole = link(mode === 'full' ? 'Window' : 'Full screen', 'full');
+      whole.classList.add('owc-whole');
+      whole.title = mode === 'full' ? 'Back to a window over the city' : 'The chat over the whole screen, with the list beside it';
+      controls.prepend(whole);
+    }
     // With the list beside the chat, the list has its name over it and needs no way back.
     if (split) head.append(el('h2', 'owc-head-side', 'Chats'));
     if (view === 'home') {
@@ -1001,6 +1022,15 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       inbox.dataset.act = 'inbox';
       wrap.append(inbox);
     }
+    // Projects: their name over them, and the plus that adds one.
+    const top0 = el('div', 'owc-list-head');
+    const plus = el('button', 'owc-plus', '+');
+    plus.type = 'button';
+    plus.dataset.act = 'folders';
+    plus.title = 'Add a project';
+    plus.setAttribute('aria-label', 'Add a project');
+    top0.append(el('span', '', 'Projects'), plus);
+    wrap.append(top0);
     // Each project is a fold: its mark and name, and its chats under it. Shut, its line says how they are doing.
     for (const p of chat.projects) {
       const mine = chat.threads.filter((t) => chat.project(t.projectId).id === p.id && t.id !== defaultId);
@@ -1028,11 +1058,89 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       if (!shut) for (const t of mine) section.append(rowFor(t));
       wrap.append(section);
     }
-    const add = el('button', 'owc-link owc-add', 'Add a project');
-    add.type = 'button';
-    add.dataset.act = 'folders';
-    wrap.append(add);
   }
+
+  // ---------- usage: how much of each plan is used, at the bottom of the list ----------
+  let usage: UsageReport | null = null, usageAt = 0, usageAsked = 0, usageBusy = false, usageFailed = false;
+  let usageShut = localStorage.getItem('ow.chat.usage') === 'shut';
+  const untilText = (iso?: string) => {
+    const left = iso ? Date.parse(iso) - Date.now() : NaN;
+    if (!Number.isFinite(left) || left <= 0) return '';
+    const h = left / 3600_000;
+    return h < 1 ? `resets in ${Math.max(1, Math.round(left / 60_000))} min` : h < 36 ? `resets in ${Math.round(h)} h` : `resets in ${Math.round(h / 24)} days`;
+  };
+  function usageInto(box: HTMLElement) {
+    box.replaceChildren();
+    box.classList.toggle('shut', usageShut);
+    const list = usage?.providers ?? [];
+    const head = el('button', 'owc-usage-head');
+    head.type = 'button';
+    head.dataset.act = 'usage-fold';
+    head.setAttribute('aria-expanded', String(!usageShut));
+    head.title = usageShut ? 'Show how much of each plan is used' : 'Fold this away';
+    head.append(el('b', '', 'Usage'));
+    // Folded, one line still says the most used window of each plan.
+    const most = list.filter((p) => p.windows.length).map((p) => `${p.name} ${Math.max(...p.windows.map((w) => w.usedPercent))}%`).join(' · ');
+    head.append(el('span', 'owc-usage-sum', usageShut ? most || (usageBusy ? 'Checking' : '') : usageBusy ? 'Checking' : ''));
+    box.append(head);
+    if (usageShut) return;
+    const bodyEl = el('div', 'owc-usage-body');
+    if (!list.length) bodyEl.append(el('p', 'owc-usage-note', usageBusy ? 'Checking your plans' : usageFailed ? 'Usage could not be read just now.' : usage ? 'Sign in to Claude or Codex and their plan usage shows here.' : ''));
+    for (const p of list) {
+      const name = el('div', 'owc-usage-prov');
+      name.append(el('b', '', p.name));
+      if (p.plan) name.append(el('small', '', p.plan));
+      bodyEl.append(name);
+      if (!p.windows.length) bodyEl.append(el('p', 'owc-usage-note', p.note === 'Not available' || !p.note ? 'This plan does not report its usage.' : p.note));
+      for (const w of p.windows) {
+        const row = el('div', 'owc-usage-row');
+        const until = untilText(w.resetsAt);
+        row.title = `${w.usedPercent}% of the ${w.label.toLowerCase()} limit used${w.resetsAt ? `. Resets ${new Date(w.resetsAt).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}` : ''}`;
+        row.dataset.tone = w.usedPercent >= 95 ? 'bad' : w.usedPercent >= 80 ? 'warn' : 'ok';
+        const words = el('div', 'owc-usage-words');
+        words.append(el('span', '', until ? `${w.label} · ${until}` : w.label), el('em', '', `${w.usedPercent}%`));
+        const meter = el('i', 'owc-meter');
+        meter.setAttribute('role', 'meter');
+        meter.setAttribute('aria-valuemin', '0'); meter.setAttribute('aria-valuemax', '100'); meter.setAttribute('aria-valuenow', String(w.usedPercent));
+        meter.setAttribute('aria-label', `${p.name} ${w.label}`);
+        const fill = el('i', '');
+        fill.style.width = `${Math.max(2, w.usedPercent)}%`;
+        meter.append(fill);
+        row.append(words, meter);
+        bodyEl.append(row);
+      }
+    }
+    if (usage) {
+      const footEl = el('p', 'owc-usage-foot');
+      const mins = Math.round((Date.now() - usageAt) / 60_000);
+      const again = el('button', 'owc-link', usageBusy ? 'Checking' : 'Refresh');
+      again.type = 'button';
+      again.dataset.act = 'usage-refresh';
+      again.disabled = usageBusy;
+      footEl.append(el('span', '', mins < 1 ? 'Checked just now' : `Checked ${mins} min ago`), again);
+      bodyEl.append(footEl);
+    }
+    box.append(bodyEl);
+  }
+  const drawUsage = () => root.querySelectorAll<HTMLElement>('.owc-usage').forEach(usageInto);
+  /** Ask the server how the plans stand: a cached answer is fine, unless `fresh` (a turn just ended, or Refresh). */
+  async function loadUsage(fresh = false) {
+    if (usageBusy || (!fresh && usage && Date.now() - usageAt < 5 * 60_000)) return;
+    usageBusy = true;
+    usageAsked = Date.now();
+    drawUsage();
+    try {
+      const res = await fetch(`/api/usage${fresh ? '?refresh=1' : ''}`);
+      if (!res.ok) throw new Error(String(res.status));
+      usage = (await res.json()) as UsageReport;
+      usageAt = Date.now();
+      usageFailed = false;
+    } catch { usageFailed = true; }
+    usageBusy = false;
+    drawUsage();
+  }
+  // While the window is open the numbers stay fresh, and the "checked" line keeps the time.
+  setInterval(() => { if (open && !away()) { void loadUsage(); drawUsage(); } }, 60_000);
 
   function renderHome() {
     body.replaceChildren();
@@ -1067,6 +1175,10 @@ export function installChatDock(hooks: DockHooks): ChatDock {
           wrap.append(empty);
         }
         listInto(wrap);
+        const used = el('section', 'owc-usage');
+        used.setAttribute('aria-label', 'How much of each plan is used');
+        usageInto(used);
+        wrap.append(used);
       }
     }
     body.append(wrap);
@@ -1074,10 +1186,11 @@ export function installChatDock(hooks: DockHooks): ChatDock {
   /** The list beside the open chat, in a window wide enough for both. */
   function renderSide() {
     if (!split) return;
-    const y = side.scrollTop;
-    side.replaceChildren();
-    if (chat.loaded) listInto(side);
-    side.scrollTop = y;
+    const y = sideList.scrollTop;
+    sideList.replaceChildren();
+    if (chat.loaded) listInto(sideList);
+    sideList.scrollTop = y;
+    drawUsage();
   }
 
   // ---------- customize: how the window looks ----------
@@ -1248,7 +1361,11 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       copy.type = 'button';
       copy.dataset.act = 'copy-reply';
       copy.dataset.mid = m.id;
-      art.append(copy);
+      const under = el('div', 'owc-reply-foot');
+      under.append(copy);
+      const took = tookText(m.usage);
+      if (took) { const words = el('span', 'owc-took', took.text); words.title = took.title; under.append(words); }
+      art.append(under);
     }
     return art;
   }
@@ -1606,7 +1723,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     slot.hidden = open;
     panel.hidden = !open;
     // The window has the whole chat in it: what was open under the bar steps away for it.
-    if (open) { finding = null; renderFind(); renderPeek(); }
+    if (open) { finding = null; renderFind(); renderPeek(); void loadUsage(); }
     place();
     measure();
     remember();
@@ -1819,6 +1936,8 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       case 'peek-close': closePeek(); quick.focus({ preventScroll: true }); break;
       case 'close': case 'min': setOpen(false); break;
       case 'full': setMode(mode === 'full' ? 'win' : 'full'); break;
+      case 'usage-fold': usageShut = !usageShut; try { localStorage.setItem('ow.chat.usage', usageShut ? 'shut' : 'open'); } catch { /* private mode */ } drawUsage(); break;
+      case 'usage-refresh': void loadUsage(true); break;
       case 'default': show('thread', null, true); break;
       case 'fold': {
         const id = hit.dataset.pid!;
@@ -2140,6 +2259,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     }
     if (e.kind === 'state') { if (view === 'rules') { renderBar(); return; } render(); return; }
     if (e.kind === 'thread') {
+      if (e.was?.status === 'running' && chat.thread(e.id)?.status !== 'running' && Date.now() - usageAsked > 90_000) void loadUsage(true);
       renderSide();
       if (view === 'home') { const y = body.scrollTop; renderHome(); body.scrollTop = y; return; }
       if (view !== 'thread' || e.id !== threadId) return;
