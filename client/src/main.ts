@@ -18,7 +18,7 @@ import { Autopilot } from './autopilot.ts';
 import { installFlightHud } from './ui/flightHud.ts';
 import { Interactions, Labels, esc } from './interact.ts';
 import { buildPresetPlace, type Place, type Site } from './place.ts';
-import { buildEarthPlace, searchPlaces, type AgentApartment, type EarthApi } from './earth/index.ts';
+import { buildEarthPlace, reverseGeo, searchPlaces, type AgentApartment, type EarthApi } from './earth/index.ts';
 import { haversine } from './earth/frame.ts';
 import { Aircraft } from './aircraft.ts';
 import { Ambience } from './audio.ts';
@@ -51,7 +51,8 @@ import { markHtml, projectColor, projectInitials } from './city/marks.ts';
 import { ProjectBoard, type BoardMember, type BoardProject, type BoardTone } from './city/board.ts';
 import { CityOverlook, TILT_DENSE, type CityBounds, type MapSpot } from './city/overlook.ts';
 import { DEFAULT_CITY_EDGE, isDefaultCity } from '../../shared/defaultCity.ts';
-import { choiceFor } from './landing/cities.ts';
+import { CITY_CHOICES, choiceFor } from './landing/cities.ts';
+import { jumpToCity } from './landing/index.ts';
 import { CityRewind, CityTimeline } from './city/timeline.ts';
 import { attentionCount, openCityInbox, type InboxSource } from './city/inbox.ts';
 import { hashStr } from './city/layout.ts';
@@ -181,9 +182,27 @@ async function start(where: CityId | GeoPlace) {
   document.body.classList.toggle('earth-mode', !!earth);
   let waypoint: { lat: number; lon: number; name: string } | null = null;
   const imperial = () => !!earth && ['us', 'gb', 'lr', 'mm'].includes(earth.country);
-  // Top left: the time in the city, the weather, and the way into Settings.
-  const nowBar = earth ? installNowBar({ dayNight, imperial, openSettings: () => toggleSettings(), track }) : null;
+  /** The four cities a world can stand in, and which one this one does. */
+  const cityList = () => { const at = earth ? choiceFor(earth.home)?.id : null; return CITY_CHOICES.map((c) => ({ id: c.id, name: c.name, line: c.line, here: c.id === at })); };
+  /**
+   * Move the whole city somewhere else: your buildings, your agents and you. One world lives on a page, so the
+   * page starts again in the new place (the chats keep working: they run in the server, not here). The weather
+   * goes back to the real weather there, whatever was picked by hand in the last city.
+   */
+  const switchCity = (to: GeoPlace) => {
+    track('city_switch', { to: choiceFor(to)?.id ?? 'world' });
+    setPref('weather', 'live');
+    jumpToCity(to);
+  };
 
+  // Top left: the time in the city, the weather, and the way into Settings.
+  const nowBar = earth ? installNowBar({
+    dayNight, imperial, openSettings: () => toggleSettings(), track,
+    cities: () => cityList(),
+    pickCity: (id) => { const c = CITY_CHOICES.find((x) => x.id === id); if (c) switchCity(c.place); },
+    anywhere: () => openMap(false, { search0: true }),
+    cityMap: { on: () => !!overlook?.active, open: () => { void toggleCityView(); } },
+  }) : null;
   // Windows look out at the real city: interiors capture it into a cube map from inside the building.
   const cityView = makeCityView({
     renderer: engine.renderer, pmrem: engine.pmrem, scene: cityScene,
@@ -1390,12 +1409,20 @@ async function start(where: CityId | GeoPlace) {
     ...(earth && earth.atHome ? place.sites.map((s) => ({ ...earth.frame.toGeo(s.center.x, s.center.z), color: projectColor(s.repo), mark: projectInitials(s.repo.name), busy: busyProjects().has(s.repo.name), label: s.repo.name, sub: tierWord(s.repo), big: s.repo.tier === 'landmark' || s.repo.tier === 'tower', teleport: () => { void teleportInside(s); } })) : []),
     ...team.markers(),
   ];
-  const openMap = (teleport = false) => {
+  const openMap = (teleport = false, on: { tab?: 'cities' | 'places' | 'settings'; search0?: boolean } = {}) => {
     if (!earth || !tileMap || busy || worldMapOpen()) return;
     hud?.setMode('map');
     openWorldMap({
       map: tileMap,
       teleport,
+      ...on,
+      cities: cityList(),
+      onCity: (id) => { const c = CITY_CHOICES.find((x) => x.id === id); if (c) switchCity(c.place); },
+      // The spot's own name and country when the map knows them (they set the units and the traffic there).
+      onMoveCity: (lat, lon, name) => {
+        void reverseGeo(lat, lon).then((g) => switchCity({ name: g?.name || name, label: g?.label || name, lat, lon, countryCode: g?.countryCode ?? '', kind: g?.kind ?? 'city' }));
+      },
+      onChat: dock ? () => { dock.open(); dock.summon(); } : undefined,
       // Indoors you stand in the interior's own space: the map shows the building you're in.
       here: () => { const a = interior && lastDoor ? lastDoor.door : generic ? generic.hit.point : player.position; return { ...earth.frame.toGeo(a.x, a.z), heading: headingDeg() }; },
       markers,

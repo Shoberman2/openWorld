@@ -29,6 +29,7 @@
 .own-btn:hover, .own-btn[aria-expanded="true"] { background: var(--n-dim); color: var(--n-ink); }
 .own-btn:focus-visible, .own-row:focus-visible { outline: 2px solid var(--n-ink); outline-offset: -2px; }
 .own-time { color: var(--n-ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+.own-city, .own-up { color: var(--n-ink); font-weight: 600; }
 
 .own-menu {
   position: absolute; top: 60px; left: 0; width: 264px; padding: 8px; border-radius: 18px;
@@ -55,12 +56,15 @@ body.earth-mode #hud.ow-earth-hud .ow-info { top: 80px; }
 body.earth-mode #hud.ow-earth-hud:has(.ow-info:not(.hidden)) #hud-agents { top: 236px; }
 
 /* On the street the compass has the middle of the top edge: the bar keeps to its corner. */
-@media (max-width: 1200px) { body:not(.overlooking-city) .own-wx { display: none; } }
+@media (max-width: 1560px) { body:not(.overlooking-city) .own-wx { display: none; } }
+@media (max-width: 1000px) { body:not(.overlooking-city) .own-time { display: none; } }
 @media (max-width: 900px) { body:not(.overlooking-city) .ow-now { top: 84px; } }
 @media (max-width: 700px) {
   /* The chat bar has the top of a phone: this one goes under it. */
   .ow-now, body:not(.overlooking-city) .ow-now { top: 68px; left: 8px; }
-  .own-bar { height: 44px; }
+  /* Everything stays on the bar; what does not fit is a swipe away. */
+  .own-bar { height: 44px; max-width: calc(100vw - 16px); overflow-x: auto; scrollbar-width: none; }
+  .own-bar::-webkit-scrollbar { display: none; }
   .own-btn { margin: 4px 0; padding: 0 12px; }
   .own-menu { top: 52px; width: min(264px, calc(100vw - 16px)); }
   body.chat-open .ow-now { display: none; }
