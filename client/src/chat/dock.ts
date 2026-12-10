@@ -8,9 +8,12 @@
 // over the whole screen. It never pauses the world, because the world is the rest of the interface: send a
 // message here and the agent walks out of its apartment over there.
 import './dock.css';
-import type { ChatAccess, ChatFolder, ChatMessage, ChatMode, ChatModelOption, ChatOptions, ChatPart, ChatThreadInfo } from '../../../shared/types.ts';
+import type { ChatAccess, ChatFolder, ChatMessage, ChatMode, ChatModelOption, ChatOptions, ChatPart, ChatSearchHit, ChatThreadInfo, ChatTurnUsage, UsageReport } from '../../../shared/types.ts';
 import { chat, type ChatEvent, type SendWith } from './store.ts';
 import { renderMarkdown } from './markdown.ts';
+import { matchSlash, rankCommands } from './slash.ts';
+import { chairName, givenChairName, theChair, TheChair, theChairs } from './chairName.ts';
+import { startTour, type Tour } from './welcome.ts';
 import { onPrefs, prefs, setPref, type Prefs } from '../prefs.ts';
 import { away } from '../background.ts';
 
@@ -19,6 +22,10 @@ export interface DockHooks {
   freeCursor(): void;
   /** The key that opens the chat, as the player bound it. */
   keyLabel(): string;
+  /** The keys the Chairman names on his tour, as the player bound them. */
+  tourKeys?(): { speak: string; map: string; walk: string };
+  /** The Chairman's face before his chat has a first message: the color and kind of the bot at his desk. */
+  chairLook?(): { accent: string; kind: string | null };
   /** What the agent is doing in the city right now ("Driving to work"), when it lives there. */
   phase?(threadId: string): string | null;
   /** Go and stand next to the agent. */
@@ -58,8 +65,22 @@ export interface DockHooks {
 /** The Chairman's chat: the one the bar talks to (null until its first message). The city seats him by it. */
 let master: string | null = null;
 export const masterThreadId = () => master;
-/** What the Chairman is called wherever his chat is listed. */
-export const MASTER_NAME = 'Chairman';
+
+/** What a reply took, in a few words, with the detail for the hover. */
+function tookText(u?: ChatTurnUsage): { text: string; title: string } | null {
+  if (!u) return null;
+  const tokens = (u.inputTokens ?? 0) + (u.outputTokens ?? 0);
+  const short = (n: number) => (n >= 10_000 ? `${Math.round(n / 1000)}k` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
+  const secs = u.ms != null ? Math.round(u.ms / 1000) : null;
+  const time = secs == null ? '' : secs < 60 ? `${Math.max(1, secs)} s` : `${Math.floor(secs / 60)} min ${secs % 60} s`;
+  const text = [tokens ? `${short(tokens)} tokens` : '', time].filter(Boolean).join(' · ');
+  if (!text) return null;
+  const title = [
+    tokens ? `${(u.inputTokens ?? 0).toLocaleString()} tokens read, ${(u.outputTokens ?? 0).toLocaleString()} written.` : '',
+    u.costUsd ? `About $${u.costUsd < 0.01 ? u.costUsd.toFixed(4) : u.costUsd.toFixed(2)} at pay-as-you-go prices; a plan may already cover it.` : '',
+  ].filter(Boolean).join(' ');
+  return { text, title };
+}
 
 export interface ChatDock {
   readonly isOpen: boolean;
@@ -72,6 +93,8 @@ export interface ChatDock {
   openProject(projectId: string): void;
   /** Open on the Chairman's chat (started, or about to be). */
   openMaster(): void;
+  /** The city is up: at the first launch the Chairman opens the chat himself and shows you around (once, and only until it is done or passed up). */
+  welcome(): void;
   /** Say something to the Chairman (what the bar does when you type in it): the window opens on his chat. */
   tellMaster(text: string): void;
   /** Start a chat in one project with these words (said aloud: "Ask Storefront to …"). False when it could not. */
@@ -129,7 +152,7 @@ interface Saved {
   /** The chat the bar talks to. */
   defaultId?: string | null;
 }
-type Pop = 'model' | 'mode' | 'access' | 'project' | 'more' | 'menu' | 'delete' | null;
+type Pop = 'model' | 'mode' | 'access' | 'project' | 'more' | 'menu' | 'delete' | 'composer' | null;
 /** One line in the list of who the bar can talk to. `inset`: a chat under its project. `fresh`: a folder that is not a project yet. */
 interface Choice { target: BarTarget; label: string; sub: string; tone: Tone; thread: ChatThreadInfo | null; projectId: string | null; inset?: boolean; fresh?: boolean; title?: string }
 type Tone = 'work' | 'new' | 'error' | 'rest';
@@ -157,11 +180,9 @@ const LOOKS: Record<Prefs['look'], [string, string]> = {
   pixel: ['Pixel', 'Drawn in chunky pixels.'],
 };
 /** The window at its starting size, the smallest it can be made, and the width from which it has room for the list beside the chat. */
-const WIN_W = 460, MIN_W = 360, MIN_H = 320, SPLIT_W = 700;
+const WIN_W = 500, MIN_W = 360, MIN_H = 320, SPLIT_W = 700;
 const ICONS = {
   min: '<path d="M5 12h14"/>',
-  full: '<path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>',
-  window: '<path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7"/>',
   more: '<circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/>',
   caret: '<path d="m9 6 6 6-6 6"/>',
 };
@@ -231,7 +252,23 @@ export function installChatDock(hooks: DockHooks): ChatDock {
   let rulesSaved = false;
   let modelFilter = '';
   let pop: Pop = null;
+  let searchQuery = '';
+  let searchHits: ChatSearchHit[] | null = null;
+  let searchProblem = false;
+  let searchTimer: number | undefined;
+  let searchRequest: AbortController | undefined;
+  type Suggestion = { label: string; detail?: string; apply(): void };
+  type ComposerMenu = {
+    key: string; kind: 'commands' | 'files'; rows: Suggestion[]; at: number;
+    note?: string; request?: AbortController; timer?: number;
+  };
+  let composerMenu: ComposerMenu | null = null;
+  let dismissedTrigger = '';
   let renaming = false;
+  /** The Chairman's tour at the first launch (welcome.ts), or his question about his name asked again. It is shown on his page before his first message. */
+  let tour: Tour | null = null;
+  /** The city asked for the tour before the chats were read. */
+  let tourAsked = false;
   /** A new chat whose first message is on its way to the server. */
   let starting: { text: string } | null = null;
   /** A message sent in the open thread that the server hasn't echoed yet. */
@@ -275,7 +312,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       <p class="owc-bar-problem" role="alert" hidden></p>
     </div>
     <div class="owc-lines" hidden>
-      <button type="button" class="owc-line" data-act="aim-chair" aria-pressed="true"><i class="owc-face"></i><b>${MASTER_NAME}</b><small></small></button>
+      <button type="button" class="owc-line" data-act="aim-chair" aria-pressed="true"><i class="owc-face"></i><b>${chairName()}</b><small></small></button>
       <div class="owc-chair-open"></div>
     </div>
     <div class="owc-slot"></div>
@@ -286,7 +323,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     <section class="owc-panel" hidden aria-label="Chats with your agents">
       <header class="owc-head"></header>
       <div class="owc-main">
-        <nav class="owc-side" aria-label="Projects and chats" hidden></nav>
+        <nav class="owc-side" aria-label="Projects and chats" hidden><div class="owc-side-list"></div><section class="owc-usage" aria-label="How much of each plan is used"></section></nav>
         <div class="owc-col">
           <div class="owc-body"></div>
           <div class="owc-pop" hidden></div>
@@ -322,10 +359,13 @@ export function installChatDock(hooks: DockHooks): ChatDock {
   const moreEl = root.querySelector<HTMLElement>('.owc-more')!;
   const allEl = moreEl.querySelector<HTMLButtonElement>('[data-act="all"]')!;
   const side = root.querySelector<HTMLElement>('.owc-side')!;
+  const sideList = side.querySelector<HTMLElement>('.owc-side-list')!;
   const slot = root.querySelector<HTMLElement>('.owc-slot')!;
   const panel = root.querySelector<HTMLElement>('.owc-panel')!;
   const head = root.querySelector<HTMLElement>('.owc-head')!;
   const body = root.querySelector<HTMLElement>('.owc-body')!;
+  const homeWrap = el('div', 'owc-home');
+  const homeList = el('div', '');
   const popEl = root.querySelector<HTMLElement>('.owc-pop')!;
   const foot = root.querySelector<HTMLElement>('.owc-foot')!;
   const problemEl = root.querySelector<HTMLElement>('.owc-problem')!;
@@ -408,15 +448,16 @@ export function installChatDock(hooks: DockHooks): ChatDock {
   function faceFor(t: ChatThreadInfo | null) {
     const face = el('i', 'owc-face');
     face.setAttribute('aria-hidden', 'true');
-    const accent = t ? hooks.accent?.(t.id) : null;
+    const his = t ? null : hooks.chairLook?.() ?? null;
+    const accent = t ? hooks.accent?.(t.id) : his?.accent;
     if (accent) face.style.setProperty('--bot', accent);
-    const kind = t ? hooks.kind?.(t.id) : null;
+    const kind = t ? hooks.kind?.(t.id) : his?.kind;
     if (kind) face.dataset.kind = kind;
     return face;
   }
 
   // ---------- the small bar ----------
-  function nameOf(t: ChatThreadInfo) { return t.id === defaultId ? MASTER_NAME : t.title; }
+  function nameOf(t: ChatThreadInfo) { return t.id === defaultId ? chairName() : t.title; }
   /** The line a target belongs to: the Chairman's, a project's, or that of a folder that is not a project yet. */
   function lineOf(to: BarTarget): string {
     if (to.kind === 'chair') return 'chair';
@@ -432,7 +473,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     else if (chat.loaded && ((now.kind === 'thread' && !chat.thread(now.id)) || (now.kind === 'project' && !chat.projects.some((p) => p.id === now.id)))) {
       target = { kind: 'chair' };
       // Words written for someone who is gone must not go to the Chairman unnoticed.
-      if (quick.value.trim()) barProblem = `That ${now.kind === 'thread' ? 'chat' : 'project'} is no longer in OpenWorld. These words now go to the ${MASTER_NAME}.`;
+      if (quick.value.trim()) barProblem = `That ${now.kind === 'thread' ? 'chat' : 'project'} is no longer in OpenWorld. These words now go to ${theChair()}.`;
     }
     return target;
   }
@@ -447,7 +488,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     if (to.kind === 'folder') return to.name;
     if (to.kind === 'project') return chat.projects.find((p) => p.id === to.id)?.name ?? 'that project';
     const t = to.kind === 'thread' ? chat.thread(to.id) : null;
-    return t ? nameOf(t) : to.kind === 'thread' ? 'that chat' : `the ${MASTER_NAME}`;
+    return t ? nameOf(t) : to.kind === 'thread' ? 'that chat' : theChair();
   }
   function barAsks() {
     const to = aim();
@@ -456,7 +497,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     const t = to.kind === 'thread' ? chat.thread(to.id) : null;
     // With the lines under the bar, the open reply says which chat it is: the box only says what typing does.
     if (t) return listing ? (t.status === 'running' ? 'Add a message' : 'Reply') : `${t.status === 'running' ? 'Add to' : 'Reply to'} ${nameOf(t)}`;
-    if (listing) return `Message the ${MASTER_NAME}`;
+    if (listing) return `Message ${theChair()}`;
     return phone() ? 'Ask, or type @' : 'Ask, or @ a project';
   }
   /** Everything under the bar (the list of names, a reply, a problem) shows or hides together, and the window carries one surface for it. */
@@ -491,13 +532,13 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     bar.classList.toggle('live', !!state);
     // Who gets what is typed: one word at rest, said in full while writing.
     const to = aim(), t = aimed();
-    const name = to.kind === 'folder' ? to.name : to.kind === 'project' ? chat.project(to.id).name : t && t.id !== defaultId ? chat.project(t.projectId).name : MASTER_NAME;
+    const name = to.kind === 'folder' ? to.name : to.kind === 'project' ? chat.project(to.id).name : t && t.id !== defaultId ? chat.project(t.projectId).name : chairName();
     const fresher = to.kind === 'project' || to.kind === 'folder';
     const pre = fresher ? 'New chat in ' : 'To ';
     const preEl = toEl.querySelector<HTMLElement>('.owc-to-pre')!, nameEl = toEl.querySelector<HTMLElement>('b')!;
     if (preEl.textContent !== pre) preEl.textContent = pre;
     if (nameEl.textContent !== name) nameEl.textContent = name;
-    const whom = `${fresher ? `A new chat in ${name}` : t && t.id !== defaultId ? `${t.title}, in ${name}` : `The ${MASTER_NAME}`}. Choose who gets your message`;
+    const whom = `${fresher ? `A new chat in ${name}` : t && t.id !== defaultId ? `${t.title}, in ${name}` : TheChair()}. Choose who gets your message`;
     if (toEl.title !== whom) { toEl.title = whom; toEl.setAttribute('aria-label', whom); }
     const asks = barAsks();
     if (!root.classList.contains('hearing') && quick.placeholder !== asks) quick.placeholder = asks;
@@ -511,6 +552,8 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     const chair = defaultId ? chat.thread(defaultId) : null;
     const status = chair ? statusOf(chair) : null;
     const doing = status && status.tone !== 'rest' ? status.text : 'At his desk';
+    const chairIs = chairLine.querySelector<HTMLElement>('b')!;
+    if (chairIs.textContent !== chairName()) chairIs.textContent = chairName();
     const chairSub = chairLine.querySelector<HTMLElement>('small')!;
     if (chairSub.textContent !== doing) chairSub.textContent = doing;
     chairSub.dataset.tone = status?.tone ?? 'rest';
@@ -613,8 +656,8 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     const loose: { rank: number; c: Choice }[] = [];
     const chair = defaultId ? chat.thread(defaultId) : null;
     const chairStatus = chair ? statusOf(chair) : null;
-    const chairRank = rank(MASTER_NAME);
-    groups.push({ rank: chairRank, order: want ? 3 : 0, items: [{ target: { kind: 'chair' }, label: MASTER_NAME, sub: chairStatus && chairStatus.tone !== 'rest' ? chairStatus.text : 'At his desk', tone: chairStatus?.tone ?? 'rest', thread: chair, projectId: null }] });
+    const chairRank = rank(chairName(), 'Chairman');
+    groups.push({ rank: chairRank, order: want ? 3 : 0, items: [{ target: { kind: 'chair' }, label: chairName(), sub: chairStatus && chairStatus.tone !== 'rest' ? chairStatus.text : 'At his desk', tone: chairStatus?.tone ?? 'rest', thread: chair, projectId: null }] });
     for (const p of chat.projects) {
       if (p.missing) continue;
       const mine = chat.threads.filter((t) => t.projectId === p.id && t.id !== defaultId);
@@ -819,7 +862,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     const show = !open && !finding && (!!t || barStarting) && seatPeek(t, chair);
     peekEl.hidden = !show;
     if (!show) { if (!t && !barStarting) { peekDrawn = ''; seatAsked = 0; } syncUnder(); return; }
-    const title = chair ? MASTER_NAME : t ? t.title : `New chat in ${to.kind === 'folder' ? to.name : chat.project(to.kind === 'project' ? to.id : 'general').name}`;
+    const title = chair ? chairName() : t ? t.title : `New chat in ${to.kind === 'folder' ? to.name : chat.project(to.kind === 'project' ? to.id : 'general').name}`;
     const status = t ? statusOf(t) : { text: 'Waking an agent', tone: 'work' as Tone };
     const key = t ? t.id : 'new';
     if (peekDrawn !== key) {
@@ -918,7 +961,13 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     // one button; then the window itself: put it away, or open it over the whole screen.
     const controls = el('div', 'owc-ctl');
     controls.append(control(t ? 'more' : 'menu', 'More', ICONS.more, true), control('min', 'Minimize', ICONS.min));
-    if (!phone()) controls.append(control('full', mode === 'full' ? 'Back to a window' : 'Full screen', mode === 'full' ? ICONS.window : ICONS.full));
+    // Over the whole screen and back: said in words, so it is found.
+    if (!phone()) {
+      const whole = link(mode === 'full' ? 'Window' : 'Full screen', 'full');
+      whole.classList.add('owc-whole');
+      whole.title = mode === 'full' ? 'Back to a window over the city' : 'The chat over the whole screen, with the list beside it';
+      controls.prepend(whole);
+    }
     // With the list beside the chat, the list has its name over it and needs no way back.
     if (split) head.append(el('h2', 'owc-head-side', 'Chats'));
     if (view === 'home') {
@@ -941,12 +990,12 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     } else {
       // What the chat is about, in which project; under it, what its agent is doing.
       const chair = t ? t.id === defaultId : asDefault;
-      const words = el('div', 'owc-head-words'), name = el('b', '', chair ? MASTER_NAME : t ? t.title : 'New chat');
+      const words = el('div', 'owc-head-words'), name = el('b', '', chair ? chairName() : t ? t.title : 'New chat');
       if (t && !chair) name.append(el('small', '', chat.project(t.projectId).name));
-      words.append(name, el('span', 'owc-head-sub', t ? headLine(t) : asDefault ? 'At his desk. Ask him anything.' : `Starting in ${chat.project(projectId).name}`));
+      words.append(name, el('span', 'owc-head-sub', t ? headLine(t) : asDefault ? (touring() ? (tour?.naming ? 'Choosing a name' : 'Showing you around') : 'At his desk. Ask him anything.') : `Starting in ${chat.project(projectId).name}`));
       main.append(faceFor(t), words);
       // He keeps a desk in the city: one click and you are standing in front of it.
-      if (chair && hooks.visitMaster) { const visit = link('Visit', 'visit-master'); visit.title = "Go to the Chairman's desk"; main.append(visit); }
+      if (chair && hooks.visitMaster && !touring()) { const visit = link('Visit', 'visit-master'); visit.title = `Go to ${theChairs()} desk`; main.append(visit); }
     }
     head.append(main, controls);
   }
@@ -977,12 +1026,130 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     return { text: mine.length === 1 ? '1 chat' : `${mine.length} chats`, tone: 'rest' };
   }
 
+  function highlightSearch(into: HTMLElement, text: string) {
+    const query = searchQuery.trim();
+    const literal = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const match = new RegExp(literal, 'iu').exec(text);
+    if (!match) { into.textContent = text; return; }
+    into.append(text.slice(0, match.index), el('strong', '', match[0]), text.slice(match.index + match[0].length));
+  }
+
+  function renderSearchResults(list: HTMLElement) {
+    const normal = list.querySelector<HTMLElement>('.owc-list-normal')!;
+    const results = list.querySelector<HTMLElement>('.owc-search-results')!;
+    const searching = searchQuery.trim().length >= 2;
+    normal.hidden = searching;
+    results.hidden = !searching;
+    results.replaceChildren();
+    if (!searching) return;
+    if (!searchHits?.length) {
+      const words = searchProblem ? 'Search could not be reached' : searchHits ? 'No chats found' : 'Searching chats';
+      results.append(el('p', 'owc-search-note', words));
+      return;
+    }
+    // One chat found by its name and by what was said in it is listed by what was said (at most three places).
+    const said = new Map<string, number>();
+    for (const hit of searchHits) if (hit.messageId) said.set(hit.threadId, 0);
+    for (const hit of searchHits) {
+      if (!hit.messageId && said.has(hit.threadId)) continue;
+      if (hit.messageId) { const n = said.get(hit.threadId) ?? 0; if (n >= 3) continue; said.set(hit.threadId, n + 1); }
+      const row = el('button', 'owc-opt owc-search-hit');
+      row.type = 'button';
+      row.dataset.act = 'thread';
+      row.dataset.id = hit.threadId;
+      if (hit.messageId) row.dataset.mid = hit.messageId;
+      const words = el('span', 'owc-search-words');
+      const title = el('span', 'owc-search-line');
+      highlightSearch(title, hit.title);
+      words.append(title);
+      if (hit.snippet) {
+        const snippet = el('small', 'owc-search-line');
+        // What was said, without the marks it was written with.
+        highlightSearch(snippet, hit.snippet.replace(/\*\*|`/g, '').replace(/(^|\s)[#>-]+\s/g, '$1').trim());
+        words.append(snippet);
+      }
+      row.append(words);
+      results.append(row);
+    }
+  }
+
+  function setSearchQuery(value: string) {
+    if (searchQuery === value) return;
+    searchQuery = value;
+    searchHits = null;
+    searchProblem = false;
+    window.clearTimeout(searchTimer);
+    searchRequest?.abort();
+    const update = () => {
+      for (const list of [homeList, sideList]) {
+        const field = list.querySelector<HTMLInputElement>('.owc-chat-search');
+        if (!field) continue;
+        if (field.value !== value) field.value = value;
+        renderSearchResults(list);
+      }
+    };
+    update();
+    const query = value.trim();
+    if (query.length < 2) return;
+    const request = new AbortController();
+    searchRequest = request;
+    searchTimer = window.setTimeout(async () => {
+      try {
+        const res = await fetch(`/api/chat/search?q=${encodeURIComponent(query)}`, { signal: request.signal });
+        if (!res.ok) throw new Error(String(res.status));
+        const { hits } = await res.json() as { hits: ChatSearchHit[] };
+        if (request.signal.aborted) return;
+        searchHits = hits;
+      } catch {
+        if (request.signal.aborted) return;
+        searchProblem = true;
+      }
+      update();
+    }, 120);
+  }
+
+  function focusChatSearch(query: string) {
+    if (!split && view !== 'home') show('home');
+    setSearchQuery(query);
+    const focus = () => {
+      if (!open || (!split && view !== 'home') || searchQuery !== query) return;
+      const field = (split ? sideList : homeList).querySelector<HTMLInputElement>('.owc-chat-search');
+      field?.focus();
+      field?.setSelectionRange(query.length, query.length);
+    };
+    if (chat.loaded) focus();
+    else void chat.refresh().then(focus);
+  }
+
   /** The whole list, into the window (when it is narrow) or the column beside the chat (when it is wide). */
   function listInto(wrap: HTMLElement) {
+    let normal = wrap.querySelector<HTMLElement>('.owc-list-normal');
+    if (!normal) {
+      const field = el('input', 'owc-chat-search');
+      field.type = 'text';
+      field.placeholder = 'Search chats';
+      field.setAttribute('aria-label', 'Search chats');
+      field.autocomplete = 'off';
+      field.value = searchQuery;
+      field.addEventListener('input', () => setSearchQuery(field.value));
+      field.addEventListener('keydown', (ev) => {
+        if (ev.key !== 'Escape' || ev.isComposing) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        setSearchQuery('');
+      });
+      const results = el('div', 'owc-search-results');
+      results.setAttribute('aria-live', 'polite');
+      normal = el('div', 'owc-list-normal');
+      wrap.append(field, results, normal);
+      renderSearchResults(wrap);
+    }
+    wrap = normal;
+    wrap.replaceChildren();
     // The Chairman comes first: the master agent, one conversation that needs no project, the one the bar talks to.
     const first = defaultId ? chat.thread(defaultId) : null;
     if (first) {
-      const row = rowFor(first, MASTER_NAME);
+      const row = rowFor(first, chairName());
       row.classList.add('owc-default');
       wrap.append(row);
     } else {
@@ -990,7 +1157,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       row.type = 'button';
       row.dataset.act = 'default';
       row.title = 'The master agent. He needs no project, and the bar talks to him.';
-      row.append(faceFor(null), el('span', 'owc-row-main', MASTER_NAME), el('span', 'owc-row-sub', 'At his desk'));
+      row.append(faceFor(null), el('span', 'owc-row-main', chairName()), el('span', 'owc-row-sub', 'At his desk'));
       wrap.append(row);
     }
     // Work elsewhere that waits for you is never out of sight.
@@ -1001,6 +1168,15 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       inbox.dataset.act = 'inbox';
       wrap.append(inbox);
     }
+    // Projects: their name over them, and the plus that adds one.
+    const top0 = el('div', 'owc-list-head');
+    const plus = el('button', 'owc-plus', '+');
+    plus.type = 'button';
+    plus.dataset.act = 'folders';
+    plus.title = 'Add a project';
+    plus.setAttribute('aria-label', 'Add a project');
+    top0.append(el('span', '', 'Projects'), plus);
+    wrap.append(top0);
     // Each project is a fold: its mark and name, and its chats under it. Shut, its line says how they are doing.
     for (const p of chat.projects) {
       const mine = chat.threads.filter((t) => chat.project(t.projectId).id === p.id && t.id !== defaultId);
@@ -1028,15 +1204,95 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       if (!shut) for (const t of mine) section.append(rowFor(t));
       wrap.append(section);
     }
-    const add = el('button', 'owc-link owc-add', 'Add a project');
-    add.type = 'button';
-    add.dataset.act = 'folders';
-    wrap.append(add);
   }
 
+  // ---------- usage: how much of each plan is used, at the bottom of the list ----------
+  let usage: UsageReport | null = null, usageAt = 0, usageAsked = 0, usageBusy = false, usageFailed = false;
+  let usageShut = localStorage.getItem('ow.chat.usage') === 'shut';
+  const untilText = (iso?: string) => {
+    const left = iso ? Date.parse(iso) - Date.now() : NaN;
+    if (!Number.isFinite(left) || left <= 0) return '';
+    const h = left / 3600_000;
+    return h < 1 ? `resets in ${Math.max(1, Math.round(left / 60_000))} min` : h < 36 ? `resets in ${Math.round(h)} h` : `resets in ${Math.round(h / 24)} days`;
+  };
+  function usageInto(box: HTMLElement) {
+    box.replaceChildren();
+    box.classList.toggle('shut', usageShut);
+    const list = usage?.providers ?? [];
+    const head = el('button', 'owc-usage-head');
+    head.type = 'button';
+    head.dataset.act = 'usage-fold';
+    head.setAttribute('aria-expanded', String(!usageShut));
+    head.title = usageShut ? 'Show how much of each plan is used' : 'Fold this away';
+    head.append(el('b', '', 'Usage'));
+    // Folded, one line still says the most used window of each plan.
+    const most = list.filter((p) => p.windows.length).map((p) => `${p.name} ${Math.max(...p.windows.map((w) => w.usedPercent))}%`).join(' · ');
+    head.append(el('span', 'owc-usage-sum', usageShut ? most || (usageBusy ? 'Checking' : '') : usageBusy ? 'Checking' : ''));
+    box.append(head);
+    if (usageShut) return;
+    const bodyEl = el('div', 'owc-usage-body');
+    if (!list.length) bodyEl.append(el('p', 'owc-usage-note', usageBusy ? 'Checking your plans' : usageFailed ? 'Usage could not be read just now.' : usage ? 'Sign in to Claude or Codex and their plan usage shows here.' : ''));
+    for (const p of list) {
+      const name = el('div', 'owc-usage-prov');
+      name.append(el('b', '', p.name));
+      if (p.plan) name.append(el('small', '', p.plan));
+      bodyEl.append(name);
+      if (!p.windows.length) bodyEl.append(el('p', 'owc-usage-note', p.note === 'Not available' || !p.note ? 'This plan does not report its usage.' : p.note));
+      for (const w of p.windows) {
+        const row = el('div', 'owc-usage-row');
+        const until = untilText(w.resetsAt);
+        row.title = `${w.usedPercent}% of the ${w.label.toLowerCase()} limit used${w.resetsAt ? `. Resets ${new Date(w.resetsAt).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}` : ''}`;
+        row.dataset.tone = w.usedPercent >= 95 ? 'bad' : w.usedPercent >= 80 ? 'warn' : 'ok';
+        const words = el('div', 'owc-usage-words');
+        words.append(el('span', '', until ? `${w.label} · ${until}` : w.label), el('em', '', `${w.usedPercent}%`));
+        const meter = el('i', 'owc-meter');
+        meter.setAttribute('role', 'meter');
+        meter.setAttribute('aria-valuemin', '0'); meter.setAttribute('aria-valuemax', '100'); meter.setAttribute('aria-valuenow', String(w.usedPercent));
+        meter.setAttribute('aria-label', `${p.name} ${w.label}`);
+        const fill = el('i', '');
+        fill.style.width = `${Math.max(2, w.usedPercent)}%`;
+        meter.append(fill);
+        row.append(words, meter);
+        bodyEl.append(row);
+      }
+    }
+    if (usage) {
+      const footEl = el('p', 'owc-usage-foot');
+      const mins = Math.round((Date.now() - usageAt) / 60_000);
+      const again = el('button', 'owc-link', usageBusy ? 'Checking' : 'Refresh');
+      again.type = 'button';
+      again.dataset.act = 'usage-refresh';
+      again.disabled = usageBusy;
+      footEl.append(el('span', '', mins < 1 ? 'Checked just now' : `Checked ${mins} min ago`), again);
+      bodyEl.append(footEl);
+    }
+    box.append(bodyEl);
+  }
+  const drawUsage = () => root.querySelectorAll<HTMLElement>('.owc-usage').forEach(usageInto);
+  /** Ask the server how the plans stand: a cached answer is fine, unless `fresh` (a turn just ended, or Refresh). */
+  async function loadUsage(fresh = false) {
+    if (usageBusy || (!fresh && usage && Date.now() - usageAt < 5 * 60_000)) return;
+    usageBusy = true;
+    usageAsked = Date.now();
+    drawUsage();
+    try {
+      const res = await fetch(`/api/usage${fresh ? '?refresh=1' : ''}`);
+      if (!res.ok) throw new Error(String(res.status));
+      usage = (await res.json()) as UsageReport;
+      usageAt = Date.now();
+      usageFailed = false;
+    } catch { usageFailed = true; }
+    usageBusy = false;
+    drawUsage();
+  }
+  // While the window is open the numbers stay fresh, and the "checked" line keeps the time.
+  setInterval(() => { if (open && !away()) { void loadUsage(); drawUsage(); } }, 60_000);
+
   function renderHome() {
-    body.replaceChildren();
-    const wrap = el('div', 'owc-home');
+    if (homeWrap.parentElement !== body) body.replaceChildren(homeWrap);
+    // Keep the list mounted while rebuilding the content around it, so typing keeps its caret.
+    for (const child of [...homeWrap.children]) if (child !== homeList) child.remove();
+    const wrap = document.createDocumentFragment();
     if (chat.problem && !chat.loaded) {
       wrap.append(el('p', 'owc-quiet', `The chat could not be reached. ${chat.problem}`));
       const again = el('button', 'owc-link', 'Try again');
@@ -1066,18 +1322,24 @@ export function installChatDock(hooks: DockHooks): ChatDock {
           starters(empty);
           wrap.append(empty);
         }
-        listInto(wrap);
+        if (homeList.parentElement !== homeWrap) homeWrap.append(homeList);
+        listInto(homeList);
+        const used = el('section', 'owc-usage');
+        used.setAttribute('aria-label', 'How much of each plan is used');
+        usageInto(used);
+        homeWrap.append(used);
       }
     }
-    body.append(wrap);
+    homeList.hidden = split || !chat.loaded;
+    homeWrap.prepend(wrap);
   }
   /** The list beside the open chat, in a window wide enough for both. */
   function renderSide() {
     if (!split) return;
-    const y = side.scrollTop;
-    side.replaceChildren();
-    if (chat.loaded) listInto(side);
-    side.scrollTop = y;
+    const y = sideList.scrollTop;
+    if (chat.loaded) listInto(sideList);
+    sideList.scrollTop = y;
+    drawUsage();
   }
 
   // ---------- customize: how the window looks ----------
@@ -1248,7 +1510,11 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       copy.type = 'button';
       copy.dataset.act = 'copy-reply';
       copy.dataset.mid = m.id;
-      art.append(copy);
+      const under = el('div', 'owc-reply-foot');
+      under.append(copy);
+      const took = tookText(m.usage);
+      if (took) { const words = el('span', 'owc-took', took.text); words.title = took.title; under.append(words); }
+      art.append(under);
     }
     return art;
   }
@@ -1274,6 +1540,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
   const toEnd = () => { body.scrollTop = body.scrollHeight; };
 
   function renderThread() {
+    const naming = !!tour?.typing;
     body.replaceChildren();
     const list = el('div', 'owc-msgs');
     const t = current();
@@ -1285,10 +1552,13 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       dot.dataset.s = 'working';
       live.append(dot, el('span', 'owc-live-text', 'Waking an agent'));
       list.append(live);
+    } else if (!threadId && tour) {
+      // He is showing you around, or asking for his name.
+      list.append(tour.el);
     } else if (!threadId) {
       // The Chairman before his first message.
       const empty = el('div', 'owc-empty');
-      empty.append(el('h3', '', 'The Chairman'), el('p', '', 'The master agent. He needs no project, knows what every other chat is doing, and hears what you type into the small bar.'));
+      empty.append(el('h3', '', TheChair()), el('p', '', 'The master agent. He needs no project, knows what every other chat is doing, and hears what you type into the small bar.'));
       for (const text of STARTERS) { const b = el('button', 'owc-starter', text); b.type = 'button'; b.dataset.act = 'starter'; empty.append(b); }
       list.append(empty);
     } else if (!msgs) {
@@ -1299,7 +1569,38 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       if (sending) list.append(bubble(sending, true));
     }
     body.append(list);
+    if (naming) tour?.focus();
     toEnd();
+  }
+
+  // ---------- his tour at the first launch ----------
+  /** The tour has the page: the box you type in waits until his last question is answered. */
+  const touring = () => !!tour && !tour.done && view === 'thread' && !threadId && asDefault;
+  function beginTour(only: 'all' | 'name' = 'all') {
+    tour = startTour({
+      face: () => faceFor(null),
+      keys: () => (phone() ? null : hooks.tourKeys?.() ?? null),
+      name: () => givenChairName(),
+      moved: () => { renderHead(); renderTools(); requestAnimationFrame(toEnd); },
+      named: (name, toured) => {
+        void chat.saveChair({ name, welcomed: true, how: only === 'name' ? undefined : toured ? 'tour' : 'skipped' }).catch((e: Error) => { problem = e.message; renderTools(); });
+        render();
+        if (open && !foot.hidden) input.focus({ preventScroll: true });
+      },
+    }, only);
+    if (!open) {
+      // He pops up as a window over the city, whatever the window was last time (that is kept for next time).
+      const was = lastMode;
+      setMode('win', false);
+      lastMode = was;
+    }
+    show('thread', null, true);
+    tour.focus();
+  }
+  function maybeTour() {
+    if (!tourAsked || tour || !chat.loaded || chat.welcomed || starting || barStarting) return;
+    tourAsked = false;
+    beginTour();
   }
 
   /** Redraw one reply in place (a step started or finished, the reply ended). */
@@ -1389,7 +1690,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       b.setAttribute('aria-haspopup', 'listbox');
       return b;
     };
-    const hidden = view === 'folders' || view === 'rules' || view === 'custom';
+    const hidden = view === 'folders' || view === 'rules' || view === 'custom' || touring();
     foot.hidden = hidden;
     if (hidden) return;
     const picks = el('div', 'owc-picks');
@@ -1427,6 +1728,174 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     grow();
   }
 
+  function composerProject() {
+    const t = view === 'thread' ? current() : null;
+    return chat.project(t ? t.projectId : view === 'thread' && asDefault ? 'general' : projectId);
+  }
+
+  function setComposerMode(next: ChatMode) {
+    const t = view === 'thread' ? current() : null;
+    if (t) void chat.patch(t.id, { mode: next }).then(renderTools, () => null);
+    else draftMode = next;
+    remember();
+    setPop(null);
+    renderTools();
+    input.focus();
+  }
+
+  function toggleUsage() {
+    usageShut = !usageShut;
+    try { localStorage.setItem('ow.chat.usage', usageShut ? 'shut' : 'open'); } catch { /* private mode */ }
+    drawUsage();
+  }
+
+  function newChat(pid: string) {
+    projectId = pid;
+    show('home');
+  }
+
+  function composerCommands() {
+    return [
+      { name: 'new', description: 'New chat in this project', run: () => newChat(composerProject().id) },
+      mode === 'full'
+        ? { name: 'window', description: 'Back to a window', run: () => setMode('win') }
+        : { name: 'full', description: 'Chat over the whole screen', run: () => setMode('full') },
+      { name: 'plan', description: 'Plan first, change nothing', run: () => setComposerMode('plan') },
+      { name: 'work', description: 'Switch back to work mode', run: () => setComposerMode('work') },
+      { name: 'model', description: 'Choose the model', run: () => setPop('model') },
+      { name: 'project', description: 'Add a project', run: () => show('folders') },
+      { name: 'usage', description: 'Check plan usage now', run: () => { if (usageShut) toggleUsage(); void loadUsage(true); } },
+      { name: 'search', description: 'Search every chat', run: () => focusChatSearch('') },
+    ];
+  }
+
+  function clearComposerMenu() {
+    window.clearTimeout(composerMenu?.timer);
+    composerMenu?.request?.abort();
+    composerMenu = null;
+  }
+
+  function replaceComposerText(text: string, start: number, end: number) {
+    if (pop === 'composer') setPop(null);
+    input.setRangeText(text, start, end, 'end');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+
+  function slashSearchQuery() {
+    return /^\/search[ \t]+([\s\S]*)$/i.exec(input.value)?.[1];
+  }
+
+  function updateComposerMenu() {
+    if (!open || foot.hidden || document.activeElement !== input || (pop && pop !== 'composer')) return;
+    const cursor = input.selectionStart;
+    const value = input.value;
+    const collapsed = cursor === input.selectionEnd;
+    const slash = collapsed ? matchSlash(value, cursor) : null;
+    const mention = collapsed && !slash ? /(?:^|\s)@([^\s@]*)$/.exec(value.slice(0, cursor)) : null;
+    const project = composerProject();
+    const key = slash || mention ? JSON.stringify([draftKey(), project.id, mode, value, cursor]) : '';
+    if (composerMenu?.key === key) return;
+    if (!key || dismissedTrigger === key) {
+      if (!key) dismissedTrigger = '';
+      if (pop === 'composer') setPop(null);
+      return;
+    }
+    dismissedTrigger = '';
+    clearComposerMenu();
+    const menu: ComposerMenu = { key, kind: slash ? 'commands' : 'files', rows: [], at: 0 };
+    composerMenu = menu;
+    pop = 'composer';
+    if (slash) {
+      const end = cursor + (/^[a-z]*/i.exec(value.slice(cursor))?.[0].length ?? 0);
+      menu.rows = rankCommands(slash.query, composerCommands()).map((command) => ({
+        label: `/${command.name}`, detail: command.description,
+        apply: () => {
+          const query = command.name === 'search' ? slashSearchQuery() : undefined;
+          replaceComposerText('', 0, query === undefined ? end : value.length);
+          if (query === undefined) command.run();
+          else focusChatSearch(query);
+        },
+      }));
+      if (!menu.rows.length) menu.note = 'No matching command';
+    } else if (!project.dir) menu.note = 'This chat has no project folder';
+    else {
+      const query = mention![1];
+      const start = cursor - query.length - 1;
+      const end = cursor + (/^\S*/.exec(value.slice(cursor))?.[0].length ?? 0);
+      const request = new AbortController();
+      menu.request = request;
+      menu.note = 'Finding files';
+      menu.timer = window.setTimeout(async () => {
+        try {
+          const res = await fetch(`/api/chat/projects/${encodeURIComponent(project.id)}/files?q=${encodeURIComponent(query)}`, { signal: request.signal });
+          if (!res.ok) throw new Error(String(res.status));
+          const { files } = await res.json() as { files: string[] };
+          if (composerMenu !== menu) return;
+          menu.rows = files.map((path) => {
+            const slashAt = path.lastIndexOf('/');
+            return {
+              label: path.slice(slashAt + 1), detail: slashAt < 0 ? undefined : path.slice(0, slashAt),
+              apply: () => replaceComposerText(`${path} `, start, end + (value[end] === ' ' ? 1 : 0)),
+            };
+          });
+          menu.note = menu.rows.length ? undefined : 'No file by that name';
+        } catch {
+          if (composerMenu !== menu) return;
+          menu.note = 'Files could not be reached';
+        }
+        menu.request = undefined;
+        renderPop();
+      }, 120);
+    }
+    popEl.scrollTop = 0;
+    renderPop();
+  }
+
+  function pickComposerOption(index: number) {
+    const menu = composerMenu;
+    updateComposerMenu();
+    if (composerMenu === menu) menu?.rows[index]?.apply();
+  }
+
+  function composerMenuKey(ev: KeyboardEvent): boolean {
+    updateComposerMenu();
+    const menu = composerMenu;
+    if (menu && ev.key === 'Escape') {
+      ev.preventDefault();
+      ev.stopPropagation();
+      dismissedTrigger = menu.key;
+      setPop(null);
+      return true;
+    }
+    if (menu?.rows.length && (ev.key === 'ArrowDown' || ev.key === 'ArrowUp')) {
+      ev.preventDefault();
+      const len = menu.rows.length;
+      menu.at = (menu.at + (ev.key === 'ArrowDown' ? 1 : len - 1)) % len;
+      renderPop();
+      popEl.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+      return true;
+    }
+    if (!ev.shiftKey && (ev.key === 'Enter' || ev.key === 'Tab')) {
+      const query = slashSearchQuery();
+      if (query !== undefined && (!pop || pop === 'composer')) {
+        ev.preventDefault();
+        replaceComposerText('', 0, input.value.length);
+        focusChatSearch(query);
+        return true;
+      }
+      if (menu?.rows.length) {
+        ev.preventDefault();
+        pickComposerOption(menu.at);
+        return true;
+      }
+      if (menu?.request && ev.key === 'Enter') {
+        ev.preventDefault();
+        return true;
+      }
+    }
+    return false;
+  }
+
   // ---------- small menus ----------
   function option(text: string, act: string, data: Record<string, string>, checked: boolean, sub?: string) {
     const b = el('button', 'owc-opt');
@@ -1443,15 +1912,38 @@ export function installChatDock(hooks: DockHooks): ChatDock {
   }
 
   function renderPop() {
+    const menu = pop === 'composer' ? composerMenu : null;
     popEl.hidden = !pop;
     popEl.replaceChildren();
     const top = pop === 'more' || pop === 'menu' || pop === 'delete';
-    popEl.className = `owc-pop${top ? ' top' : ''}`;
+    popEl.className = `owc-pop${top ? ' top' : ''}${menu ? ' owc-completions' : ''}`;
+    input.removeAttribute('aria-controls');
+    input.removeAttribute('aria-activedescendant');
     // The window is only as tall as what is in it: a menu gets the room it needs while it is open.
     panel.dataset.pop = pop ? (top ? 'top' : 'low') : '';
     if (!pop) return;
     const t = view === 'thread' ? current() : null;
-    if (pop === 'model') {
+    if (menu) {
+      if (menu.note) {
+        const note = el('p', 'owc-completion-note', menu.note);
+        note.setAttribute('role', 'status');
+        popEl.append(note);
+      } else {
+        const list = el('div', `owc-completion-list ${menu.kind}`);
+        list.id = 'owc-composer-choices';
+        list.setAttribute('role', 'listbox');
+        list.setAttribute('aria-label', menu.kind === 'commands' ? 'Commands' : 'Project files');
+        menu.rows.forEach(({ label, detail }, i) => {
+          const row = option(label, 'composer-option', { index: String(i) }, i === menu.at, detail);
+          row.id = `owc-composer-choice-${i}`;
+          row.tabIndex = -1;
+          list.append(row);
+        });
+        popEl.append(list);
+        input.setAttribute('aria-controls', list.id);
+        input.setAttribute('aria-activedescendant', `owc-composer-choice-${menu.at}`);
+      }
+    } else if (pop === 'model') {
       if (!chat.models.length) popEl.append(el('p', 'owc-quiet', chat.setupHint ?? 'No model is connected yet.'));
       const picked = pickedModel();
       const chosen = picked?.id;
@@ -1527,13 +2019,15 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       // With something waiting the inbox is at the top of the list already.
       if (hooks.openInbox && !waiting) popEl.append(option('Inbox', 'inbox', {}, false));
       if (hooks.showResidents) popEl.append(option('Residents', 'residents', {}, false));
+      popEl.append(option('Take the tour', 'tour', {}, false, `${TheChair()} shows you around`), option(`Rename ${theChair()}`, 'chair-name', {}, false));
       popEl.append(option('Settings', 'all-settings', {}, false));
     } else if (pop === 'more') {
       const chair = !!t && t.id === defaultId;
-      if (chair && hooks.visitMaster) popEl.append(option('Visit the Chairman', 'visit-master', {}, false, 'Stand before his desk'));
+      if (chair && hooks.visitMaster) popEl.append(option(`Visit ${theChair()}`, 'visit-master', {}, false, 'Stand before his desk'));
       else if (hooks.watch) popEl.append(option('Watch in the city', 'watch', {}, false));
       // The Chairman's chat is the one the bar talks to: any chat can take that place, and it can be started over.
-      popEl.append(option('Rename', 'rename', {}, false), chair ? option('Start over with the Chairman', 'fresh-default', {}, false, 'This chat stays in the list') : option('Make this the Chairman\'s chat', 'make-default', {}, false, 'The bar talks to it'));
+      popEl.append(option('Rename', 'rename', {}, false), chair ? option(`Start over with ${theChair()}`, 'fresh-default', {}, false, 'This chat stays in the list') : option(`Make this ${theChairs()} chat`, 'make-default', {}, false, 'The bar talks to it'));
+      if (chair) popEl.append(option(`Rename ${theChair()}`, 'chair-name', {}, false, 'What you call him'), option('Take the tour', 'tour', {}, false, 'He shows you around'));
       popEl.append(option('Instructions', 'rules', {}, false), option('Customize', 'custom', {}, false), option('Delete chat', 'delete', {}, false));
     } else if (pop === 'delete') {
       popEl.append(el('p', 'owc-quiet', 'Delete this chat for good? The project folder is not touched.'));
@@ -1544,7 +2038,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     if (!popEl.classList.contains('top')) popEl.style.bottom = `${foot.offsetHeight + 6}px`;
     else popEl.style.bottom = '';
   }
-  const setPop = (next: Pop) => { pop = pop === next ? null : next; modelFilter = ''; renderPop(); };
+  const setPop = (next: Pop) => { clearComposerMenu(); pop = pop === next ? null : next; modelFilter = ''; renderPop(); };
 
   // ---------- putting it together ----------
   function renderBody() {
@@ -1566,17 +2060,25 @@ export function installChatDock(hooks: DockHooks): ChatDock {
   }
 
   /** Go to a page of the window. `fresh`: a thread page with no thread yet is the Chairman's chat about to start. */
-  function show(next: View, id: string | null = threadId, fresh = false) {
+  function show(next: View, id: string | null = threadId, fresh = false, messageId?: string) {
     drafts.set(draftKey(), input.value);
     view = next;
     asDefault = next === 'thread' && !id && fresh;
+    // His tour is over (or it was only his name, asked again): leaving his page puts it away. The first tour waits for you.
+    if (tour && !asDefault && (tour.done || chat.welcomed)) tour = null;
+    clearComposerMenu();
+    dismissedTrigger = '';
     pop = null;
     renaming = false;
     problem = null;
     sending = null;
+    const jump = () => {
+      if (!messageId || view !== 'thread' || threadId !== id) return;
+      body.querySelector(`article.owc-msg[data-mid="${CSS.escape(messageId)}"]`)?.scrollIntoView({ block: 'center', behavior: 'instant' });
+    };
     if (next === 'thread') {
       threadId = id;
-      if (id && !chat.messages(id)) void chat.read(id).catch((e: Error) => { problem = e.message; renderTools(); });
+      if (id && !chat.messages(id)) void chat.read(id).then(jump, (e: Error) => { problem = e.message; renderTools(); });
       const t = current();
       if (t?.unread && t.status !== 'running') void chat.patch(t.id, { read: true }).catch(() => null);
     }
@@ -1588,7 +2090,8 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     remember();
     render();
     loadDraft();
-    if (open && next !== 'folders' && next !== 'rules' && next !== 'custom') input.focus({ preventScroll: true });
+    if (open && next !== 'folders' && next !== 'rules' && next !== 'custom' && !touring()) input.focus({ preventScroll: true });
+    jump();
   }
 
   /** Put the window away as the bar, open it as a window, or open it over the whole screen. */
@@ -1606,7 +2109,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     slot.hidden = open;
     panel.hidden = !open;
     // The window has the whole chat in it: what was open under the bar steps away for it.
-    if (open) { finding = null; renderFind(); renderPeek(); }
+    if (open) { finding = null; renderFind(); renderPeek(); void loadUsage(); }
     place();
     measure();
     remember();
@@ -1626,6 +2129,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       if (focus && !foot.hidden) input.focus({ preventScroll: true });
     } else {
       drafts.set(draftKey(), input.value);
+      clearComposerMenu();
       pop = null;
       input.blur();
       renderBar();
@@ -1728,6 +2232,14 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     problem = null;
     const model = pickedModel();
     if (!model) { problem = chat.setupHint ?? 'No model is connected yet. Add one in Settings.'; renderTools(); return; }
+    if (tour && view === 'thread' && !threadId && asDefault) {
+      // Written under his tour: it goes to his chat (the one he had, when he had one). Said to him before the
+      // tour was over (aloud: the box is away until then), it is passed up.
+      if (!tour.done && !chat.welcomed) void chat.saveChair({ welcomed: true, how: 'skipped' }).catch(() => null);
+      tour = null;
+      const his = defaultId ? chat.thread(defaultId) : null;
+      if (his) { threadId = his.id; asDefault = false; if (!chat.messages(his.id)) void chat.read(his.id).catch(() => null); }
+    }
     if (view === 'thread' && threadId) {
       const t = current();
       if (!t) return;
@@ -1792,7 +2304,10 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     // Anywhere in the box is the box.
     if (!hit && target.closest('.owc-compose')) input.focus({ preventScroll: true });
     if (!hit && target.closest('.owc-bar')) quick.focus({ preventScroll: true });
-    if (!hit) { if (pop && !target.closest('.owc-pop')) setPop(null); return; }
+    if (!hit) {
+      if (pop && !target.closest('.owc-pop') && !(pop === 'composer' && target.closest('.owc-compose'))) setPop(null);
+      return;
+    }
     const t = current();
     switch (hit.dataset.act) {
       case 'list': setOpen(true); show('home'); break;
@@ -1819,6 +2334,8 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       case 'peek-close': closePeek(); quick.focus({ preventScroll: true }); break;
       case 'close': case 'min': setOpen(false); break;
       case 'full': setMode(mode === 'full' ? 'win' : 'full'); break;
+      case 'usage-fold': toggleUsage(); break;
+      case 'usage-refresh': void loadUsage(true); break;
       case 'default': show('thread', null, true); break;
       case 'fold': {
         const id = hit.dataset.pid!;
@@ -1841,8 +2358,11 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       case 'all-settings': if (pop) setPop(null); hooks.openSettings?.(); break;
       case 'inbox': if (pop) setPop(null); hooks.openInbox?.(); break;
       case 'residents': if (pop) setPop(null); hooks.showResidents?.(); break;
-      case 'thread': show('thread', hit.dataset.id!); break;
-      case 'new': projectId = hit.dataset.pid!; show('home'); break;
+      // His tour is not over: his line in the list goes back to it.
+      case 'thread': if (tour && !tour.done && hit.dataset.id === defaultId && !hit.dataset.mid) show('thread', null, true); else show('thread', hit.dataset.id!, false, hit.dataset.mid); break;
+      case 'tour': pop = null; beginTour(); break;
+      case 'chair-name': pop = null; beginTour('name'); break;
+      case 'new': newChat(hit.dataset.pid!); break;
       case 'starter': input.value = hit.textContent ?? ''; grow(); input.focus(); break;
       case 'folders': show('folders'); break;
       case 'add-folder': void addFolder(hit.dataset.dir!); break;
@@ -1854,6 +2374,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       case 'more': setPop('more'); break;
       case 'menu': setPop('menu'); break;
       case 'pop-close': setPop(null); break;
+      case 'composer-option': pickComposerOption(Number(hit.dataset.index)); break;
       case 'set-model': {
         const id = hit.dataset.id!;
         // A model comes with the settings you last gave it.
@@ -1868,14 +2389,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       }
       case 'set-effort': setOptions({ ...pickedOptions(), effort: hit.dataset.v! }); break;
       case 'set-fast': { const next = { ...pickedOptions() }; if (next.fast) delete next.fast; else next.fast = true; setOptions(next); break; }
-      case 'set-mode':
-        if (view === 'thread' && t) void chat.patch(t.id, { mode: hit.dataset.v as ChatMode }).then(renderTools, () => null);
-        else draftMode = hit.dataset.v as ChatMode;
-        remember();
-        setPop(null);
-        renderTools();
-        input.focus();
-        break;
+      case 'set-mode': setComposerMode(hit.dataset.v as ChatMode); break;
       case 'rules': rulesProject = view === 'thread' && t ? t.projectId : projectId; show('rules'); break;
       case 'unqueue': if (t) void chat.unqueue(t.id, hit.dataset.qid!).catch(() => null); break;
       case 'copy-reply': {
@@ -1957,15 +2471,23 @@ export function installChatDock(hooks: DockHooks): ChatDock {
   });
 
   // ---------- keys ----------
-  input.addEventListener('input', () => {
+  input.addEventListener('input', (ev) => {
     grow();
     if (problem) problem = null;
     // While an agent works the button follows the box: Stop when it is empty, Queue once there are words.
     const want = current()?.status === 'running' && view === 'thread' ? (input.value.trim() ? 'queue' : 'run') : 'idle';
     if (problemEl.textContent || tools.dataset.state !== want) renderTools();
+    if (!(ev as InputEvent).isComposing) updateComposerMenu();
+  });
+  input.addEventListener('selectionchange', updateComposerMenu);
+  input.addEventListener('compositionend', updateComposerMenu);
+  input.addEventListener('blur', () => { if (pop === 'composer') setPop(null); });
+  popEl.addEventListener('pointerdown', (ev) => {
+    if (pop === 'composer' && (ev.target as HTMLElement).closest('[data-act="composer-option"]')) ev.preventDefault();
   });
   input.addEventListener('keydown', (ev) => {
-    if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); void send(); }
+    if (ev.isComposing || composerMenuKey(ev)) return;
+    if (ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); void send(); }
   });
   quick.addEventListener('keydown', (ev) => {
     if (ev.isComposing) return;
@@ -2130,6 +2652,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       render();
       return;
     }
+    if (e.kind === 'state') maybeTour();
     renderBar();
     if (!open) {
       // The window is away: only what is open under the bar follows the news.
@@ -2140,6 +2663,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     }
     if (e.kind === 'state') { if (view === 'rules') { renderBar(); return; } render(); return; }
     if (e.kind === 'thread') {
+      if (e.was?.status === 'running' && chat.thread(e.id)?.status !== 'running' && Date.now() - usageAsked > 90_000) void loadUsage(true);
       renderSide();
       if (view === 'home') { const y = body.scrollTop; renderHome(); body.scrollTop = y; return; }
       if (view !== 'thread' || e.id !== threadId) return;
@@ -2212,8 +2736,9 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     openMaster() {
       const first = defaultId ? chat.thread(defaultId) : null;
       setOpen(true);
-      if (first) show('thread', first.id); else show('thread', null, true);
+      if (first && !(tour && !tour.done)) show('thread', first.id); else show('thread', null, true);
     },
+    welcome() { tourAsked = true; maybeTour(); },
     tellMaster: (text) => tell(text.trim()),
     hear(text, chairman) {
       const words = text.trim();

@@ -698,6 +698,8 @@ export interface CityTranscriptEntry {
 
 // ---------- City chat: OpenWorld's own conversations, with any model, saved on this computer ----------
 // GET    /api/chat                         -> ChatState
+// GET    /api/chat/search?q=               -> {hits: ChatSearchHit[]}
+// GET    /api/chat/projects/:id/files?q=   -> {files: string[]}
 // GET    /api/chat/threads/:id             -> ChatThread
 // POST   /api/chat/threads {projectId, model?, access?, mode?, options?, text}  -> ChatThread   (starts the first turn)
 // POST   /api/chat/threads/:id/messages {text, model?, access?, mode?, options?} -> ChatThreadInfo
@@ -779,7 +781,12 @@ export interface ChatMessage {
   model?: string;
   error?: string;
   stopped?: boolean;
+  /** Assistant messages: what the turn took, as far as its engine said. */
+  usage?: ChatTurnUsage;
 }
+
+/** What one turn took: how long, and the tokens and dollars its engine reported (a plan may already cover the dollars). */
+export interface ChatTurnUsage { ms?: number; inputTokens?: number; outputTokens?: number; costUsd?: number }
 
 export type ChatStatus = 'idle' | 'running' | 'error';
 
@@ -814,6 +821,14 @@ export interface ChatThread extends ChatThreadInfo {
   messages: ChatMessage[];
 }
 
+export interface ChatSearchHit {
+  threadId: string;
+  title: string;
+  messageId?: string;
+  role?: ChatMessage['role'];
+  snippet?: string;
+}
+
 export interface ChatState {
   projects: ChatProject[];
   threads: ChatThreadInfo[];
@@ -824,4 +839,12 @@ export interface ChatState {
   setupHint: string | null;
   /** What every agent is told, in every chat (your own standing instructions). */
   instructions: string;
+  /** The name you gave the Chairman ('' until he has one: he is "the Chairman"). */
+  chairName: string;
+  /** The Chairman has shown you around: his tour at the first launch is over, or was passed up. */
+  welcomed: boolean;
 }
+
+export interface UsageWindow { label: string; usedPercent: number; resetsAt?: string; windowMins?: number }
+export interface ProviderUsage { provider: 'claude' | 'codex' | 'grok' | 'opencode'; name: string; plan?: string; windows: UsageWindow[]; checkedAt: string; note?: string }
+export interface UsageReport { providers: ProviderUsage[] }

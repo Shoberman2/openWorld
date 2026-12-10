@@ -1,6 +1,7 @@
 // Voice: press Speak, say it, and the city does it. A sentence the city knows (the view, the time, the weather,
 // a place to go, a window to open) is done at once. Anything else goes to the Chairman, and his answer is read
 // aloud. Hearing happens on this computer (voice/worker.ts); speaking uses the system's own voice.
+import { theChair } from '../chat/chairName.ts';
 import { prefs } from '../prefs.ts';
 import { EXAMPLES, isNothing, understand, type Intent, type Known } from './commands.ts';
 import { Ear, micProblem, type Take } from './ear.ts';
@@ -274,7 +275,7 @@ export class Voice {
     if (intent?.do === 'deaf') { this.h.note('Stopped listening.'); this.end(); return; }
     if (intent?.do === 'quiet') { this.hush(); return; }
     if (intent?.do === 'help') {
-      this.h.note(`<b>Try saying</b> ${EXAMPLES.map(esc).join(' · ')}${this.h.ask ? ' · or ask the Chairman anything' : ''}`, 12000);
+      this.h.note(`<b>Try saying</b> ${EXAMPLES.map(esc).join(' · ')}${this.h.ask ? ` · or ask ${esc(theChair())} anything` : ''}`, 12000);
       this.say(`Try: ${EXAMPLES.slice(0, 3).join('. ')}.${this.h.ask ? ' Or ask me anything.' : ''}`);
       return;
     }

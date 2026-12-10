@@ -12,16 +12,14 @@ import { basename, isAbsolute, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import type { ChildProcess } from 'node:child_process';
 import type { Express, Request, Response } from 'express';
-import type {
-  ChatAccess, ChatEngineId, ChatFolder, ChatMessage, ChatMode, ChatModelOption, ChatModelSetting, ChatOptions, ChatPart, ChatProject,
-  ChatState, ChatThread, ChatThreadInfo, ServerMsg,
-} from '../shared/types.ts';
+import type { ChatAccess, ChatEngineId, ChatFolder, ChatMessage, ChatMode, ChatModelOption, ChatModelSetting, ChatOptions, ChatPart, ChatProject, ChatState, ChatThread, ChatThreadInfo, ServerMsg, ChatTurnUsage } from '../shared/types.ts';
 import { subject } from '../shared/subject.ts';
 import { HOME, logEvent, readJson, run, spawnProc, writeJson } from './config.ts';
 import { loopback } from './guard.ts';
 import { keyFor, keyedChatModels, providerStatuses, runner, runnerEnv } from './providers/index.ts';
 import { compatConfig } from './providers/compat.ts';
 import type { ParsedEvent } from './providers/common.ts';
+import { projectFiles, searchChats } from './chat-search.ts';
 
 const ROOT = join(HOME, 'chat');
 const THREADS = join(ROOT, 'threads');
@@ -89,14 +87,43 @@ interface Turn {
   timer: NodeJS.Timeout | null;
   /** This turn is the Chairman's: he is briefed on the rest of the city. */
   chair?: boolean;
+  /** When it started, and what its engine has said it took so far. */
+  began: number;
+  usage?: ChatTurnUsage;
+}
+
+/** What a line of an engine's output says the turn took: tokens in and out, and dollars. Null for every other line. */
+function usageOf(engine: string, msg: any): ChatTurnUsage | null {
+  const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : undefined);
+  const sum = (...v: unknown[]) => { let n = 0; for (const x of v) n += num(x) ?? 0; return n || undefined; };
+  let got: ChatTurnUsage | null = null;
+  if (engine === 'claude' && msg?.type === 'result') {
+    const u = msg.usage ?? {};
+    got = { inputTokens: sum(u.input_tokens, u.cache_read_input_tokens, u.cache_creation_input_tokens), outputTokens: num(u.output_tokens), costUsd: num(msg.total_cost_usd) };
+  } else if (engine === 'codex' && msg?.type === 'turn.completed') {
+    const u = msg.usage ?? {};
+    got = { inputTokens: num(u.input_tokens), outputTokens: num(u.output_tokens) };
+  } else if (engine === 'grok' && msg?.type === 'end') {
+    got = { costUsd: num(msg.total_cost_usd ?? msg.data?.total_cost_usd) };
+  } else if (engine === 'gemini' && msg?.type === 'result') {
+    const u = msg.stats ?? msg.usage ?? {};
+    got = { inputTokens: num(u.input_tokens ?? u.inputTokens), outputTokens: num(u.output_tokens ?? u.outputTokens) };
+  }
+  if (!got) return null;
+  for (const k of Object.keys(got) as (keyof ChatTurnUsage)[]) if (got[k] === undefined) delete got[k];
+  return Object.keys(got).length ? got : null;
 }
 
 const threads = new Map<string, Stored>();
 const turns = new Map<string, Turn>();
 let projects: ChatProject[] = readJson<ChatProject[]>(PROJECTS, []).filter((p) => p && typeof p.id === 'string' && typeof p.dir === 'string');
 /** Your standing instructions for every chat. */
-const settings = { instructions: '', ...readJson<{ instructions?: string }>(SETTINGS, {}) };
+const settings = { instructions: '', chairName: '', welcomed: false, ...readJson<{ instructions?: string; chairName?: string; welcomed?: boolean }>(SETTINGS, {}) };
 if (typeof settings.instructions !== 'string') settings.instructions = '';
+/** A name for the Chairman: one short line of plain words (it is shown on the page and told to the model). */
+const chairNameOf = (said: unknown) => (typeof said === 'string' ? said : '').replace(/[\u0000-\u001f\u007f<>`"\\]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 24).trim();
+settings.chairName = chairNameOf(settings.chairName);
+settings.welcomed = settings.welcomed === true;
 /** What waits behind each working agent (the thread itself only carries the words, for the page). */
 const queues = new Map<string, Waiting[]>();
 let broadcast: (msg: ServerMsg) => void = () => {};
@@ -336,6 +363,7 @@ function finishTurn(turn: Turn, error?: string) {
   if (turn.stopped) turn.message.stopped = true;
   else if (error) turn.message.error = error.slice(0, 600);
   else if (!textOf(turn.message) && !turn.message.parts.length) turn.message.error = 'The model finished without saying anything.';
+  turn.message.usage = { ...turn.usage, ms: Math.max(0, Date.now() - turn.began) };
   broadcast({ type: 'chat:message', threadId: t.id, message: turn.message });
   const said = textOf(turn.message);
   touch(t, {
@@ -463,7 +491,8 @@ function briefing(self: Stored) {
       lines.push(`  - "${t.title}": ${state}${t.preview ? `. Latest: ${t.preview.replace(/\s+/g, ' ').slice(0, 140)}` : ''}`);
     }
   }
-  return `${CHAIR}\n\nThe city right now:\n${lines.join('\n') || 'No other chats yet.'}`;
+  const named = settings.chairName ? ` The user has named you ${settings.chairName}: that is your name here, and you answer to it.` : '';
+  return `${CHAIR}${named}\n\nThe city right now:\n${lines.join('\n') || 'No other chats yet.'}`;
 }
 
 /** Everything an agent in this project is told besides the message itself (`chair`: the Chairman's own chat, with his briefing). */
@@ -525,6 +554,8 @@ function runCli(turn: Turn, engine: CliEngine, model: string, prompt: string, pr
       }
       if (msg.type === 'result' && msg.is_error) lastError = String(msg.result ?? '');
     }
+    const took = usageOf(engine, msg);
+    if (took) turn.usage = { ...turn.usage, ...took };
     if (engine === 'grok') {
       if (msg.type === 'text' && typeof msg.data === 'string') { streamed += msg.data; appendText(turn, msg.data); }
       else if (msg.type === 'thought' && t.lastAction !== 'Thinking') touch(t, { lastAction: 'Thinking' });
@@ -655,7 +686,7 @@ function runFake(turn: Turn, prompt: string, label: string) {
   let i = 0;
   const next = () => {
     if (turn.stopped) { finishTurn(turn); return; }
-    if (i >= steps.length) { finishTurn(turn); return; }
+    if (i >= steps.length) { turn.usage = { inputTokens: 12400 + prompt.length * 7, outputTokens: 310, costUsd: 0.0421 }; finishTurn(turn); return; }
     steps[i++]();
     turn.timer = setTimeout(next, i <= 5 ? (slow || 320) : 28);
   };
@@ -702,7 +733,7 @@ async function startTurn(t: Stored, ask: Ask) {
   t.messages.push(userMessage, reply);
   // A chat is called by the subject of the first thing it was asked.
   if (t.messages.length === 2) t.title = subject(text);
-  const turn: Turn = { thread: t, message: reply, proc: null, abort: new AbortController(), stopped: false, timer: null, chair: !!ask.chair };
+  const turn: Turn = { thread: t, message: reply, proc: null, abort: new AbortController(), stopped: false, timer: null, chair: !!ask.chair, began: Date.now() };
   turns.set(t.id, turn);
   broadcast({ type: 'chat:message', threadId: t.id, message: userMessage });
   broadcast({ type: 'chat:message', threadId: t.id, message: reply });
@@ -711,7 +742,7 @@ async function startTurn(t: Stored, ask: Ask) {
   try {
     if (FAKE) {
       const told = rulesFor(project, false) !== HOUSE;
-      runFake(turn, text, [model.label, t.options.effort ? `${t.options.effort} effort` : '', t.options.fast ? 'fast' : '', told ? 'with your instructions' : '', ask.chair ? `as the Chairman, briefed on ${Math.max(0, threads.size - 1)} other chats` : ''].filter(Boolean).join(', '));
+      runFake(turn, text, [model.label, t.options.effort ? `${t.options.effort} effort` : '', t.options.fast ? 'fast' : '', told ? 'with your instructions' : '', ask.chair ? `as ${settings.chairName || 'the Chairman'}, briefed on ${Math.max(0, threads.size - 1)} other chats` : ''].filter(Boolean).join(', '));
     } else if (model.agent) runCli(turn, model.engine as CliEngine, model.model, text, project);
     else void runApi(turn, model.engine as Exclude<ChatEngineId, CliEngine>, model.model, project).then(
       () => finishTurn(turn),
@@ -860,8 +891,13 @@ export function registerChat(app: Express, h: Handler, send: (msg: ServerMsg) =>
       threads: [...threads.values()].map(info).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
       ...c,
       instructions: settings.instructions,
+      chairName: settings.chairName,
+      welcomed: settings.welcomed,
     };
   }));
+  app.get('/api/chat/search', h(async (req) => ({
+    hits: searchChats(threads.values(), typeof req.query.q === 'string' ? req.query.q : ''),
+  })));
   const askOf = (req: Request): Ask => ({
     text: String(req.body?.text ?? '').slice(0, 60_000),
     model: req.body?.model ? String(req.body.model) : null,
@@ -952,6 +988,13 @@ export function registerChat(app: Express, h: Handler, send: (msg: ServerMsg) =>
 
   app.get('/api/chat/folders', h(async () => projectFolders()));
 
+  app.get('/api/chat/projects/:id/files', h(async (req) => {
+    const id = String(req.params.id);
+    const project = id === GENERAL.id ? GENERAL : projects.find((p) => p.id === id);
+    if (!project) throw fail(404, 'That project is not in OpenWorld.');
+    return { files: await projectFiles(id, project.dir, typeof req.query.q === 'string' ? req.query.q : '') };
+  }));
+
   app.post('/api/chat/projects', h(async (req) => addProject(String(req.body?.dir ?? ''), req.body?.name ? String(req.body.name) : undefined)));
 
   app.patch('/api/chat/projects/:id', h(async (req) => {
@@ -986,6 +1029,20 @@ export function registerChat(app: Express, h: Handler, send: (msg: ServerMsg) =>
     writeJson(SETTINGS, settings);
     logEvent('chat_instructions_saved', { scope: 'all', length: settings.instructions.length });
     return { instructions: settings.instructions };
+  }));
+
+  // The Chairman's name, and whether his tour at the first launch is behind you.
+  app.put('/api/chat/chair', h(async (req) => {
+    if (typeof req.body?.name === 'string') {
+      settings.chairName = chairNameOf(req.body.name);
+      logEvent('chat_chair_named', { named: !!settings.chairName, length: settings.chairName.length });
+    }
+    if (typeof req.body?.welcomed === 'boolean' && req.body.welcomed !== settings.welcomed) {
+      settings.welcomed = req.body.welcomed;
+      logEvent('chat_tour', { done: settings.welcomed, how: typeof req.body?.how === 'string' ? req.body.how.slice(0, 16) : null });
+    }
+    writeJson(SETTINGS, settings);
+    return { chairName: settings.chairName, welcomed: settings.welcomed };
   }));
 
   app.delete('/api/chat/projects/:id', h(async (req) => {

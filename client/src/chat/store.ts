@@ -2,6 +2,7 @@
 // residents. One copy for the whole page, so a reply that streams in moves the text and the agent together.
 import type { ChatAccess, ChatFolder, ChatMessage, ChatMode, ChatModelOption, ChatOptions, ChatPart, ChatProject, ChatState, ChatThread, ChatThreadInfo, ServerMsg } from '../../../shared/types.ts';
 import { onLive, onLiveOpen } from '../api.ts';
+import { setChairName } from './chairName.ts';
 
 export type ChatEvent =
   | { kind: 'state' }
@@ -36,6 +37,10 @@ class ChatStore {
   setupHint: string | null = null;
   /** Your standing instructions for every chat. */
   instructions = '';
+  /** The name you gave the Chairman ('' until he has one). */
+  chairName = '';
+  /** His tour at the first launch is behind you. True until the chats are read, so nothing opens on a guess. */
+  welcomed = true;
   /** Threads whose messages are here. */
   private full = new Map<string, ChatThread>();
   /** Pieces of a reply that arrived before the thread itself did (a new chat's first words, a slow read). */
@@ -70,6 +75,9 @@ class ChatStore {
       this.defaultModel = s.defaultModel;
       this.setupHint = s.setupHint;
       this.instructions = s.instructions ?? '';
+      this.chairName = s.chairName ?? '';
+      this.welcomed = s.welcomed !== false;
+      setChairName(this.chairName);
       this.loaded = true;
       this.problem = null;
       for (const id of [...this.full.keys()]) if (!s.threads.some((t) => t.id === id)) this.full.delete(id);
@@ -212,6 +220,19 @@ class ChatStore {
     const p = await call<ChatProject>('POST', '/api/chat/projects', name ? { dir, name } : { dir });
     if (!this.projects.some((x) => x.id === p.id)) { this.projects = [...this.projects, p]; this.emit({ kind: 'state' }); }
     return p;
+  }
+
+  /** Name the Chairman ('' takes the name away), or say his tour is over (`how`: finished, or passed up). */
+  async saveChair(to: { name?: string; welcomed?: boolean; how?: 'tour' | 'skipped' }) {
+    // The page goes on at once: a tour that is over does not come back because the save was slow.
+    if (to.welcomed !== undefined) this.welcomed = to.welcomed;
+    if (to.name !== undefined) { this.chairName = to.name.trim(); setChairName(this.chairName); }
+    this.emit({ kind: 'state' });
+    const saved = await call<{ chairName: string; welcomed: boolean }>('PUT', '/api/chat/chair', to);
+    this.chairName = saved.chairName;
+    this.welcomed = saved.welcomed;
+    setChairName(this.chairName);
+    this.emit({ kind: 'state' });
   }
 
   /** What every agent is told in every chat. */
