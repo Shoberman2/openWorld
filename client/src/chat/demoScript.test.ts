@@ -124,3 +124,16 @@ test('a sample is known by its words, however they were typed', () => {
   assert.equal(sampleAsked('  what is everyone working on?  ')?.id, 'status');
   assert.equal(sampleAsked('What is everyone doing'), null);
 });
+
+test('read-only previews report findings and leave the edits available for later', () => {
+  const diagnosis = forSample('fix', { access: 'read' });
+  assert.deepEqual(tools(diagnosis), ['Reading src/signup/form.ts', 'Reading src/signup/dates.ts']);
+  assert.match(words(diagnosis), /no files changed/);
+  assert.equal(forSample('fix', { access: 'edit', done: [diagnosis.id] }).id, 'fix');
+  const plan = { projectId: 'launch', planned: true, text: 'go' };
+  const held = scriptFor(ask({ ...plan, access: 'read' }));
+  assert.deepEqual(tools(held), []);
+  assert.equal(held.planned, true);
+  assert.match(words(held), /read-only/);
+  assert.equal(scriptFor(ask({ ...plan, access: 'edit', done: [held.id] })).id, 'go-launch');
+});

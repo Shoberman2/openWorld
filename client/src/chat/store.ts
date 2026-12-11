@@ -103,7 +103,7 @@ class ChatStore {
   thread(id: string) { return this.threads.find((t) => t.id === id) ?? null; }
   messages(id: string) { return this.full.get(id)?.messages ?? null; }
   project(id: string) { return this.projects.find((p) => p.id === id) ?? this.projects[0] ?? GENERAL; }
-  model(id: string | null | undefined) { return this.models.find((m) => m.id === id) ?? this.models.find((m) => m.id === this.defaultModel) ?? null; }
+  model(id: string | null | undefined) { return this.models.find((m) => m.id === (id ?? this.defaultModel)) ?? null; }
   get working() { return this.threads.filter((t) => t.status === 'running'); }
   get unread() { return this.threads.filter((t) => t.unread && t.status !== 'running'); }
 

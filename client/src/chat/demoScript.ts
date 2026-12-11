@@ -2,7 +2,7 @@
 // a few scripted chats instead: an agent wakes up, walks to its building, reads and edits a sample project
 // and reports, the way a real one does in the app. Nothing here is a real model's answer, and the page says
 // so on every reply (demoBackend.ts marks them "scripted"). Only rules and words live here; nothing is drawn.
-import type { ChatFolder, ChatMode, ChatModelOption, ChatModelSetting, ChatProject } from '../../../shared/types.ts';
+import type { ChatAccess, ChatFolder, ChatMode, ChatModelOption, ChatModelSetting, ChatProject } from '../../../shared/types.ts';
 
 // Everything below is written out as plain values (no calls at the top of the file), so a build that never
 // reads it, the app's, drops the whole file.
@@ -61,7 +61,7 @@ export interface Script { id: string; steps: Step[]; planned?: boolean }
 export interface Other { agent: string; title: string; project: string; status: 'running' | 'idle' | 'error'; doing: string | null }
 /** A message and where it was said. `model`: who answers, as shown ("Claude Sonnet"). `planned`: the last reply in this chat was a plan. `done`: the scripts this chat has already run. */
 export interface Asked {
-  text: string; chair: boolean; projectId: string; projectName: string; hasFolder: boolean; mode: ChatMode; model: string;
+  text: string; chair: boolean; projectId: string; projectName: string; hasFolder: boolean; access?: ChatAccess; mode: ChatMode; model: string;
   planned: boolean; done: string[]; others: Other[];
 }
 
@@ -149,6 +149,8 @@ function projectScript(a: Asked, said: string): Script {
   if (a.planned && go) {
     if (a.mode === 'plan') return { id: 'still-plan', planned: true, steps: [think(700), { say: 'This chat is still in Plan mode, so I change nothing. Under the box, switch Plan to Work, then say go.' }] };
     if (a.projectId === 'launch' && fresh('go-launch')) {
+      if (a.access === 'read') return { id: 'read-launch', planned: true, steps: [think(800),
+        { say: 'This chat has read-only access. The plan is ready and no files changed. Choose Can edit and say go to try the changes.' }] };
       return { id: 'go-launch', steps: [think(800), edit('pricing.html'), edit('scripts/waitlist.js'), edit('index.html'), { say: [
         'Done, the three steps before launch day:',
         '',
@@ -191,8 +193,11 @@ function projectScript(a: Asked, said: string): Script {
     ].join('\n') }] };
   }
   if (a.projectId === 'harbor' && /date|sign ?up|birthday|bug/.test(said) && fresh('fix')) {
+    const diagnosis = [think(), read('src/signup/form.ts', 1700), read('src/signup/dates.ts', 1600)];
+    if (a.access === 'read') return { id: 'read-fix', steps: [...diagnosis,
+      { say: 'The form converts a birthday to a timestamp, so the date can shift by a day. I’d keep it as a calendar date and add a test for Honolulu. This chat has read-only access, so no files changed.' }] };
     return { id: 'fix', steps: [
-      think(), read('src/signup/form.ts', 1700), read('src/signup/dates.ts', 1600),
+      ...diagnosis,
       { say: 'Found it. The form sends a birthday as midnight local time and `parseDate` reads it as UTC, so west of Greenwich it lands on the day before.' },
       edit('src/signup/dates.ts', 2400), edit('src/signup/dates.test.ts', 2000), { tool: 'Running npm test', ms: 3400 },
       { say: [

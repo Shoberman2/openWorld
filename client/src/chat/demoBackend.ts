@@ -79,7 +79,11 @@ function touch(t: Stored, patch: Partial<ChatThreadInfo> = {}) {
 }
 const allProjects = (): ChatProject[] => [GENERAL, ...W().s.projects];
 const projectOf = (id: string) => allProjects().find((p) => p.id === id) ?? GENERAL;
-const modelOf = (id: string | null | undefined) => DEMO_MODELS.find((m) => m.id === id) ?? DEMO_MODELS[0];
+function modelOf(id: string | null | undefined) {
+  const model = id == null ? DEMO_MODELS[0] : DEMO_MODELS.find((m) => m.id === id);
+  if (!model) throw fail(400, 'That model is unavailable. Choose another model.');
+  return model;
+}
 /** Only the settings the chosen model takes, with values it offers. */
 function cleanOptions(modelId: string, raw: unknown): ChatOptions {
   const model = modelOf(modelId), said = (raw && typeof raw === 'object' ? raw : {}) as ChatOptions, out: ChatOptions = {};
@@ -139,7 +143,7 @@ function finishTurn(turn: Turn) {
   if (next) {
     window.setTimeout(() => {
       const waiting = w.queues.get(t.id);
-      if (!w.s.threads.includes(t) || w.turns.has(t.id) || waiting?.[0] !== next) return;
+      if (!w.s.threads.includes(t) || w.turns.has(t.id) || waiting?.[0] !== next || projectOf(t.projectId).finishedAt) return;
       waiting.shift();
       syncQueue(t);
       try { startTurn(t, next); } catch (e) {
@@ -188,18 +192,18 @@ function startTurn(t: Stored, ask: Ask) {
   const w = W(), text = ask.text.trim();
   if (!text) throw fail(400, 'Type a message first.');
   const project = projectOf(t.projectId);
+  const model = modelOf(ask.model ?? t.model);
   // New work in a finished project opens it again.
   if (project.finishedAt) { delete project.finishedAt; send({ type: 'chat:projects', projects: allProjects() }); }
   if (w.turns.has(t.id)) {
     const waiting = w.queues.get(t.id) ?? [];
     if (waiting.length >= MAX_QUEUE) throw fail(429, `${MAX_QUEUE} messages are already waiting in this chat. Let some of them through first.`);
-    waiting.push({ ...ask, text, id: uid() });
+    waiting.push({ ...ask, model: model.id, text, id: uid() });
     w.queues.set(t.id, waiting);
     syncQueue(t);
     return;
   }
   if (w.turns.size >= MAX_RUNNING) throw fail(429, `${MAX_RUNNING} agents are already working. Wait for one to finish, or stop one.`);
-  const model = modelOf(ask.model ?? t.model);
   if (ask.access) t.access = ask.access;
   if (ask.mode) t.mode = ask.mode;
   t.options = cleanOptions(model.id, ask.options ?? t.options);
@@ -215,7 +219,7 @@ function startTurn(t: Stored, ask: Ask) {
   const others: Other[] = ask.chair ? w.s.threads.filter((x) => x !== t && x.messages.length).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
     .map((x) => ({ agent: x.agent, title: x.title, project: projectOf(x.projectId).name, status: x.status, doing: x.lastAction })) : [];
   const script = scriptFor({
-    text, chair: ask.chair, projectId: project.id, projectName: project.name, hasFolder: !!project.dir, mode: t.mode, model: label,
+    text, chair: ask.chair, projectId: project.id, projectName: project.name, hasFolder: !!project.dir, access: t.access, mode: t.mode, model: label,
     planned: !!t.planned, done: t.done ?? [], others,
   });
   const turn: Turn = { thread: t, message: reply, stopped: false, timer: null, began: Date.now(), tools: 0, planned: !!script.planned, script: script.id };
@@ -411,7 +415,7 @@ function route(method: string, path: string[], query: URLSearchParams, body: Rec
       }
       if (typeof body.finished === 'boolean' && body.finished !== !!project.finishedAt) {
         // Finished: whoever is still working there stops, and everyone goes home. The chats stay.
-        if (body.finished) { for (const t of w.s.threads) if (t.projectId === project.id && w.turns.has(t.id)) stopTurn(t.id); project.finishedAt = now(); } else delete project.finishedAt;
+        if (body.finished) { for (const t of w.s.threads) if (t.projectId === project.id) stopTurn(t.id); project.finishedAt = now(); } else delete project.finishedAt;
       }
       save();
       send({ type: 'chat:projects', projects: allProjects() });

@@ -134,6 +134,8 @@ function tourOf(said: unknown): TourProgress | null {
 settings.tour = settings.welcomed ? null : tourOf(settings.tour);
 /** What waits behind each working agent (the thread itself only carries the words, for the page). */
 const queues = new Map<string, Waiting[]>();
+// Stop and Finish also cancel a dispatch that is still resolving its model.
+const cancellations = new WeakMap<Stored, number>();
 let broadcast: (msg: ServerMsg) => void = () => {};
 
 const now = () => new Date().toISOString();
@@ -314,7 +316,8 @@ function hostOf(url?: string) {
 
 async function resolveModel(id: string | undefined | null): Promise<ChatModelOption> {
   const { models, defaultModel } = await catalog();
-  const found = models.find((m) => m.id === id) ?? models.find((m) => m.id === defaultModel);
+  const found = models.find((m) => m.id === (id ?? defaultModel));
+  if (!found && id != null) throw fail(400, 'That model is unavailable. Choose another model or reconnect it in Settings.');
   if (!found) throw fail(400, 'No model is connected yet. Add one in Settings, under Agents and keys.');
   return found;
 }
@@ -390,10 +393,12 @@ function finishTurn(turn: Turn, error?: string) {
   if (next) {
     setTimeout(() => {
       const waiting = queues.get(t.id);
-      if (!threads.has(t.id) || turns.has(t.id) || waiting?.[0] !== next) return;
+      if (!threads.has(t.id) || turns.has(t.id) || waiting?.[0] !== next || projectOf(t.projectId).finishedAt) return;
       waiting.shift();
       syncQueue(t);
+      const version = cancellations.get(t);
       startTurn(t, next).catch((e: Error) => {
+        if (version !== cancellations.get(t)) return;
         // Could not start (too many agents working, the model is gone): the message is kept in the thread with the reason.
         const failed: ChatMessage = { id: randomUUID(), role: 'assistant', ts: Date.now(), parts: [], error: `Your queued message was not sent: "${next.text.slice(0, 200)}". ${e.message}` };
         t.messages.push(failed);
@@ -717,6 +722,9 @@ function reopen(projectId: string) {
 async function startTurn(t: Stored, ask: Ask) {
   const text = ask.text.trim();
   if (!text) throw fail(400, 'Type a message first.');
+  const version = cancellations.get(t);
+  const model = await resolveModel(ask.model ?? t.model);
+  if (version !== cancellations.get(t)) throw fail(409, 'This chat was stopped before the message could start.');
   const project = projectOf(t.projectId);
   if (project.missing) throw fail(409, `The folder for ${project.name} is unavailable. Restore it before continuing this project.`);
   reopen(t.projectId);
@@ -724,13 +732,12 @@ async function startTurn(t: Stored, ask: Ask) {
     // Still working: the message waits its turn, with the settings it was written under.
     const waiting = queues.get(t.id) ?? [];
     if (waiting.length >= MAX_QUEUE) throw fail(429, `${MAX_QUEUE} messages are already waiting in this chat. Let some of them through first.`);
-    waiting.push({ ...ask, text, id: randomUUID() });
+    waiting.push({ ...ask, model: model.id, text, id: randomUUID() });
     queues.set(t.id, waiting);
     syncQueue(t);
     return t;
   }
   if (turns.size >= MAX_RUNNING) throw fail(429, `${MAX_RUNNING} agents are already working. Wait for one to finish, or stop one.`);
-  const model = await resolveModel(ask.model ?? t.model);
   const access = ask.access;
   if (access === 'read' || access === 'edit' || access === 'full') t.access = access;
   if (ask.mode) t.mode = ask.mode;
@@ -768,6 +775,7 @@ function stopTurn(id: string) {
   const turn = turns.get(id);
   // Stop means stop: nothing that was waiting gets sent behind it.
   const t = threads.get(id);
+  if (t) cancellations.set(t, (cancellations.get(t) ?? 0) + 1);
   if (t && queues.has(id)) { queues.delete(id); syncQueue(t); }
   if (!turn) return;
   turn.stopped = true;
@@ -930,6 +938,10 @@ export function registerChat(app: Express, h: Handler, send: (msg: ServerMsg) =>
     const project = allProjects().find((item) => item.id === projectId);
     if (!project) throw fail(404, 'That project is no longer available. Choose a project and try again.');
     const model = await resolveModel(ask.model);
+    // The catalog can take time to load. Don't start a chat in a removed
+    // project or undo a Finish that arrived while it was loading.
+    const latest = allProjects().find((item) => item.id === projectId);
+    if (!latest || latest.finishedAt !== project.finishedAt) throw fail(409, 'This project changed before the message could start. Check the project and try again.');
     const t = newThread(project.id, model.id);
     try {
       await startTurn(t, { ...ask, model: model.id });
@@ -1022,7 +1034,12 @@ export function registerChat(app: Express, h: Handler, send: (msg: ServerMsg) =>
       // Finished: whoever is still working there stops, and everyone goes home. The chats stay.
       if (req.body.finished) {
         let stopped = 0, chats = 0;
-        for (const t of threads.values()) if (t.projectId === project.id) { chats++; if (turns.has(t.id)) { stopTurn(t.id); stopped++; } }
+        for (const t of threads.values()) {
+          if (t.projectId !== project.id) continue;
+          chats++;
+          if (turns.has(t.id)) stopped++;
+          stopTurn(t.id);
+        }
         project.finishedAt = new Date().toISOString();
         logEvent('chat_project_finished', { chats, stopped });
       } else {

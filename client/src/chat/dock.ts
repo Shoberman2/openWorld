@@ -8,6 +8,7 @@
 // over the whole screen. It never pauses the world, because the world is the rest of the interface: send a
 // message here and the agent walks out of its apartment over there.
 import './dock.css';
+import { barAddress } from './address.ts';
 import type { ChatAccess, ChatFolder, ChatMessage, ChatMode, ChatModelOption, ChatOptions, ChatPart, ChatSearchHit, ChatThreadInfo, ChatTurnUsage, UsageReport } from '../../../shared/types.ts';
 import { chat, type ChatEvent, type SendWith } from './store.ts';
 import { renderMarkdown } from './markdown.ts';
@@ -296,7 +297,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
   /** The bar is open for writing: the box has its whole width, with who it goes to and Send under it. */
   let writing = false;
   /** The list of who the bar can talk to: open while an @ is typed (its letters narrow the list), or from the name. */
-  let finding: { query: string; typed: boolean; at: number } | null = null;
+  let finding: { query: string; typed: boolean; at: number; rest?: string; moved?: boolean } | null = null;
   /** The chat whose latest reply is open under the bar. */
   let peekId: string | null = null;
   /** Words sent from the bar that the server has not echoed yet, and a new chat started there that is on its way. */
@@ -790,7 +791,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     return aimAt(stops[(at + by + stops.length) % stops.length], { tell: true });
   }
   /** Talk to this one from now on. `rest`: what was typed after the name, which stays in the box as the message. */
-  function choose(c: Choice, rest?: string) {
+  function choose(c: Choice, rest = finding?.rest) {
     const typed = finding?.typed;
     finding = null;
     if (rest !== undefined) quick.value = rest;
@@ -2240,7 +2241,11 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     barProblem = null;
     const to = aim(), t = aimed();
     const model = chat.model(t ? t.model : draftModel);
-    if (!model) { barProblem = chat.setupHint ?? 'No model is connected yet. Add one in Settings.'; renderBar(); return null; }
+    if (!model) {
+      barProblem = chat.models.length ? 'That model is unavailable. Open the chat to choose another.' : chat.setupHint ?? 'No model is connected yet. Add one in Settings.';
+      renderBar();
+      return null;
+    }
     if (typed) { quick.value = ''; lastSaid = text; growQuick(); }
     const failed = (e: unknown) => {
       const why = (e as Error).message;
@@ -2302,7 +2307,18 @@ export function installChatDock(hooks: DockHooks): ChatDock {
   function quickSend() {
     const text = quick.value.trim();
     if (!text) { quick.value = ''; setOpen(true); return; }
-    barSend(text);
+    // A paste, autofill or restored draft may have skipped the @ chooser.
+    const address = barAddress(quick.value, choices);
+    if (address) {
+      if (!address.pick || !chat.loaded) {
+        barProblem = 'Choose a project or chat before sending.';
+        setFinding({ query: address.name, typed: true, at: 0, rest: address.message });
+        return;
+      }
+      choose(address.pick, address.message);
+      if (!quick.value.trim()) return;
+    }
+    barSend(quick.value.trim());
   }
   /** Words for the Chairman (said aloud, or handed over by the city). */
   function tell(text: string) {
@@ -2320,7 +2336,11 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     if (!text || starting) return;
     problem = null;
     const model = pickedModel();
-    if (!model) { problem = chat.setupHint ?? 'No model is connected yet. Add one in Settings.'; renderTools(); return; }
+    if (!model) {
+      problem = chat.models.length ? 'That model is unavailable. Choose another model below.' : chat.setupHint ?? 'No model is connected yet. Add one in Settings.';
+      renderTools();
+      return;
+    }
     if (tour && view === 'thread' && !threadId && asDefault) {
       // Written under his tour: it goes to his chat (the one he had, when he had one). Said to him before the
       // tour was over (aloud: the box is away until then), it is passed up.
@@ -2595,7 +2615,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       const list = choices(finding.query);
       if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
         ev.preventDefault();
-        if (list.length) { finding.at = (finding.at + (ev.key === 'ArrowDown' ? 1 : list.length - 1)) % list.length; renderFind(); }
+        if (list.length) { finding.moved = true; finding.at = (finding.at + (ev.key === 'ArrowDown' ? 1 : list.length - 1)) % list.length; renderFind(); }
         return;
       }
       if (ev.key === 'Enter' || ev.key === 'Tab') { ev.preventDefault(); if (list[finding.at]) choose(list[finding.at]); return; }
@@ -2623,14 +2643,15 @@ export function installChatDock(hooks: DockHooks): ChatDock {
   quick.addEventListener('input', () => {
     if (barProblem) barProblem = null;
     const typed = quick.value;
-    const naming = /^@(\S*)$/.exec(typed);
+    const naming = /^\s*@(\S*)$/.exec(typed);
     if (naming) finding = { query: naming[1], typed: true, at: 0 };
-    else if (finding?.typed) {
-      // A space after the name takes the marked one, and what follows is the message.
-      const named = /^@(\S+)\s([\s\S]*)$/.exec(typed);
-      const pick = named ? choices(named[1])[finding.at] ?? choices(named[1])[0] : null;
+    else if (finding?.typed || typed.trimStart().startsWith('@')) {
+      const address = barAddress(typed, choices);
+      const pick = finding?.moved && finding.query === address?.name
+        ? choices(finding.query)[finding.at] : address?.pick;
       finding = null;
-      if (pick && named) { choose(pick, named[2]); return; }
+      if (pick && address && chat.loaded) { choose(pick, address.message); return; }
+      if (address) barProblem = 'Choose a project or chat before sending.';
     }
     setWriting(true);
     renderBar();
