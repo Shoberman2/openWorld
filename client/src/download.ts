@@ -14,14 +14,14 @@ export function showDownloads() {
   sheet.setAttribute('aria-labelledby', 'ow-download-title');
   sheet.innerHTML = `
     <form method="dialog"><button autofocus>Close</button></form>
-    <h2 id="ow-download-title">OpenWorld For Mac</h2>
+    <h2 id="ow-download-title">OpenWorld for Mac</h2>
     <p>Version ${RELEASE} · macOS 13 or later</p>
     <p>Check About This Mac in the Apple menu to find your chip.</p>
     <div class="ow-installers">
       <a href="${installer('arm64')}">Download for Apple silicon</a>
       <a href="${installer('x64')}">Download for Intel</a>
     </div>
-    <p>Open the DMG and drag OpenWorld into Applications. Connect your projects and models in the app.</p>
+    <p>Open the DMG and drag OpenWorld into Applications. This build is not notarized by Apple.</p>
     <div class="ow-sources">
       <a href="${REPO_URL}/releases/latest" target="_blank" rel="noopener">GitHub releases</a>
       <a href="${sourceZip}">Source code (ZIP)</a>

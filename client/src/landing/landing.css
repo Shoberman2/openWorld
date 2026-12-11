@@ -205,7 +205,7 @@ dialog.ow-download {
 .ow-download::backdrop { background: rgba(12, 16, 22, .58); }
 .ow-download form { display: flex; justify-content: end; margin: -12px -8px 4px 0; }
 .ow-download button { padding: 0 8px; font: inherit; background: none; color: var(--lp-ink); cursor: pointer; min-height: 44px; border: 0; }
-.ow-download h2 { margin: 0; font: 600 clamp(26px, 7vw, 34px)/1.12 Inter, system-ui, sans-serif; letter-spacing: -.04em; color: var(--lp-ink); }
+.ow-download h2 { margin: 0; text-transform: none; font: 600 clamp(26px, 7vw, 34px)/1.12 Inter, system-ui, sans-serif; letter-spacing: -.04em; color: var(--lp-ink); }
 .ow-download p { margin: 8px 0 0; text-wrap: pretty; }
 .ow-download p + p { margin-top: 22px; }
 .ow-download a { display: inline-flex; align-items: center; min-height: 44px; color: var(--lp-ink); text-underline-offset: 3px; }
