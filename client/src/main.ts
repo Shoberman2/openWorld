@@ -463,7 +463,7 @@ async function start(where: CityId | GeoPlace) {
       const hands = Math.max(n, crew.filter((m) => m.tone === 'work').length);
       let brief = tone === 'error' ? 'Hit a problem'
         : tone === 'work' ? (hands > 1 ? `${hands} working` : lead?.thread && lead.tone === 'work' ? lead.doing : 'Working')
-        : tone === 'wait' ? (lead?.doing === 'At the desk' ? 'At the desk' : 'Waiting for you')
+        : tone === 'wait' ? (lead?.doing === 'At the desk' || lead?.doing === 'Finished' ? lead.doing : 'Waiting for you')
         : tone === 'way' ? 'On the way'
         : over ? 'Finished' : hq ? 'The Chairman is in' : folder ? 'On this Mac' : 'Nobody in';
       // An answer that waits to be read comes first, and keeps the project listed after its agent has gone home.
