@@ -112,6 +112,11 @@ export function onLive(l: Listener) {
   return () => listeners.delete(l);
 }
 
+/** Hand the page a live message that did not come over the socket (the web demo plays its chats inside the page). */
+export function emitLive(msg: ServerMsg) {
+  listeners.forEach((l) => l(msg));
+}
+
 // ---------- Local-only product analytics (written to ~/.openworld/events.jsonl) ----------
 const sessionId = Math.random().toString(36).slice(2, 10);
 export const getSessionId = () => sessionId;

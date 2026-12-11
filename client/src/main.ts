@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { inject } from '@vercel/analytics';
 import type { AgentInfo, CityId, GeoPlace, Repo, SshcodeActivity, SshcodeRun } from '../../shared/types.ts';
 import { api, connectLive, onLive, track } from './api.ts';
-import { DEMO } from './demo.ts';
+import { DEMO, getOpenWorld } from './demo.ts';
 import { Engine, DayNight, quality } from './engine.ts';
 import { makeCityView } from './rooms/cityView.ts';
 import { Input } from './input.ts';
@@ -66,7 +66,6 @@ import { loadShowcase, visitWord } from './showcase.ts';
 import { installChatDock, masterThreadId, type BarTarget, type ChatDock } from './chat/dock.ts';
 import { chairName, givenChairName, TheChair } from './chat/chairName.ts';
 import { installBrandChips } from './city/brand.ts';
-import { installDemoDock } from './chat/demoDock.ts';
 import { chat, type ChatMessage, type ChatThreadInfo } from './chat/store.ts';
 import { ChatCity, buildingName, chatRepo, threadOf } from './chat/city.ts';
 import { buildBoardroom } from './rooms/boardroom.ts';
@@ -131,7 +130,7 @@ async function start(where: CityId | GeoPlace) {
   const [repos, agents, , showcase, initialActivity] = await Promise.all([
     api.repos().catch(() => [] as Repo[]), api.agents().catch(() => [] as AgentInfo[]), loadCharacters(say), loadShowcase(),
     fetchSshcodeActivity().catch(() => null),
-    DEMO ? null : chat.start(),
+    chat.start(),
   ]);
   let activity = initialActivity;
   const localProjects = (feed: SshcodeActivity | null) => (feed?.projects ?? [])
@@ -142,7 +141,7 @@ async function start(where: CityId | GeoPlace) {
   // The classic cities place by score alone, so there the showcase only fills an otherwise empty city.
   const local = localProjects(activity);
   // Chat projects work in the building that carries their name; the ones with no repo get a building of their own.
-  const chatOnly = (known: string[]) => (DEMO ? [] : chat.projects.filter((p) => !known.includes(buildingName(p, known))).map(chatRepo));
+  const chatOnly = (known: string[]) => chat.projects.filter((p) => !known.includes(buildingName(p, known))).map(chatRepo);
   const owners = [...repos, ...local, ...chatOnly([...repos, ...local].map((r) => r.name))];
   const guests = showcase.repos.filter((g) => !owners.some((r) => r.name.toLowerCase() === g.name.toLowerCase()));
   const worldRepos = guests.length && (real || !repos.length) ? [...owners, ...guests] : owners;
@@ -228,7 +227,7 @@ async function start(where: CityId | GeoPlace) {
   const arrivals = new ProjectArrivals(place.world, labels);
   const timeline = new CityTimeline();
   const rewind = earth && !DEMO ? new CityRewind(labels) : null;
-  const residents = earth && !DEMO ? new CityResidents(earth, place.world, labels, interactions, inspectResident, (home) => {
+  const residents = earth ? new CityResidents(earth, place.world, labels, interactions, inspectResident, (home) => {
     void enterAgentApartment(home);
   }) : null;
   // The city as a map: wherever there is a real map under it, with or without agents living in it.
@@ -276,7 +275,7 @@ async function start(where: CityId | GeoPlace) {
     },
   }, !!residents) : null;
   // The chat window shows the people picked on the map: the residents panel waits until asked for (Residents, in the chat).
-  if (overlook && residents && !DEMO) overlook.autoRoster = false;
+  if (overlook && residents) overlook.autoRoster = false;
   // The projects in the chat window: on the map, under the chat bar, what is going on in each project, who is on it and what each is doing.
   // It goes into the window once the chat is set up (below); until then it waits in this holder.
   const boardHost = document.createElement('div');
@@ -314,7 +313,7 @@ async function start(where: CityId | GeoPlace) {
     const to = dock.target;
     return line.startsWith('f:') && to.kind === 'folder' ? siteNamedLike(to.name) : null;
   };
-  const board: ProjectBoard | null = overlook && residents && !DEMO ? new ProjectBoard(boardHost, {
+  const board: ProjectBoard | null = overlook && residents ? new ProjectBoard(boardHost, {
     open: (key, closed) => {
       const line = board?.lines.find((p) => p.key === (key ?? closed)) ?? null;
       showOnMap(key ? siteByRepo.get(key) ?? null : null);
@@ -535,7 +534,7 @@ async function start(where: CityId | GeoPlace) {
   indexActivity();
   const nativeWork = (repo: string) => { let n = 0; for (const a of ctx.agents.values()) if (a.repo === repo && (a.status === 'running' || a.status === 'preparing' || a.status === 'needs_input')) n++; return n; };
   // Chats in the city: who is on duty where, which windows are lit and which doors are locked.
-  const chatCity = DEMO ? null : new ChatCity({
+  const chatCity = new ChatCity({
     scene: cityScene, sites: () => siteByRepo, residents: () => residents?.snapshot ?? null, night: () => dayNight.night, master: masterThreadId,
     otherWork: (site) => (activityCounts.get(site.repo.name) ?? 0) + nativeWork(site.repo.name),
   });
@@ -637,7 +636,7 @@ async function start(where: CityId | GeoPlace) {
     }
   }
 
-  // ---- Live agents ---- (the web demo has none, and no socket to ask)
+  // ---- Live agents ---- (the web demo has no socket to ask: its chats are played inside the page, chat/demoBackend.ts)
   if (!DEMO) connectLive();
   onLive((msg) => {
     if (msg.type !== 'agent:update') return;
@@ -1533,7 +1532,6 @@ async function start(where: CityId | GeoPlace) {
   installSettings({ location: () => hud?.location ?? null });
   // ---- Voice (Speak in the chat bar): say it and the city does it; anything else goes to the Chairman ----
   const chatProjectNamed = (name: string) => {
-    if (DEMO) return null;
     const site = siteByRepo.get(name);
     return (site && chatCity?.projectOf(site)) || chat.projects.find((p) => p.name.toLowerCase() === name.toLowerCase()) || null;
   };
@@ -1569,7 +1567,7 @@ async function start(where: CityId | GeoPlace) {
         await goHome();
         return yes('Home.');
       case 'chairman':
-        if (!chatCity?.headquarters()) return no(DEMO ? 'The Chairman is in the app.' : "The Chairman's office is not on this map.");
+        if (!chatCity?.headquarters()) return no("The Chairman's office is not on this map.");
         await visitMaster();
         return yes('The boardroom.');
       case 'outside':
@@ -1621,7 +1619,7 @@ async function start(where: CityId | GeoPlace) {
         return yes(intent.inside && (interior || generic) ? `Inside ${site.repo.name}.` : `${site.repo.name}.`);
       }
       case 'watch': {
-        const t = DEMO ? null : chat.thread(intent.chat);
+        const t = chat.thread(intent.chat);
         if (!t) return no('That chat is gone.');
         if (t.id === masterThreadId()) { await visitMaster(); return yes('The boardroom.'); }
         closePanel();
@@ -1637,13 +1635,13 @@ async function start(where: CityId | GeoPlace) {
   let voicePending: { thread: string | null; text: string; at: number } | null = null;
   const voice: Voice | null = Voice.supported ? new Voice({
     known: () => ({
-      projects: [...new Set([...place.sites.map((s) => s.repo.name), ...(DEMO ? [] : chat.projects.map((p) => p.name))])],
-      chats: DEMO ? [] : chat.threads.filter((t) => t.id !== masterThreadId()).map((t) => ({ id: t.id, title: t.title })),
-      chair: DEMO ? undefined : givenChairName() || undefined,
+      projects: [...new Set([...place.sites.map((s) => s.repo.name), ...chat.projects.map((p) => p.name)])],
+      chats: chat.threads.filter((t) => t.id !== masterThreadId()).map((t) => ({ id: t.id, title: t.title })),
+      chair: givenChairName() || undefined,
     }),
     run: obey,
-    ask: DEMO ? undefined : (text, chairman) => { voicePending = { thread: dock?.hear(text, chairman) ?? null, text, at: Date.now() }; },
-    askProject: DEMO ? undefined : (name, text) => { const p = chatProjectNamed(name); return !!p && !!dock?.askProject(p.id, text); },
+    ask: (text, chairman) => { voicePending = { thread: dock?.hear(text, chairman) ?? null, text, at: Date.now() }; },
+    askProject: (name, text) => { const p = chatProjectNamed(name); return !!p && !!dock?.askProject(p.id, text); },
     note: (html, ms) => { toast(html, ms); },
     track,
   }) : null;
@@ -1651,7 +1649,7 @@ async function start(where: CityId | GeoPlace) {
   // What was asked aloud is answered aloud: the answer to those very words, in the chat they went to, read once.
   const sameWords = (x: string, y: string) => x.replace(/\s+/g, ' ').trim() === y.replace(/\s+/g, ' ').trim();
   const wordsOf = (m: ChatMessage) => m.parts.map((part) => (part.t === 'text' ? part.text : '')).join('\n').trim();
-  if (voice && !DEMO) chat.on((e) => {
+  if (voice) chat.on((e) => {
     const asked = voicePending;
     if (e.kind !== 'thread' || !asked || e.was?.status !== 'running') return;
     if (Date.now() - asked.at > 20 * 60 * 1000) { voicePending = null; return; }
@@ -1674,17 +1672,18 @@ async function start(where: CityId | GeoPlace) {
   });
 
   // ---- Chat (Enter): any model, in any project, from the corner of the city ----
-  // On the web demo the same bar says what the chat does in the app, and where to get it.
+  // On the web demo the same chat runs on scripted replies (chat/demoBackend.ts): no model can answer on a public page.
   const speak = voice ? (status: (words: string | null) => void, where: 'bar' | 'box' = 'bar'): HTMLElement => speakButton(voice, status, where === 'box' ? 'owc-pick owc-hear' : 'owc-speak') : undefined;
-  if (DEMO) installDemoDock({ freeCursor: () => input.free(), speak });
-  const dock: ChatDock | null = DEMO ? null : installChatDock({
+  const dock: ChatDock | null = installChatDock({
     freeCursor: () => input.free(),
     keyLabel: () => keymap.label('chat'),
     tourKeys: () => ({ speak: keymap.label('speak'), map: keymap.label('map'), walk: keymap.label('city-view') }),
     chairLook: () => ({ accent: cssColor(masterAccent()), kind: botFamily(masterAccent()) }),
-    openSettings: (page) => toggleSettings(page),
-    openInbox: () => { openCityInbox(readCityInbox); },
-    inboxCount: () => attentionCount(readCityInbox()),
+    // Nothing can be connected on the web demo: where a model would be, it shows where to get OpenWorld.
+    openSettings: (page) => { if (DEMO && page === 'agents') getOpenWorld(); else toggleSettings(page); },
+    // The inbox is work from outside the chat (other apps' agents): there is none on the web demo.
+    openInbox: DEMO ? undefined : () => { openCityInbox(readCityInbox); },
+    inboxCount: DEMO ? undefined : () => attentionCount(readCityInbox()),
     showResidents: residents ? () => { void showResidents(); } : undefined,
     panelOpen: () => panelOpen(),
     phase: (id) => residents?.snapshot.find((r) => r.id === `chat:${id}`)?.phase ?? null,
@@ -1732,17 +1731,17 @@ async function start(where: CityId | GeoPlace) {
   });
   // The tab says what is going on, for when OpenWorld is one tab among many: replies waiting, then who is at work.
   const retitle = () => {
-    const unread = DEMO ? [] : chat.unread;
-    const working = (DEMO ? 0 : chat.working.length) + [...ctx.agents.values()].filter((a) => a.status === 'running' || a.status === 'preparing').length + (activity?.active.length ?? 0);
+    const unread = chat.unread;
+    const working = chat.working.length + [...ctx.agents.values()].filter((a) => a.status === 'running' || a.status === 'preparing').length + (activity?.active.length ?? 0);
     setTabTitle(working, unread.length, unread[0]?.title ?? null);
   };
   retitle();
   setInterval(retitle, 2000);
-  if (!DEMO) chat.on(retitle);
+  chat.on(retitle);
   // A project added from the chat gets its building without a restart (on the real map; classic cities place theirs at the start).
   let placing = false;
   const placeChatProjects = async () => {
-    if (placing || !earth || !sitesHere() || DEMO) return;
+    if (placing || !earth || !sitesHere()) return;
     const missing = chatOnly([...siteByRepo.keys()]);
     if (!missing.length) return;
     placing = true;
@@ -1772,7 +1771,7 @@ async function start(where: CityId | GeoPlace) {
   toast(local.length
     ? `Your SSHCode projects are here in <b>${esc(place.title)}</b>. Open the city directory (<b>${keymap.label('directory')}</b>) to find a project, see its work or watch an agent arrive.`
     : guestSites.length && !repos.length
-    ? `Welcome to <b>${esc(place.title)}</b>. Until you connect GitHub, the city is home to ${guestSites.length} famous open-source projects, like <b>${esc(guestSites[0].repo.name)}</b>${guestSites[1] ? ` and <b>${esc(guestSites[1].repo.name)}</b>` : ''}. Walk into any of them. ${DEMO ? 'Run OpenWorld on your own computer and your repos move in too.' : `Your own repos move in when you connect GitHub in Settings (<b>${keymap.label('settings')}</b>).`}${earth ? ` Hold <b>${keymap.label('jump')}</b> in the air to fly, <b>${keymap.label('map')}</b> for the map.` : ''}`
+    ? `Welcome to <b>${esc(place.title)}</b>. Until you connect GitHub, the city is home to ${guestSites.length} famous open-source projects, like <b>${esc(guestSites[0].repo.name)}</b>${guestSites[1] ? ` and <b>${esc(guestSites[1].repo.name)}</b>` : ''}. Walk into any of them. ${DEMO ? 'Try a sample chat in the chat bar and watch its agent go to work. Run OpenWorld on your own computer and your repos move in too.' : `Your own repos move in when you connect GitHub in Settings (<b>${keymap.label('settings')}</b>).`}${earth ? ` Hold <b>${keymap.label('jump')}</b> in the air to fly, <b>${keymap.label('map')}</b> for the map.` : ''}`
     : !repos.length
     ? `Welcome to <b>${esc(place.title)}</b>. Connect GitHub in Settings (<b>${keymap.label('settings')}</b>) and your repos move in as buildings. ${earth ? `Hold <b>${keymap.label('jump')}</b> in the air to fly, <b>${keymap.label('map')}</b> for the map of the world.` : ''}`
     : earth
@@ -2030,8 +2029,8 @@ async function start(where: CityId | GeoPlace) {
   }
   // The renderer's loop (not requestAnimationFrame) keeps running inside a VR session.
   engine.renderer.setAnimationLoop(loop);
+  startArrivals();
   if (!DEMO) {
-    startArrivals();
     for (const agent of agents) {
       const site = siteByRepo.get(agent.repo);
       if (!residents && agent.status === 'running' && site) arrivals.start(`native:${agent.id}`, agent.name, site);
