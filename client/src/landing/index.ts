@@ -79,7 +79,7 @@ const QUESTIONS: [string, string][] = [
   ['Where do my chats and keys go?', 'They stay on your computer, in a folder of your own. A key is sent only to the service it belongs to, and your GitHub token only talks to GitHub.'],
   ['What does the microphone hear?', 'Speech is turned into words on your computer. A command changes the city and goes nowhere else. Only what you say to the Chairman or into a chat is sent to your model, like anything you type.'],
   ['Does it run on Windows or Linux?', 'The download is for Mac. On Linux and Windows (WSL) it runs from a terminal with one command: npx openworld-hq.'],
-  ['What is the web demo missing?', 'The chat. In a browser you can explore the city, change the time and the weather and talk to it. Your own agents work in the Mac app, or when you run it yourself.'],
+  ['What is the web demo missing?', 'The demo uses scripted replies. You can try sample chats, explore the city and change the weather by voice. Connect your own models in the Mac app or run OpenWorld locally.'],
 ];
 
 const FOOT: [string, [string, string][]][] = [
@@ -241,7 +241,7 @@ export function installLanding(opts: { onStart: (where: CityId | GeoPlace) => vo
   if (jump) { root.classList.add('jumping'); setTimeout(() => go(jump), 0); }
   // A saved session: continuing is the main button; the start place becomes "Start fresh".
   const saved = loadSession();
-  const resume = () => { if (!saved) return; if (me?.connected) armResume(saved); go(saved.start); };
+  const resume = () => { if (!saved) return; armResume(saved); go(saved.start); };
   if (saved) {
     root.classList.add('resume');
     $('lp-resume').classList.remove('hidden');
