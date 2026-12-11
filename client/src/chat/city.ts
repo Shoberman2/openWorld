@@ -218,7 +218,8 @@ export class ChatCity {
       const inside = here.some((x) => x.thread === t);
       const [doing, tone]: [string, CrewMember['tone']] = t.status === 'running' ? (inside ? [t.lastAction || 'Working', 'work'] : ['On the way', 'way'])
         : t.status === 'error' ? ['Hit a problem', 'error']
-        : onDuty(t, now) ? (inside ? [t.unread ? 'Done, waiting for you' : 'At the desk', 'wait'] : ['On the way to the desk', 'way']) : ['At home', 'rest'];
+        : !onDuty(t, now) ? ['At home', 'rest']
+        : [t.unread ? 'Done, waiting for you' : inside ? 'At the desk' : 'Finished', 'wait'];
       return { id: t.id, name: t.title, title: t.title, doing, tone };
     })];
   }
@@ -236,7 +237,7 @@ export class ChatCity {
     if (first.tone === 'work') return { tone: 'work', words: `${working.length > 1 ? `${working.length} working · ` : ''}${about}: ${clip(first.doing)}` };
     if (first.tone === 'error') return { tone: 'error', words: `Hit a problem · ${about}` };
     if (first.tone === 'way') return { tone: 'way', words: `On the way · ${about}` };
-    return { tone: 'wait', words: first.doing === 'At the desk' ? `At the desk · ${about}` : `Done, waiting for you · ${about}` };
+    return { tone: 'wait', words: `${first.doing} · ${about}` };
   }
   /** A workplace with nobody in it is locked. The Chairman's building never is: he is always in. */
   locked(site: Site) { return this.isWorkplace(site) && !this.isHeadquarters(site) && !this.inside(site).length && !this.o.otherWork(site); }
