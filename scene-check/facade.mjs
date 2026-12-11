@@ -1,6 +1,7 @@
 import {shoot} from './base.mjs'
 import {save} from './stage.mjs'
 process.env.TIER='low'
+process.env.ON_ROUTE='1';
 await shoot(3200,1800,1,async p=>{
  await p.evaluate(()=>stage.freeze());await p.waitForTimeout(400);
  await p.evaluate(()=>{stage.map(200,0,.7,20,100);stage.frame();document.querySelector('[data-act=sample][data-sid=fix]').click()});

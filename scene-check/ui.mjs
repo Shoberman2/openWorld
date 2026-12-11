@@ -2,12 +2,15 @@ import {shoot} from './base.mjs';
 const W=1696,H=954;
 await shoot(W,H,1.5,async p=>{
  const snap=async(name)=>{
-  await p.screenshot({path:'rushes/'+name+'.png'});
+  await p.screenshot({timeout:120000,path:'rushes/'+name+'.png'});
   console.log(name,await p.evaluate(()=>[document.querySelector('.ow-chat').getBoundingClientRect().toJSON(),document.querySelector('.owc-msg.bot')?.innerText]));
  };
  const pause=ms=>p.waitForTimeout(ms);
  await p.evaluate(()=>{__ow.dayNight.hour=8.1;__ow.overlook.idle=0;__ow.overlook.quiet=0;});
- await pause(7500);
+ await pause(500);
+ // Hold the canvas during the UI take. CSS and the scripted response run on the normal clock.
+ await p.evaluate(()=>{ __ow.engine.render=()=>{} });
+ await pause(3500);
  await snap('ask');
  const opt=p.locator('[data-act=sample][data-sid=fix]');
  console.log('sample bounds',await opt.boundingBox());

@@ -44,7 +44,7 @@ await shoot(w,w*9/16,1,async p=>{
    return [a.toArray(),yaw,old.rotation.toArray(),bot.root.children.map(x=>[x.type,x.position.toArray()]),ow.generic.it.title]
  }));
  await p.waitForTimeout(140);
- const angle=Number(process.env.ANGLE??1.25);
+ const angle=Number(process.env.ANGLE??.81);
  if(scouting){
    for(let i=0;i<100;i++){
     if([0,50,76,96].includes(i))for(let j=0;j<8;j++)save('review/bed'+i+'a'+j,await ev(([i,j])=>sleepFrame(i,j*Math.PI/4,true),[i,j]));

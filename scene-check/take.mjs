@@ -3,8 +3,10 @@ import {shoot} from './base.mjs';
 import {save} from './stage.mjs';
 import fs from 'node:fs';
 const select=process.argv[2]||'all', scout=!!process.env.SCOUT, W=scout?800:process.env.TIER==="low"?3200:1920;
+const keep=process.env.ONLY?.split(',');
 const root=scout?'review':'rushes';
 const include=s=>select==='all'||select.split(',').includes(s);
+process.env.ON_ROUTE='1';
 await shoot(W,W*9/16,1,async p=>{
  const ev=(f,args)=>p.evaluate(f,args), sleep=t=>p.waitForTimeout(t);
  const freeze=async()=>{await ev(()=>stage.freeze());await sleep(190)};
@@ -42,14 +44,19 @@ await shoot(W,W*9/16,1,async p=>{
      const a=r.position;
      stage.map(33,.66,.71,a.x,a.z);
      const actor=[...residents.residents.values()][0];
+     // Block the approach along the outward normal of each doorway. Keep one stride update per frame.
+     const b=actor.bot;
+     if(!b.advance){
+       b.advance=b.update.bind(b);
+       b.update=(dt)=>{if(b.directed!=null)b.speed=b.directed;b.advance(dt)};
+     }
+     b.directed=null;
      if(name==='exit'){
-      actor.timer=2.22;actor.bot.reading=false;
-      shot=(ow,c)=>{
-        const p=actor.bot.root.position.copy(r.home.door).lerp(r.home.approach,.08+.92*u);
-        actor.bot.speed=r.home.door.distanceTo(r.home.approach)*.92*24/44;
-        actor.bot.update(1/24);
+       actor.timer=2.22;b.reading=false;b.directed=.92;
+       shot=(ow,c)=>{
+        const p=b.root.position.copy(r.home.door).lerp(r.home.approach,.04+.96*u);
         point(c,p,doorHeading+.22+.39*u,5.15-1.4*u,1.55-.54*u,.85,34);
-      }
+       }
      }
      if(name==='group'){
        const h=streetHeading;
@@ -70,14 +77,25 @@ await shoot(W,W*9/16,1,async p=>{
          b.update(1/24)
        });
        shot=(ow,c)=>{const target=a.clone();target.x-=Math.sin(h)*1.8;target.z-=Math.cos(h)*1.8;
-       point(c,target,h+.68+.54*u,6.1+1.35*u,3.18+1.7*u,.8,33)};
+       point(c,target,h-.80-.52*u,6.8+.3*u,3.82+1.4*u,.78,35)};
      }
      if(name==='arrival'){
-       const front=r.site.doorOut;
-       shot=(ow,c)=>point(c,a,Math.atan2(front.x,front.z)-.31+.24*u,5.5+2*u,2.3+1.2*u,1.3,41);
+       const front=r.site.doorOut,theta=Math.atan2(front.x,front.z);
+       b.directed=2.02;
+       shot=(ow,c)=>{
+         const p=b.root.position.copy(r.site.door).addScaledVector(front,4.68-4.3*u);
+         b.root.rotation.y=theta+Math.PI;b.root.visible=true;
+         point(c,p,theta-.27+.19*u,4.85+1.32*u,1.64+.62*u,1.2,38)
+       }
      }
      if(name==='prompt')shot=(ow,c)=>point(c,a,window.doorHeading-.41+.61*u,3.65-.74*u,1.21-.25*u,.79,33);
-     if(name==='walk')shot=(ow,c)=>point(c,a,window.doorHeading+.64+.63*u,3.3+.54*u,1.02-.42*u,.84,32,.14);
+     if(name==='walk'){
+       shot=(ow,c)=>{
+        b.root.position.copy(r.home.approach);b.root.position.x-=2.85*u;
+        b.root.rotation.y=doorHeading+Math.min(1,i/7)*Math.PI*.5;
+        point(c,b.root.position,doorHeading+.42-.33*u,3.9+.46*u,1.02-.26*u,.84,32,.13);
+       };
+     }
      if(name==='track')shot=(ow,c)=>point(c,a,window.streetHeading+.55+.82*u,3.7+.82*u,.94-.22*u,.84,32,.16);
      if(name==='pass')shot=(ow,c)=>point(c,a,window.streetHeading+2.74+.49*u,4.44+3*u,2.15+2.8*u,1.2,32);
     }
@@ -88,7 +106,9 @@ await shoot(W,W*9/16,1,async p=>{
  const span=async(name,n,pre=0)=>{
   let state;
   for(let i=-pre;i<n;i++){
-    const draw=!scout||i===0||i===n-1||i%10===0||i<0;
+    const ranges={walk:[3,28],track:[3,51],arrival:[13,45],keys:[2,43],chair:[5,49],pass:[1,30]};
+    const [low,high]=ranges[name]||[-1,n];
+    const draw=(!keep||keep.includes(name)&&i>=low-1&&i<=high)&&(!scout||i===0||i===n-1||i%10===0||i<0);
     let [jpeg,info]=await ev(([key,i,n,draw])=>take(key,Math.max(i,0)/(n-1),i,draw),[name,i,n,draw]);
     state=info;
     if(i>=0&&draw)save(root+'/'+name+i,jpeg);
@@ -104,7 +124,7 @@ await shoot(W,W*9/16,1,async p=>{
    return [stage.info(),r.id,Array.from(__ow.residents.residents.values())[0].trip.map(a=>[a.mode,a.points.length])]}));
   if(include('street')){
   console.log('door',await ev(()=>{let r=__ow.residents.snapshot[0];return [r.home.door.toArray(),r.home.approach.toArray(),r.site.door.toArray(),r.site.doorOut.toArray(),r.model]}));
-  await span('exit',45);
+  await span('exit',45,1);
   await ev(()=>{const actor=[...__ow.residents.residents.values()][0];actor.bot.reading=true;actor.timer=2.08});
   await span('prompt',45,3);
   console.log('start',await ev(()=>{for(let k=0;k<80&&stage.info()[0]==='Getting a prompt';k++)stage.frame(false);return stage.info()}));
@@ -115,8 +135,9 @@ await shoot(W,W*9/16,1,async p=>{
     stage.frame(false)
    }});
   console.log('street',straight);
-  if(straight){await span('track',54,3);await span('group',45);await ev(()=>window.crew.forEach(b=>b.root.removeFromParent()));await span('pass',35)}
+  if(straight){await span('track',54,3);await span('group',45);await ev(()=>window.crew?.forEach(b=>b.root.removeFromParent()));await span('pass',35)}
   }
+  if(keep&&!keep.some(x=>['arrival','keys','chair'].includes(x)))return;
   for(let i=0;i<42;i++){
    let info=await ev(()=>{const {residents:r}=__ow;for(let k=0;k<200;k++){
     const a=r.snapshot[0];if(['At work','Waiting for input','Sleeping'].includes(a.phase)||a.position.distanceTo(a.site.door)<5.4)break;
@@ -133,11 +154,12 @@ await shoot(W,W*9/16,1,async p=>{
   if(process.env.TIER==='low')await span(process.env.TIER==='low'?'tower':'lights',60,1);
   if(process.env.TIER==='low')return;
   if(include('evening'))await span('evening',90,6);
+  if(keep&&!keep.includes('keys')&&!keep.includes('chair'))return;
   await ev(()=>{__ow.dayNight.hour=16.3;stage.frame()});
   await ev(()=>{stage.thaw();document.querySelector('.owc-head [data-act=more]').click()});
   await sleep(330);
   await ev(()=>document.querySelector('.owc-pop [data-act=watch]').click());
-  await p.waitForFunction(()=>__ow.generic?.it.occupantSpots()?.length,null,{timeout:14000});
+  await p.waitForFunction(()=>__ow.generic?.it.occupantSpots()?.length,null,{timeout:95000});
   await sleep(930);
   await freeze();
   console.log('office',await ev(()=>[__ow.generic.it.occupantSpots(),__ow.generic.it.scene.children.filter(c=>c.name==='bot').map(c=>[c.position.toArray(),c.rotation.y])]));
@@ -145,7 +167,7 @@ await shoot(W,W*9/16,1,async p=>{
  }
  if(include('chair')){
   await ev(()=>{stage.thaw();void __ow.visitMaster()});
-  await p.waitForFunction(()=>__ow.generic?.it.title?.includes('Boardroom'),null,{timeout:20000});await sleep(1050);
+  await p.waitForFunction(()=>__ow.generic?.it.title?.includes('Boardroom'),null,{timeout:95000});await sleep(1050);
   await freeze();
   console.log('chair',await ev(()=>[__ow.generic.it.occupantSpots(),__ow.engine.camera.position.toArray()]));
   await span('chair',60,4);
