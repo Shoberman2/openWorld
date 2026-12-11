@@ -2,6 +2,8 @@
 // residents. One copy for the whole page, so a reply that streams in moves the text and the agent together.
 import type { ChatAccess, ChatFolder, ChatMessage, ChatMode, ChatModelOption, ChatOptions, ChatPart, ChatProject, ChatState, ChatThread, ChatThreadInfo, ServerMsg, TourProgress } from '../../../shared/types.ts';
 import { onLive, onLiveOpen } from '../api.ts';
+import { DEMO } from '../demo.ts';
+import { demoFetch } from './demoBackend.ts';
 import { setChairName } from './chairName.ts';
 
 export type ChatEvent =
@@ -18,7 +20,8 @@ const GENERAL: ChatProject = { id: 'general', name: 'General', dir: null };
 export interface SendWith { model: string | null; access: ChatAccess; mode: ChatMode; options: ChatOptions; /** To the Chairman: he is briefed on every other chat. */ chair?: boolean }
 
 async function call<T>(method: string, url: string, body?: unknown): Promise<T> {
-  const res = await fetch(url, { method, headers: body === undefined ? undefined : { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
+  // On the web demo the chat's server is in the page (demoBackend.ts): there is no computer behind the website.
+  const res = await (DEMO ? demoFetch : fetch)(url, { method, headers: body === undefined ? undefined : { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
   const out = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error((out as { error?: string }).error || `The server answered ${res.status}.`);
   return out as T;

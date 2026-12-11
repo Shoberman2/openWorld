@@ -191,13 +191,8 @@ body.photo-mode .ow-chat, body.settings-open .ow-chat { visibility: hidden; }
 .owc-pick.owc-hear[data-s="starting"], .owc-pick.owc-hear[data-s="thinking"] { background: color-mix(in srgb, var(--c-ink) 8%, transparent); color: var(--c-ink) !important; }
 .owc-pick.owc-hear[data-s="listening"] { background: color-mix(in srgb, var(--c-ok) calc(14% + var(--lvl, 0) * 36%), transparent); color: var(--c-ink) !important; }
 /* While the microphone is on, the box says so in full ink. */
-.ow-chat.hearing .owc-quick::placeholder, .ow-chat.hearing .owc-bar-text, .ow-chat.hearing .owc-compose textarea::placeholder { color: var(--c-ink); opacity: 1; }
+.ow-chat.hearing .owc-quick::placeholder, .ow-chat.hearing .owc-compose textarea::placeholder { color: var(--c-ink); opacity: 1; }
 .owc-speak[data-s="listening"] { background: color-mix(in srgb, var(--c-ok) calc(12% + var(--lvl, 0) * 36%), transparent); color: var(--c-ink) !important; }
-/* The web demo's bar: its words open a note on what the chat does in the app (chat/demoDock.ts). */
-.owc-bar-demo { padding: 0; cursor: default; }
-.owc-bar-demo .owc-speak { padding: 0 22px 0 16px; }
-.owc-bar-main { display: flex; align-items: center; flex: 1; min-width: 0; height: 100%; padding: 0 9px 0 20px; border: 0; background: none; text-align: left; cursor: text; }
-.owc-bar-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .owc-dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--c-ink-3); opacity: .4; }
 .owc-dot[data-s="working"] { background: var(--c-ok); opacity: 1; animation: owc-pulse 1.6s ease-in-out infinite; }
@@ -571,13 +566,18 @@ body.chat-docked:not(.earth-mode) #minimap:not(.big), body.chat-full:not(.earth-
   .owc-send, .owc-compose, .owc-caret { transition: none; }
 }
 
-/* The web demo: the bar opens a note about the app, not a chat (chat/demoDock.ts). */
-.owc-demo { height: auto; }
-.owc-demo .owc-body { padding-bottom: 26px; }
-.owc-demo .owc-empty { margin-top: 4px; }
-.owc-demo .owc-get { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 20px; }
-.owc-demo a.owc-send, .owc-demo a.owc-link { display: inline-flex; align-items: center; margin-left: 0; text-decoration: none; }
-.owc-demo a.owc-link { font-size: 16px !important; }
+/* The web demo on a phone: the lines under the bar wait until the bar is in use, so the city's own bar, just under it, stays in reach. */
+@media (max-width: 700px) {
+  .ow-chat.demo.listing:not(.open):not(:focus-within) :is(.owc-lines, .owc-slot, .owc-more) { display: none; }
+}
+/* The web demo: chats to ask with one tap (the question, and under it what it is there to show), with where the app is. */
+.owc-samples { margin-top: 8px; }
+.owc-sample { display: flex; flex-direction: column; gap: 1px; width: calc(100% + 24px); }
+.owc-sample span { font-weight: 600; }
+.owc-sample small { color: var(--c-ink-2); font-size: 14px; font-weight: 400; }
+.owc-samples .owc-get { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 16px; }
+.owc-samples a.owc-send, .owc-samples a.owc-link { display: inline-flex; align-items: center; margin-left: 0; text-decoration: none; }
+.owc-samples a.owc-link { font-size: 16px !important; }
 
 /* The Chairman's tour at the first launch (welcome.ts): his words read like any reply, your answers are the
    quiet text buttons an empty chat offers, and the last one is a box for his name. */

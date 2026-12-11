@@ -17,6 +17,9 @@ import { startTour, type Tour } from './welcome.ts';
 import { onPrefs, prefs, setPref, type Prefs } from '../prefs.ts';
 import { away, canNotify, setNotify } from '../background.ts';
 import { track } from '../api.ts';
+import { DEMO, REPO_URL } from '../demo.ts';
+import { demoBegun, demoFetch, demoReset, demoSamples } from './demoBackend.ts';
+import type { DemoSample } from './demoScript.ts';
 
 export interface DockHooks {
   /** Let the mouse go, so the cursor can reach the chat. */
@@ -341,6 +344,8 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       </div>
       <div class="owc-size" title="Drag to size the window"></div>
     </section>`;
+  // The web demo styles a few things its own way (dock.css: the bar on a phone).
+  if (DEMO) root.classList.add('demo');
   document.body.append(root);
   document.body.classList.add('has-chat');
   const bar = root.querySelector<HTMLElement>('.owc-bar')!;
@@ -1098,7 +1103,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     searchRequest = request;
     searchTimer = window.setTimeout(async () => {
       try {
-        const res = await fetch(`/api/chat/search?q=${encodeURIComponent(query)}`, { signal: request.signal });
+        const res = await (DEMO ? demoFetch : fetch)(`/api/chat/search?q=${encodeURIComponent(query)}`, { signal: request.signal });
         if (!res.ok) throw new Error(String(res.status));
         const { hits } = await res.json() as { hits: ChatSearchHit[] };
         if (request.signal.aborted) return;
@@ -1268,6 +1273,8 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       again.disabled = usageBusy;
       footEl.append(el('span', '', mins < 1 ? 'Checked just now' : `Checked ${mins} min ago`), again);
       bodyEl.append(footEl);
+      // The web demo has no plans to read: its meters are a sample, and say so.
+      if (DEMO) bodyEl.append(el('p', 'owc-usage-note', 'Sample numbers. In the app these are your own plans.'));
     }
     box.append(bodyEl);
   }
@@ -1279,7 +1286,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     usageAsked = Date.now();
     drawUsage();
     try {
-      const res = await fetch(`/api/usage${fresh ? '?refresh=1' : ''}`);
+      const res = await (DEMO ? demoFetch : fetch)(`/api/usage${fresh ? '?refresh=1' : ''}`);
       if (!res.ok) throw new Error(String(res.status));
       usage = (await res.json()) as UsageReport;
       usageAt = Date.now();
@@ -1290,6 +1297,52 @@ export function installChatDock(hooks: DockHooks): ChatDock {
   }
   // While the window is open the numbers stay fresh, and the "checked" line keeps the time.
   setInterval(() => { if (open && !away()) { void loadUsage(); drawUsage(); } }, 60_000);
+
+  // ---------- the web demo: chats to ask with one tap, since no model of the visitor's own can answer there ----------
+  /** The sample chats still to ask, with what the page is and where the app is. `to`: only the ones for the Chairman, or all. */
+  function samplesInto(into: HTMLElement, only: 'chair' | 'all') {
+    const left = demoSamples().filter((x) => only === 'all' || x.to === 'chair');
+    for (const sample of left) {
+      const b = el('button', 'owc-starter owc-sample');
+      b.type = 'button';
+      b.dataset.act = 'sample';
+      b.dataset.sid = sample.id;
+      b.append(el('span', '', sample.ask), el('small', '', sample.shows));
+      into.append(b);
+    }
+    return left.length;
+  }
+  function demoBlock() {
+    const block = el('div', 'owc-empty owc-samples');
+    const left = demoSamples().length;
+    block.append(el('h3', '', left ? 'Try Asking' : 'That Is The Preview'));
+    block.append(el('p', '', left
+      ? 'This page is a preview, so the replies are scripted. Ask one and watch its agent go to work in the city.'
+      : 'Those replies were scripted. In the app your own models answer, and work in your own folders.'));
+    samplesInto(block, 'all');
+    const get = el('div', 'owc-get');
+    get.innerHTML = `<a class="owc-send" data-get="mac" href="${REPO_URL}/releases/latest" target="_blank" rel="noopener">Download for Mac</a><a class="owc-link" data-get="github" href="${REPO_URL}" target="_blank" rel="noopener">View on GitHub</a>`;
+    if (demoBegun()) { const again = el('button', 'owc-link', 'Start over'); again.type = 'button'; again.dataset.act = 'demo-reset'; again.title = 'Clear these chats and ask the samples again'; get.append(again); }
+    block.append(get);
+    return block;
+  }
+  /** Ask one sample: the Chairman's go to him, the others start a chat in their project with their model and mode. */
+  function askSample(sample: DemoSample) {
+    if (starting || barStarting) return;
+    track('demo_sample', { id: sample.id });
+    if (sample.to === 'chair') { tell(sample.ask); return; }
+    if (!chat.projects.some((p) => p.id === sample.to)) return;
+    const was = { model: draftModel, mode: draftMode };
+    projectId = sample.to;
+    draftModel = sample.model;
+    draftMode = sample.mode;
+    show('home');
+    void send(sample.ask);
+    // The sample's model and mode are its own: the next chat you start yourself begins as you left things.
+    draftModel = was.model;
+    draftMode = was.mode;
+    remember();
+  }
 
   function renderHome() {
     if (homeWrap.parentElement !== body) body.replaceChildren(homeWrap);
@@ -1312,14 +1365,15 @@ export function installChatDock(hooks: DockHooks): ChatDock {
         wrap.append(hint);
       }
       const starters = (into: HTMLElement) => { for (const s of STARTERS) { const b = el('button', 'owc-starter', s); b.type = 'button'; b.dataset.act = 'starter'; into.append(b); } };
-      if (split) {
+      if (DEMO) wrap.append(demoBlock());
+      if (split && !DEMO) {
         // The list is beside this: here a new chat starts.
         const start = el('div', 'owc-empty');
         start.append(el('h3', '', 'What Should We Work On?'), el('p', '', `A new chat in ${chat.project(projectId).name}. An agent wakes up, heads to the project building and gets to work where you can watch.`));
         starters(start);
         wrap.append(start);
-      } else {
-        if (!chat.threads.length && !chat.setupHint) {
+      } else if (!split) {
+        if (!chat.threads.length && !chat.setupHint && !DEMO) {
           const empty = el('div', 'owc-empty');
           empty.append(el('h3', '', 'The City Is Quiet'), el('p', '', 'Say what you need below. An agent wakes up, heads to the project building and gets to work where you can watch.'));
           starters(empty);
@@ -1411,10 +1465,13 @@ export function installChatDock(hooks: DockHooks): ChatDock {
   function renderFolders() {
     body.replaceChildren();
     const wrap = el('div', 'owc-folders');
-    wrap.append(el('p', 'owc-quiet', 'A project is a folder on this computer. Its agents read and work inside it, and it gets a building in the city.'));
+    wrap.append(el('p', 'owc-quiet', DEMO
+      ? 'A project is a folder on your computer. Its agents read and work inside it, and it gets a building in the city. This preview has sample folders to add.'
+      : 'A project is a folder on this computer. Its agents read and work inside it, and it gets a building in the city.'));
     const form = el('form', 'owc-path');
     form.innerHTML = '<input type="text" name="dir" placeholder="Paste a folder path" aria-label="Folder path" autocomplete="off" spellcheck="false"><button type="submit" class="owc-send">Add</button>';
-    wrap.append(form);
+    // There are no folders to paste a path to on the web demo.
+    if (!DEMO) wrap.append(form);
     const mine = chat.projects.filter((p) => p.dir);
     if (mine.length) {
       wrap.append(el('h3', '', 'In The City'));
@@ -1431,9 +1488,9 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       }
     }
     const rest = (folders ?? []).filter((f) => !f.added && !mine.some((p) => p.dir === f.dir));
-    wrap.append(el('h3', '', 'On This Computer'));
+    wrap.append(el('h3', '', DEMO ? 'Sample Folders' : 'On This Computer'));
     if (!folders) wrap.append(el('p', 'owc-quiet', 'Looking for project folders'));
-    else if (!rest.length) wrap.append(el('p', 'owc-quiet', 'No other project folders were found in your home folder. Paste a path above.'));
+    else if (!rest.length) wrap.append(el('p', 'owc-quiet', DEMO ? 'Every sample folder is in the city.' : 'No other project folders were found in your home folder. Paste a path above.'));
     for (const f of rest) {
       const row = el('button', 'owc-folder pick');
       row.type = 'button';
@@ -1563,7 +1620,8 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       // The Chairman before his first message.
       const empty = el('div', 'owc-empty');
       empty.append(el('h3', '', TheChair()), el('p', '', 'The master agent. He needs no project, knows what every other chat is doing, and hears what you type into the small bar.'));
-      for (const text of STARTERS) { const b = el('button', 'owc-starter', text); b.type = 'button'; b.dataset.act = 'starter'; empty.append(b); }
+      // On the web demo his starters are the sample chats that are his, sent with one tap.
+      if (!DEMO || !samplesInto(empty, 'chair')) for (const text of STARTERS) { const b = el('button', 'owc-starter', text); b.type = 'button'; b.dataset.act = 'starter'; empty.append(b); }
       list.append(empty);
     } else if (!msgs) {
       list.append(el('p', 'owc-quiet', 'Opening the chat'));
@@ -1854,7 +1912,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       menu.note = 'Finding files';
       menu.timer = window.setTimeout(async () => {
         try {
-          const res = await fetch(`/api/chat/projects/${encodeURIComponent(project.id)}/files?q=${encodeURIComponent(query)}`, { signal: request.signal });
+          const res = await (DEMO ? demoFetch : fetch)(`/api/chat/projects/${encodeURIComponent(project.id)}/files?q=${encodeURIComponent(query)}`, { signal: request.signal });
           if (!res.ok) throw new Error(String(res.status));
           const { files } = await res.json() as { files: string[] };
           if (composerMenu !== menu) return;
@@ -2030,7 +2088,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       }
       if (want && !list.childElementCount) list.append(el('p', 'owc-quiet', 'No model by that name.'));
       popEl.append(list);
-      if (hooks.openSettings) { const add = option('Connect another model', 'settings', {}, false); add.classList.add('quiet'); popEl.append(add); }
+      if (hooks.openSettings) { const add = option(DEMO ? 'Use your own models in the app' : 'Connect another model', 'settings', {}, false); add.classList.add('quiet'); popEl.append(add); }
     } else if (pop === 'mode') {
       const chosen = pickedMode();
       for (const key of ['work', 'plan'] as ChatMode[]) popEl.append(option(MODE[key][0], 'set-mode', { v: key }, key === chosen, MODE[key][1]));
@@ -2042,11 +2100,13 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       popEl.append(option('Add a project folder', 'folders', {}, false));
     } else if (pop === 'menu') {
       const waiting = hooks.inboxCount?.() ?? 0;
-      popEl.append(option(chat.instructions || chat.project(projectId).instructions ? 'Instructions' : 'Add instructions', 'rules', {}, false), option('Customize', 'custom', {}, false), option('Connect a model', 'settings', {}, false));
+      popEl.append(option(chat.instructions || chat.project(projectId).instructions ? 'Instructions' : 'Add instructions', 'rules', {}, false), option('Customize', 'custom', {}, false), DEMO ? option('Use your own models', 'settings', {}, false, 'In the OpenWorld app') : option('Connect a model', 'settings', {}, false));
       // With something waiting the inbox is at the top of the list already.
       if (hooks.openInbox && !waiting) popEl.append(option('Inbox', 'inbox', {}, false));
       if (hooks.showResidents) popEl.append(option('Residents', 'residents', {}, false));
-      popEl.append(option('Take the tour', 'tour', {}, false, `${TheChair()} shows you around`), option(`Rename ${theChair()}`, 'chair-name', {}, false));
+      // His tour sets up the app (models, folders, alerts): there is nothing to set up on the web demo.
+      if (!DEMO) popEl.append(option('Take the tour', 'tour', {}, false, `${TheChair()} shows you around`));
+      popEl.append(option(`Rename ${theChair()}`, 'chair-name', {}, false));
       popEl.append(option('Settings', 'all-settings', {}, false));
     } else if (pop === 'more') {
       const chair = !!t && t.id === defaultId;
@@ -2054,7 +2114,8 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       else if (hooks.watch) popEl.append(option('Watch in the city', 'watch', {}, false));
       // The Chairman's chat is the one the bar talks to: any chat can take that place, and it can be started over.
       popEl.append(option('Rename', 'rename', {}, false), chair ? option(`Start over with ${theChair()}`, 'fresh-default', {}, false, 'This chat stays in the list') : option(`Make this ${theChairs()} chat`, 'make-default', {}, false, 'The bar talks to it'));
-      if (chair) popEl.append(option(`Rename ${theChair()}`, 'chair-name', {}, false, 'What you call him'), option('Take the tour', 'tour', {}, false, 'He shows you around'));
+      if (chair) popEl.append(option(`Rename ${theChair()}`, 'chair-name', {}, false, 'What you call him'));
+      if (chair && !DEMO) popEl.append(option('Take the tour', 'tour', {}, false, 'He shows you around'));
       popEl.append(option('Instructions', 'rules', {}, false), option('Customize', 'custom', {}, false), option('Delete chat', 'delete', {}, false));
     } else if (pop === 'delete') {
       popEl.append(el('p', 'owc-quiet', 'Delete this chat for good? The project folder is not touched.'));
@@ -2320,6 +2381,8 @@ export function installChatDock(hooks: DockHooks): ChatDock {
   // ---------- clicks ----------
   root.addEventListener('click', (ev) => {
     const target = ev.target as HTMLElement;
+    // The web demo: which way out was taken (the download, or the code). The demo's server keeps no events today.
+    if (DEMO) { const got = target.closest<HTMLElement>('[data-get]'); if (got) track('demo_get', { what: got.dataset.get }); }
     const copy = target.closest<HTMLElement>('.owc-copy');
     if (copy) {
       const code = copy.closest('.code')?.querySelector('pre')?.textContent ?? '';
@@ -2393,6 +2456,9 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       case 'chair-name': pop = null; beginTour('name'); break;
       case 'new': newChat(hit.dataset.pid!); break;
       case 'starter': input.value = hit.textContent ?? ''; grow(); input.focus(); break;
+      // The web demo only (the `DEMO` checks keep its scripted chats out of the app's build).
+      case 'sample': if (DEMO) { const sample = demoSamples().find((x) => x.id === hit.dataset.sid); if (sample) askSample(sample); } break;
+      case 'demo-reset': if (DEMO) { demoReset(); defaultId = null; threadId = null; projectId = 'general'; remember(); show('home'); } break;
       // The last thing he offers: a first chat in the project that was just added.
       case 'tour-project': if (chat.projects.some((p) => p.id === hit.dataset.pid)) { projectId = hit.dataset.pid!; remember(); show('home'); } break;
       case 'folders': show('folders'); break;
@@ -2773,7 +2839,17 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       setOpen(true);
       if (first && !(tour && !tour.done)) show('thread', first.id); else show('thread', null, true);
     },
-    welcome() { tourAsked = true; maybeTour(); },
+    welcome() {
+      // On the web demo there is nothing to set up: the chat opens once on its sample chats instead (not on a phone, where it would cover the city).
+      if (DEMO) {
+        let shown = false;
+        try { shown = sessionStorage.getItem('ow.demo.shown') === '1'; sessionStorage.setItem('ow.demo.shown', '1'); } catch { /* private mode */ }
+        if (!shown && !open && !phone()) { const was = lastMode; setMode('win', false); lastMode = was; show('home'); }
+        return;
+      }
+      tourAsked = true;
+      maybeTour();
+    },
     tellMaster: (text) => tell(text.trim()),
     hear(text, chairman) {
       const words = text.trim();
