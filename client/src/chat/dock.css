@@ -589,6 +589,11 @@ body.chat-docked:not(.earth-mode) #minimap:not(.big), body.chat-full:not(.earth-
 .owc-tour-says.fresh, .owc-tour-answers, .owc-tour-name { animation: owc-tour-in .28s ease-out both; }
 .owc-tour-answers { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: -8px; }
 .owc-tour-answers .owc-starter { font-weight: 600; }
+.owc-tour-folders { display: flex; flex-direction: column; gap: 2px; margin-top: -10px; animation: owc-tour-in .28s ease-out both; }
+.owc-tour-folders + .owc-tour-answers { margin-top: -12px; }
+.owc-tour-wait { margin-top: -8px; font-size: 16px; }
+.owc-tour-note { margin: -12px 0 0; color: var(--c-ink-2); font-size: 16px; line-height: 1.45; }
+.owc-tour-note.bad { color: var(--c-bad); }
 .owc-tour-name { display: flex; align-items: stretch; max-width: 380px; min-height: 52px; margin-top: -6px; border-radius: 999px; background: var(--c-dim); overflow: hidden; }
 .owc-tour-name:focus-within { box-shadow: 0 0 0 2px var(--c-ink); }
 .owc-tour-name input { flex: 1; min-width: 0; padding: 0 8px 0 20px; border: 0; outline: 0; background: none; color: var(--c-ink); font: inherit; font-size: 16px; }
@@ -598,4 +603,4 @@ body.chat-docked:not(.earth-mode) #minimap:not(.big), body.chat-full:not(.earth-
 .owc-tour-name button:disabled { background: color-mix(in srgb, var(--c-ink) 22%, transparent); cursor: default; }
 .ow-chat .owc-tour-name button:focus-visible { outline-offset: -4px; outline-color: var(--c-bg); }
 @keyframes owc-tour-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
-@media (prefers-reduced-motion: reduce) { .owc-tour-says.fresh, .owc-tour-answers, .owc-tour-name { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .owc-tour-says.fresh, .owc-tour-answers, .owc-tour-name, .owc-tour-folders { animation: none; } }
