@@ -15,7 +15,8 @@ import { matchSlash, rankCommands } from './slash.ts';
 import { chairName, givenChairName, theChair, TheChair, theChairs } from './chairName.ts';
 import { startTour, type Tour } from './welcome.ts';
 import { onPrefs, prefs, setPref, type Prefs } from '../prefs.ts';
-import { away } from '../background.ts';
+import { away, canNotify, setNotify } from '../background.ts';
+import { track } from '../api.ts';
 
 export interface DockHooks {
   /** Let the mouse go, so the cursor can reach the chat. */
@@ -269,6 +270,8 @@ export function installChatDock(hooks: DockHooks): ChatDock {
   let tour: Tour | null = null;
   /** The city asked for the tour before the chats were read. */
   let tourAsked = false;
+  /** His setup sent you to the page where a folder is chosen: adding one there, or going back, returns to him. */
+  let tourOut = false;
   /** A new chat whose first message is on its way to the server. */
   let starting: { text: string } | null = null;
   /** A message sent in the open thread that the server hasn't echoed yet. */
@@ -1540,7 +1543,8 @@ export function installChatDock(hooks: DockHooks): ChatDock {
   const toEnd = () => { body.scrollTop = body.scrollHeight; };
 
   function renderThread() {
-    const naming = !!tour?.typing;
+    // The cursor was in his setup (the box for his name, one of the answers): it stays there through the redraw.
+    const held = tour && tour.el.contains(document.activeElement) ? (document.activeElement as HTMLElement) : null;
     body.replaceChildren();
     const list = el('div', 'owc-msgs');
     const t = current();
@@ -1569,25 +1573,48 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       if (sending) list.append(bubble(sending, true));
     }
     body.append(list);
-    if (naming) tour?.focus();
+    if (held?.isConnected) held.focus({ preventScroll: true });
     toEnd();
   }
 
   // ---------- his tour at the first launch ----------
   /** The tour has the page: the box you type in waits until his last question is answered. */
   const touring = () => !!tour && !tour.done && view === 'thread' && !threadId && asDefault;
+  /** He is on the page: his setup has the middle of the window. */
+  const withHim = () => view === 'thread' && !threadId && asDefault;
   function beginTour(only: 'all' | 'name' = 'all') {
+    // The first setup is kept as it goes and goes on from where it was left. Taken again from the menu, it starts over.
+    const first = only === 'all' && !chat.welcomed;
+    tourOut = false;
     tour = startTour({
       face: () => faceFor(null),
-      keys: () => (phone() ? null : hooks.tourKeys?.() ?? null),
       name: () => givenChairName(),
-      moved: () => { renderHead(); renderTools(); requestAnimationFrame(toEnd); },
-      named: (name, toured) => {
-        void chat.saveChair({ name, welcomed: true, how: only === 'name' ? undefined : toured ? 'tour' : 'skipped' }).catch((e: Error) => { problem = e.message; renderTools(); });
+      facts: () => ({
+        keys: phone() ? null : hooks.tourKeys?.() ?? null,
+        models: chat.models,
+        defaultModel: chat.model(draftModel)?.id ?? null,
+        setupHint: chat.setupHint,
+        projects: chat.projects.filter((p) => p.dir),
+        alerts: { can: canNotify(), on: prefs.notify && canNotify() && Notification.permission === 'granted' },
+      }),
+      moved: () => { if (!withHim()) return; renderHead(); renderTools(); requestAnimationFrame(toEnd); },
+      named: (name, how) => {
+        void chat.saveChair({ name, welcomed: true, how: only === 'name' ? undefined : how }).catch((e: Error) => { problem = e.message; renderTools(); });
         render();
         if (open && !foot.hidden) input.focus({ preventScroll: true });
       },
-    }, only);
+      pickModel: (id) => { draftModel = id; remember(); },
+      connectModel: hooks.openSettings ? () => hooks.openSettings?.('agents') : undefined,
+      recheckModels: () => chat.refresh(false, true),
+      // Folders are looked for only now that they are asked for (the computer may ask to allow it).
+      findFolders: () => chat.folders(),
+      addProject: async (dir) => { const p = await chat.addProject(dir); projectId = p.id; remember(); return p; },
+      chooseFolder: () => { tourOut = true; show('folders'); },
+      setAlerts: (on) => setNotify(on),
+      saved: (progress) => { if (first) chat.saveTour(progress); },
+      did: (step, what, n) => track('onboarding', { step, did: what, first, ...(n == null ? {} : { n }) }),
+      starters: STARTERS,
+    }, only, first ? chat.tour : null);
     if (!open) {
       // He pops up as a window over the city, whatever the window was last time (that is kept for next time).
       const was = lastMode;
@@ -2065,7 +2092,8 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     view = next;
     asDefault = next === 'thread' && !id && fresh;
     // His tour is over (or it was only his name, asked again): leaving his page puts it away. The first tour waits for you.
-    if (tour && !asDefault && (tour.done || chat.welcomed)) tour = null;
+    if (tour && !asDefault && (tour.done || chat.welcomed) && !(tourOut && next === 'folders')) tour = null;
+    if (next !== 'folders' || !tour) tourOut = false;
     clearComposerMenu();
     dismissedTrigger = '';
     pop = null;
@@ -2352,7 +2380,8 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       case 'reset-window': pos = null; size = null; place(); remember(); if (measure()) render(); else renderCustom(); break;
       case 'make-default': if (t) { defaultId = t.id; remember(); pop = null; render(); } break;
       case 'fresh-default': defaultId = null; remember(); pop = null; show('thread', null, true); break;
-      case 'home': show('home'); break;
+      // The way back from the folder page his setup sent you to is back to him.
+      case 'home': if (tourOut && tour && !tour.done) show('thread', null, true); else show('home'); break;
       case 'reload': void chat.refresh(); break;
       case 'settings': if (pop) setPop(null); hooks.openSettings?.('agents'); break;
       case 'all-settings': if (pop) setPop(null); hooks.openSettings?.(); break;
@@ -2364,6 +2393,8 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       case 'chair-name': pop = null; beginTour('name'); break;
       case 'new': newChat(hit.dataset.pid!); break;
       case 'starter': input.value = hit.textContent ?? ''; grow(); input.focus(); break;
+      // The last thing he offers: a first chat in the project that was just added.
+      case 'tour-project': if (chat.projects.some((p) => p.id === hit.dataset.pid)) { projectId = hit.dataset.pid!; remember(); show('home'); } break;
       case 'folders': show('folders'); break;
       case 'add-folder': void addFolder(hit.dataset.dir!); break;
       case 'remove-project': void chat.removeProject(hit.dataset.pid!).then(() => { if (projectId === hit.dataset.pid) projectId = 'general'; if (view === 'folders') renderFolders(); }, (e: Error) => { problem = e.message; }); break;
@@ -2436,6 +2467,8 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     try {
       const p = await chat.addProject(dir);
       projectId = p.id;
+      // His setup sent you here for a folder: back to him, and he goes on.
+      if (tourOut && tour && !tour.done) { remember(); show('thread', null, true); tour.refresh(); tour.focus(); return; }
       show('home');
     } catch (e) {
       const field = body.querySelector<HTMLInputElement>('.owc-path input');
@@ -2636,6 +2669,8 @@ export function installChatDock(hooks: DockHooks): ChatDock {
 
   // Back in front of an open chat: what landed while you were away is read now.
   const backInFront = () => {
+    // His setup was waiting for a model to be connected (that is done outside this window): look again.
+    if (!away()) tour?.back();
     if (!away() && !open && peekId) renderPeek();
     if (away() || !open || view !== 'thread') return;
     const t = current();
@@ -2652,7 +2687,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       render();
       return;
     }
-    if (e.kind === 'state') maybeTour();
+    if (e.kind === 'state') { maybeTour(); tour?.refresh(); }
     renderBar();
     if (!open) {
       // The window is away: only what is open under the bar follows the news.

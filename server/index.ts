@@ -29,6 +29,7 @@ import { registerSchedules } from './schedules.ts';
 import { registerBriefing } from './briefing.ts';
 import { registerControl } from './control.ts';
 import { registerProviders, providerStatuses } from './providers/index.ts';
+import { onboardingStats } from './onboarding-stats.ts';
 import { guardHttp, localOnly, loopback, trustedRequest } from './guard.ts';
 import { registerTeam } from './team/index.ts';
 import { teamStats } from './team/stats.ts';
@@ -339,6 +340,9 @@ app.get('/api/stats', h(async () => {
     showcase: showcaseStats(),
     // Learning metric for teammates: of the sessions connected to a team, the share with 2+ people online at once.
     team: teamStats(),
+    // Learning metric for the first launch: of the Chairman's setups begun, the share answered through to his name
+    // (pass mark 0.6) and the share that added a project (pass mark 0.5), with where the rest were left.
+    onboarding: onboardingStats(lines),
     byDay,
     perSession: sessions
       ? Object.fromEntries(Object.entries(totals).map(([k, v]) => [k, Math.round((v / sessions) * 100) / 100]))

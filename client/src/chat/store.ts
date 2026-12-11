@@ -1,6 +1,6 @@
 // The chats themselves, kept in step with the server: the dock draws them and the city turns them into
 // residents. One copy for the whole page, so a reply that streams in moves the text and the agent together.
-import type { ChatAccess, ChatFolder, ChatMessage, ChatMode, ChatModelOption, ChatOptions, ChatPart, ChatProject, ChatState, ChatThread, ChatThreadInfo, ServerMsg } from '../../../shared/types.ts';
+import type { ChatAccess, ChatFolder, ChatMessage, ChatMode, ChatModelOption, ChatOptions, ChatPart, ChatProject, ChatState, ChatThread, ChatThreadInfo, ServerMsg, TourProgress } from '../../../shared/types.ts';
 import { onLive, onLiveOpen } from '../api.ts';
 import { setChairName } from './chairName.ts';
 
@@ -41,6 +41,8 @@ class ChatStore {
   chairName = '';
   /** His tour at the first launch is behind you. True until the chats are read, so nothing opens on a guess. */
   welcomed = true;
+  /** Where his first-launch setup was left (null: not begun, or over). */
+  tour: TourProgress | null = null;
   /** Threads whose messages are here. */
   private full = new Map<string, ChatThread>();
   /** Pieces of a reply that arrived before the thread itself did (a new chat's first words, a slow read). */
@@ -77,6 +79,7 @@ class ChatStore {
       this.instructions = s.instructions ?? '';
       this.chairName = s.chairName ?? '';
       this.welcomed = s.welcomed !== false;
+      this.tour = s.tour ?? null;
       setChairName(this.chairName);
       this.loaded = true;
       this.problem = null;
@@ -225,14 +228,21 @@ class ChatStore {
   /** Name the Chairman ('' takes the name away), or say his tour is over (`how`: finished, or passed up). */
   async saveChair(to: { name?: string; welcomed?: boolean; how?: 'tour' | 'skipped' }) {
     // The page goes on at once: a tour that is over does not come back because the save was slow.
-    if (to.welcomed !== undefined) this.welcomed = to.welcomed;
+    if (to.welcomed !== undefined) { this.welcomed = to.welcomed; if (to.welcomed) this.tour = null; }
     if (to.name !== undefined) { this.chairName = to.name.trim(); setChairName(this.chairName); }
     this.emit({ kind: 'state' });
-    const saved = await call<{ chairName: string; welcomed: boolean }>('PUT', '/api/chat/chair', to);
+    const saved = await call<{ chairName: string; welcomed: boolean; tour: TourProgress | null }>('PUT', '/api/chat/chair', to);
     this.chairName = saved.chairName;
     this.welcomed = saved.welcomed;
+    this.tour = saved.tour ?? null;
     setChairName(this.chairName);
     this.emit({ kind: 'state' });
+  }
+
+  /** Remember how far his setup got, so it goes on from there next time. Quiet: nothing on the page changes for it. */
+  saveTour(progress: TourProgress | null) {
+    this.tour = progress;
+    void call('PUT', '/api/chat/chair', { tour: progress }).catch(() => null);
   }
 
   /** What every agent is told in every chat. */

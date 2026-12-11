@@ -12,7 +12,7 @@ import { basename, isAbsolute, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import type { ChildProcess } from 'node:child_process';
 import type { Express, Request, Response } from 'express';
-import type { ChatAccess, ChatEngineId, ChatFolder, ChatMessage, ChatMode, ChatModelOption, ChatModelSetting, ChatOptions, ChatPart, ChatProject, ChatState, ChatThread, ChatThreadInfo, ServerMsg, ChatTurnUsage } from '../shared/types.ts';
+import type { ChatAccess, ChatEngineId, ChatFolder, ChatMessage, ChatMode, ChatModelOption, ChatModelSetting, ChatOptions, ChatPart, ChatProject, ChatState, ChatThread, ChatThreadInfo, ServerMsg, ChatTurnUsage, TourProgress } from '../shared/types.ts';
 import { subject } from '../shared/subject.ts';
 import { HOME, logEvent, readJson, run, spawnProc, writeJson } from './config.ts';
 import { loopback } from './guard.ts';
@@ -118,12 +118,20 @@ const threads = new Map<string, Stored>();
 const turns = new Map<string, Turn>();
 let projects: ChatProject[] = readJson<ChatProject[]>(PROJECTS, []).filter((p) => p && typeof p.id === 'string' && typeof p.dir === 'string');
 /** Your standing instructions for every chat. */
-const settings = { instructions: '', chairName: '', welcomed: false, ...readJson<{ instructions?: string; chairName?: string; welcomed?: boolean }>(SETTINGS, {}) };
+const settings: { instructions: string; chairName: string; welcomed: boolean; tour: TourProgress | null } = { instructions: '', chairName: '', welcomed: false, tour: null, ...readJson<{ instructions?: string; chairName?: string; welcomed?: boolean; tour?: TourProgress | null }>(SETTINGS, {}) };
 if (typeof settings.instructions !== 'string') settings.instructions = '';
 /** A name for the Chairman: one short line of plain words (it is shown on the page and told to the model). */
 const chairNameOf = (said: unknown) => (typeof said === 'string' ? said : '').replace(/[\u0000-\u001f\u007f<>`"\\]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 24).trim();
 settings.chairName = chairNameOf(settings.chairName);
 settings.welcomed = settings.welcomed === true;
+/** Where the first-launch setup was left: a small step number and the short answers given, nothing else. */
+function tourOf(said: unknown): TourProgress | null {
+  const t = said as Partial<TourProgress> | null;
+  if (!t || typeof t !== 'object' || !Number.isInteger(t.at) || t.at! < 0 || t.at! > 12) return null;
+  const answered = Array.isArray(t.answered) ? t.answered.slice(0, 12).map((a) => (typeof a === 'string' ? a : '').replace(/[\u0000-\u001f\u007f<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80)) : [];
+  return { at: t.at!, answered, passed: t.passed === true };
+}
+settings.tour = settings.welcomed ? null : tourOf(settings.tour);
 /** What waits behind each working agent (the thread itself only carries the words, for the page). */
 const queues = new Map<string, Waiting[]>();
 let broadcast: (msg: ServerMsg) => void = () => {};
@@ -258,7 +266,8 @@ const option = (engine: ChatEngineId, model: string, label: string, group: strin
 
 let catalogCache: { at: number; value: Pick<ChatState, 'models' | 'defaultModel' | 'setupHint'> } | null = null;
 let catalogRefresh: Promise<unknown> | null = null;
-async function catalog(force = false): Promise<Pick<ChatState, 'models' | 'defaultModel' | 'setupHint'>> {
+/** `redetect`: look again for the CLIs and who is signed in to them, rather than trust the last look (asked for by "Check again" in the first-launch setup). */
+async function catalog(force = false, redetect = false): Promise<Pick<ChatState, 'models' | 'defaultModel' | 'setupHint'>> {
   if (!force && catalogCache) {
     // Sending a message never waits on re-checking which CLIs are signed in: use what we know, refresh behind it.
     if (Date.now() - catalogCache.at > 30_000 && !catalogRefresh) catalogRefresh = catalog(true).catch(() => null).finally(() => { catalogRefresh = null; });
@@ -268,7 +277,7 @@ async function catalog(force = false): Promise<Pick<ChatState, 'models' | 'defau
   if (FAKE) {
     models.push(option('claude', 'sonnet', 'Sonnet', 'Claude', true, CLAUDE_SETTINGS), option('codex', 'gpt-test', 'GPT Test', 'ChatGPT', true, [effortSetting(['low', 'medium', 'high'], 'medium'), FAST]), option('grok', 'grok-test', 'Grok Test', 'Grok', true, GROK_SETTINGS));
   } else {
-    const ready = new Set((await providerStatuses()).filter((p) => p.ready).map((p) => p.id));
+    const ready = new Set((await providerStatuses(redetect)).filter((p) => p.ready).map((p) => p.id));
     if (ready.has('claude')) {
       for (const [id, label] of [['sonnet', 'Sonnet'], ['opus', 'Opus'], ['fable', 'Fable'], ['haiku', 'Haiku']]) models.push(option('claude', id, label, 'Claude', true, CLAUDE_SETTINGS));
     }
@@ -885,7 +894,8 @@ export function registerChat(app: Express, h: Handler, send: (msg: ServerMsg) =>
   const accessOf = (v: unknown): ChatAccess | null => (v === 'read' || v === 'edit' || v === 'full' ? v : null);
 
   app.get('/api/chat', h(async (req): Promise<ChatState> => {
-    const c = await catalog(req.query.fresh === '1');
+    const fresh = req.query.fresh === '1';
+    const c = await catalog(fresh, fresh);
     return {
       projects: allProjects(),
       threads: [...threads.values()].map(info).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
@@ -893,6 +903,7 @@ export function registerChat(app: Express, h: Handler, send: (msg: ServerMsg) =>
       instructions: settings.instructions,
       chairName: settings.chairName,
       welcomed: settings.welcomed,
+      tour: settings.tour,
     };
   }));
   app.get('/api/chat/search', h(async (req) => ({
@@ -1041,8 +1052,11 @@ export function registerChat(app: Express, h: Handler, send: (msg: ServerMsg) =>
       settings.welcomed = req.body.welcomed;
       logEvent('chat_tour', { done: settings.welcomed, how: typeof req.body?.how === 'string' ? req.body.how.slice(0, 16) : null });
     }
+    // How far the setup got (null starts it over). Once it is over there is nothing left to go back to.
+    if (req.body && 'tour' in req.body) settings.tour = tourOf(req.body.tour);
+    if (settings.welcomed) settings.tour = null;
     writeJson(SETTINGS, settings);
-    return { chairName: settings.chairName, welcomed: settings.welcomed };
+    return { chairName: settings.chairName, welcomed: settings.welcomed, tour: settings.tour };
   }));
 
   app.delete('/api/chat/projects/:id', h(async (req) => {

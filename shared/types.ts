@@ -843,6 +843,18 @@ export interface ChatState {
   chairName: string;
   /** The Chairman has shown you around: his tour at the first launch is over, or was passed up. */
   welcomed: boolean;
+  /** Where that tour was left, so it goes on from there after a restart or a move to another city. null: not begun, or over. */
+  tour: TourProgress | null;
+}
+
+/** How far the Chairman's first-launch setup got. */
+export interface TourProgress {
+  /** The step it is on (an index into the steps of client/src/chat/welcomeFlow.ts). */
+  at: number;
+  /** What was answered at each step before it, in the words on the button ('' for a step never shown). */
+  answered: string[];
+  /** The setup was passed up at the first step: only his name is still asked. */
+  passed: boolean;
 }
 
 export interface UsageWindow { label: string; usedPercent: number; resetsAt?: string; windowMins?: number }
