@@ -18,6 +18,7 @@ import { startTour, type Tour } from './welcome.ts';
 import { onPrefs, prefs, setPref, type Prefs } from '../prefs.ts';
 import { away, canNotify, setNotify } from '../background.ts';
 import { track } from '../api.ts';
+import { showDownloads } from '../download.ts';
 import { DEMO, REPO_URL } from '../demo.ts';
 import { demoBegun, demoFetch, demoReset, demoSamples } from './demoBackend.ts';
 import type { DemoSample } from './demoScript.ts';
@@ -1323,6 +1324,10 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     samplesInto(block, 'all');
     const get = el('div', 'owc-get');
     get.innerHTML = `<a class="owc-send" data-get="mac" href="${REPO_URL}/releases/latest" target="_blank" rel="noopener">Download for Mac</a><a class="owc-link" data-get="github" href="${REPO_URL}" target="_blank" rel="noopener">View on GitHub</a>`;
+    get.querySelector('[data-get="mac"]')!.addEventListener('click', (event) => {
+      event.preventDefault();
+      showDownloads();
+    });
     if (demoBegun()) { const again = el('button', 'owc-link', 'Start over'); again.type = 'button'; again.dataset.act = 'demo-reset'; again.title = 'Clear these chats and ask the samples again'; get.append(again); }
     block.append(get);
     return block;

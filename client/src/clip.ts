@@ -5,6 +5,7 @@
 // can, WebM otherwise). The file is kept in ~/.openworld/clips and offered as a download. "Replay
 // history" plays the same film without recording. Opened from photo mode (R), at an HQ's door (R) and
 // from the phone's project page.
+import { DEMO } from './demo.ts';
 import * as THREE from 'three';
 import { BokehPass } from 'three/examples/jsm/postprocessing/BokehPass.js';
 import type { ClipInfo, Repo, RepoHistory } from '../../shared/types.ts';
@@ -296,7 +297,7 @@ export function installClipStudio(d: StudioDeps): ClipStudio {
   function open(repo?: string, kind?: ShotKind) {
     if (filming) return;
     if (d.engine.renderer.xr.isPresenting) { toast('Clips are recorded from the desktop view. Leave VR first.'); return; }
-    if (!d.sites().length) { toast('Connect GitHub first: clips are films of your own buildings.'); return; }
+    if (!d.sites().length) { toast(DEMO ? 'Record clips of your projects in the installed app.' : 'Connect GitHub first: clips are films of your own buildings.'); return; }
     const site = (repo && siteOf(repo)) || (!repo && d.sitesHere() ? nearest() : undefined) || d.sites()[0];
     dropResult();
     state.repo = site.repo.name;

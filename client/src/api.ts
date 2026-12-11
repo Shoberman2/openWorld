@@ -1,4 +1,7 @@
 import type { ClientMsg, ProvidersState, CompatTest, AgentEvent, AgentInfo, ReviewAction, Me, Repo, RepoDetail, ServerMsg, TalkRequest, BoardroomRequest, OfficeChannel, OfficeMessage, OfficeRequest, MasterMessage, MasterThreadSummary, Schedule, Briefing, RepoPulse, PrDetail, IssueDetail, ControlResult, RepoHistory, ClipInfo } from '../../shared/types.ts';
+import { DEMO } from './demo.ts';
+
+const unavailable = (): Promise<never> => Promise.reject(new Error('GitHub connections require the installed app.'));
 
 async function json<T>(res: Response): Promise<T> {
   const body = await res.json().catch(() => ({}));
@@ -9,12 +12,12 @@ async function json<T>(res: Response): Promise<T> {
 export const api = {
   me: () => fetch('/api/me').then((r) => json<Me>(r)),
   saveToken: (token: string) =>
-    fetch('/api/token', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token }) }).then((r) => json<Me>(r)),
+    DEMO ? unavailable() : fetch('/api/token', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token }) }).then((r) => json<Me>(r)),
   /** Start "Sign in with GitHub": a code to type at github.com/login/device. */
   githubLogin: () =>
-    fetch('/api/github/login', { method: 'POST' }).then((r) => json<{ id: string; userCode: string; verificationUri: string; interval: number; expiresIn: number }>(r)),
+    DEMO ? unavailable() : fetch('/api/github/login', { method: 'POST' }).then((r) => json<{ id: string; userCode: string; verificationUri: string; interval: number; expiresIn: number }>(r)),
   githubLoginPoll: (id: string) =>
-    fetch('/api/github/login/poll', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id }) }).then((r) => json<{ status: 'pending' | 'done' | 'denied' | 'expired'; interval?: number; me?: Me }>(r)),
+    DEMO ? unavailable() : fetch('/api/github/login/poll', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id }) }).then((r) => json<{ status: 'pending' | 'done' | 'denied' | 'expired'; interval?: number; me?: Me }>(r)),
   /** Leave private repos out of the world (for streaming and recording). */
   setHidePrivate: (on: boolean) =>
     fetch('/api/settings/hide-private', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ on }) }).then((r) => json<{ hidePrivate: boolean }>(r)),

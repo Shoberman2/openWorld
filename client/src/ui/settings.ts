@@ -4,6 +4,7 @@ import { ACTIONS, RESERVED, keyName, keymap, type ActionGroup } from '../keymap.
 import { prefs, setPref, onPrefs, applyQuality } from '../prefs.ts';
 import { ATTRIBUTION, lookLabels, type HudLocation } from './hud.ts';
 import { openPanel, panelOpen, toast, type Panel } from './panel.ts';
+import { showDownloads } from '../download.ts';
 import { DEMO } from '../demo.ts';
 import { canNotify, setNotify } from '../background.ts';
 import { esc } from '../interact.ts';
@@ -42,7 +43,7 @@ export function openSettings(tab: Tab = 'controls') {
   current = panel;
   panel.el.classList.add('settings-panel');
   document.body.classList.add('settings-open');
-  const tabs: [Tab, string][] = [['controls', 'Controls'], ['agents', 'Agents & keys'], ['team', 'Team'], ['display', 'Display & sound'], ['location', 'Location']];
+  const tabs: [Tab, string][] = [['controls', 'Controls'], ['agents', DEMO ? 'Get the app' : 'Agents & keys'], ['team', 'Team'], ['display', 'Display & sound'], ['location', 'Location']];
   panel.body.innerHTML = `
     <div class="st-tabs" role="tablist">${tabs.map(([id, label]) => `<button role="tab" data-tab="${id}">${label}</button>`).join('')}</div>
     <div class="st-page"></div>`;
@@ -54,7 +55,12 @@ export function openSettings(tab: Tab = 'controls') {
     cleanup = null;
     panel.body.querySelectorAll<HTMLElement>('[data-tab]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === t)));
     if (t === 'controls') cleanup = controls(page);
-    else if (t === 'agents') cleanup = agentsTab(page);
+    else if (t === 'agents') {
+      if (DEMO) {
+        page.innerHTML = '<div class="st-intro"><p>The demo uses scripted chats and sample projects. Download OpenWorld to work with your own models and repositories.</p><button type="button" class="st-btn" aria-haspopup="dialog">Download for Mac</button></div>';
+        page.querySelector('button')!.addEventListener('click', showDownloads);
+      } else cleanup = agentsTab(page);
+    }
     else if (t === 'team') cleanup = teamTab(page);
     else if (t === 'display') cleanup = display(page);
     else cleanup = location(page);

@@ -1770,8 +1770,10 @@ async function start(where: CityId | GeoPlace) {
   $('hud').classList.remove('hidden');
   toast(local.length
     ? `Your SSHCode projects are here in <b>${esc(place.title)}</b>. Open the city directory (<b>${keymap.label('directory')}</b>) to find a project, see its work or watch an agent arrive.`
+    : DEMO
+    ? `Welcome to <b>${esc(place.title)}</b>. Pick a scripted coding task in the chat bar to watch its agent go to work.${earth ? ` Hold <b>${keymap.label('jump')}</b> in the air to fly, <b>${keymap.label('map')}</b> for the map.` : ''}`
     : guestSites.length && !repos.length
-    ? `Welcome to <b>${esc(place.title)}</b>. Until you connect GitHub, the city is home to ${guestSites.length} famous open-source projects, like <b>${esc(guestSites[0].repo.name)}</b>${guestSites[1] ? ` and <b>${esc(guestSites[1].repo.name)}</b>` : ''}. Walk into any of them. ${DEMO ? 'Try a sample chat in the chat bar and watch its agent go to work. Run OpenWorld on your own computer and your repos move in too.' : `Your own repos move in when you connect GitHub in Settings (<b>${keymap.label('settings')}</b>).`}${earth ? ` Hold <b>${keymap.label('jump')}</b> in the air to fly, <b>${keymap.label('map')}</b> for the map.` : ''}`
+    ? `Welcome to <b>${esc(place.title)}</b>. Until you connect GitHub, the city is home to ${guestSites.length} famous open-source projects, like <b>${esc(guestSites[0].repo.name)}</b>${guestSites[1] ? ` and <b>${esc(guestSites[1].repo.name)}</b>` : ''}. Walk into any of them. Your own repos move in when you connect GitHub in Settings (<b>${keymap.label('settings')}</b>).${earth ? ` Hold <b>${keymap.label('jump')}</b> in the air to fly, <b>${keymap.label('map')}</b> for the map.` : ''}`
     : !repos.length
     ? `Welcome to <b>${esc(place.title)}</b>. Connect GitHub in Settings (<b>${keymap.label('settings')}</b>) and your repos move in as buildings. ${earth ? `Hold <b>${keymap.label('jump')}</b> in the air to fly, <b>${keymap.label('map')}</b> for the map of the world.` : ''}`
     : earth
@@ -2059,8 +2061,10 @@ async function start(where: CityId | GeoPlace) {
       label: hq ? `Inside ${hq.repo.name} HQ${floor ? `, floor ${floor + 1}` : ''}` : inside?.kind === 'home' ? `Home, ${HOME.address}` : outside || place.title,
     });
   };
-  setInterval(snapshot, 4000);
-  window.addEventListener('pagehide', snapshot);
+  if (!DEMO) {
+    setInterval(snapshot, 4000);
+    window.addEventListener('pagehide', snapshot);
+  }
 
   async function resumeSession(s: SavedSession) {
     const away = Math.round((Date.now() - s.savedAt) / 3600_000);

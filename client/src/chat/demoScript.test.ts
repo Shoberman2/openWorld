@@ -28,7 +28,7 @@ test('every sample points at a project, a model and a mode the demo has', () => 
 });
 
 test('each sample gets its own script, which ends in words', () => {
-  assert.deepEqual(SAMPLES.map((s) => forSample(s.id).id), ['fix', 'plan-launch', 'price', 'status', 'tools']);
+  assert.deepEqual(SAMPLES.map((s) => forSample(s.id).id), ['fix', 'waitlist', 'bookings', 'plan-launch', 'price', 'status', 'tools']);
   for (const s of SAMPLES) {
     const script = forSample(s.id);
     assert.ok('say' in script.steps.at(-1)!, s.id);
@@ -136,4 +136,26 @@ test('read-only previews report findings and leave the edits available for later
   assert.equal(held.planned, true);
   assert.match(words(held), /read-only/);
   assert.equal(scriptFor(ask({ ...plan, access: 'edit', done: [held.id] })).id, 'go-launch');
+});
+
+test('coding demos use the selected project, language and access level', () => {
+  for (const [id, project, language, command] of [
+    ['fix', 'harbor', 'TypeScript', 'npm test'],
+    ['bookings', 'harbor', 'Python', 'python -m unittest'],
+    ['waitlist', 'launch', 'JavaScript', 'node --test'],
+  ]) {
+    const sample = SAMPLES.find((x) => x.id === id)!;
+    assert.equal(sample.to, project);
+    assert.ok(sample.shows.startsWith(language));
+    const run = forSample(id);
+    assert.ok(tools(run).some(x => x.startsWith('Running ' + command)));
+    for (const tool of tools(run).filter(x => /^(Reading|Editing) /.test(x))) {
+      assert.ok(DEMO_FILES[project].includes(tool.split(' ')[1]));
+    }
+    const read = forSample(id, { access: 'read' });
+    assert.ok(tools(read).every(x => x.startsWith('Reading ')));
+    assert.match(words(read), /no files changed/);
+    assert.equal(forSample(id, { done: [read.id] }).id, id);
+    assert.ok(!tools(forSample(id, { done: [run.id] })).some(x => x.startsWith('Editing ')));
+  }
 });

@@ -35,14 +35,16 @@ export const DEMO_FOLDERS: Pick<ChatFolder, 'dir' | 'name'>[] = [
 ];
 /** What typing @ in a project's chat offers. */
 export const DEMO_FILES: Record<string, string[]> = {
-  harbor: ['README.md', 'package.json', 'src/app.ts', 'src/signup/form.ts', 'src/signup/dates.ts', 'src/signup/dates.test.ts', 'src/api/client.ts', 'src/ui/button.ts'],
-  launch: ['README.md', 'index.html', 'pricing.html', 'styles/site.css', 'scripts/waitlist.js', 'docs/launch-checklist.md'],
+  harbor: ['README.md', 'package.json', 'src/app.ts', 'src/signup/form.ts', 'src/signup/dates.ts', 'src/signup/dates.test.ts', 'src/api/client.ts', 'src/ui/button.ts', 'reports/bookings.py', 'reports/test_bookings.py'],
+  launch: ['README.md', 'index.html', 'pricing.html', 'styles/site.css', 'scripts/waitlist.js', 'scripts/waitlist.test.js', 'docs/launch-checklist.md'],
 };
 
 /** One chat a visitor can ask with a tap. `to`: the Chairman, or the project the new chat starts in. `shows`: what it is there to show, in a few words. */
 export interface DemoSample { id: string; ask: string; shows: string; to: 'chair' | string; model: string; mode: ChatMode }
 export const SAMPLES: DemoSample[] = [
-  { id: 'fix', ask: 'Fix the date bug in the signup form', shows: 'An agent walks to Harbor App, edits files and runs the tests', to: 'harbor', model: 'claude:sonnet', mode: 'work' },
+  { id: 'fix', ask: 'Fix the date bug in the signup form', shows: 'TypeScript · Harbor App · Fix a date that shifts across time zones', to: 'harbor', model: 'claude:sonnet', mode: 'work' },
+  { id: 'waitlist', ask: 'Prevent duplicate waitlist signups', shows: 'JavaScript · Launch Site · Handle a double click on Submit', to: 'launch', model: 'codex:', mode: 'work' },
+  { id: 'bookings', ask: 'Count unique bookings in the daily report', shows: 'Python · Harbor App · Check the count against a sample export', to: 'harbor', model: 'gemini-cli:', mode: 'work' },
   { id: 'plan', ask: 'Plan the launch checklist', shows: 'Plan mode in Launch Site: the steps, with nothing changed', to: 'launch', model: 'codex:', mode: 'plan' },
   { id: 'price', ask: 'Compare three ways to price the Pro plan', shows: 'Talk with no project, answered by another model', to: 'general', model: 'grok:', mode: 'work' },
   { id: 'status', ask: 'What is everyone working on?', shows: 'The Chairman is briefed on every chat', to: 'chair', model: 'claude:sonnet', mode: 'work' },
@@ -191,6 +193,26 @@ function projectScript(a: Asked, said: string): Script {
       '',
       `${SCRIPTED}, so this plan is the same for anything you ask. In the app, ${a.model} reads ${a.hasFolder ? `${a.projectName}'s folder` : 'what you give it'} and plans the real work.`,
     ].join('\n') }] };
+  }
+  if (a.projectId === 'launch' && /duplicate waitlist|waitlist signups/.test(said) && fresh('waitlist')) {
+    const inspect = [think(), read('index.html'), read('scripts/waitlist.js')];
+    if (a.access === 'read') return { id: 'read-waitlist', steps: [...inspect,
+      { say: 'Two clicks can send two requests. I would disable Submit until the first request finishes. This chat is read-only, so no files changed.' }] };
+    return { id: 'waitlist', steps: [...inspect,
+      { say: 'The form accepts a second click while the first request is still running.' },
+      edit('scripts/waitlist.js'), edit('scripts/waitlist.test.js'), { tool: 'Running node --test scripts/waitlist.test.js', ms: 2500 },
+      { say: 'The JavaScript handler now checks `if (submitting) return` before sending a request. It resets the flag in `finally`.\n\nBoth tests passed. A double click sends one request, and you can try again after an error.' },
+    ] };
+  }
+  if (a.projectId === 'harbor' && /unique bookings|daily report/.test(said) && fresh('bookings')) {
+    const inspect = [think(), read('reports/bookings.py'), read('reports/test_bookings.py')];
+    if (a.access === 'read') return { id: 'read-bookings', steps: [...inspect,
+      { say: 'The report counts rows. A repeated booking ID adds an extra booking. This chat is read-only, so no files changed.' }] };
+    return { id: 'bookings', steps: [...inspect,
+      { say: 'Today’s sample export lists booking A12 twice and B07 once. The report counts three bookings.' },
+      edit('reports/bookings.py'), edit('reports/test_bookings.py'), { tool: 'Running python -m unittest reports.test_bookings', ms: 2500 },
+      { say: 'The Python report now counts distinct IDs with `len(set(booking_ids))`.\n\nThe new test passed. The same three rows give **2 bookings**.' },
+    ] };
   }
   if (a.projectId === 'harbor' && /date|sign ?up|birthday|bug/.test(said) && fresh('fix')) {
     const diagnosis = [think(), read('src/signup/form.ts', 1700), read('src/signup/dates.ts', 1600)];

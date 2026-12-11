@@ -1,4 +1,5 @@
 import { signInWithGitHub } from '../githubLogin.ts';
+import { showDownloads } from '../download.ts';
 import { DEMO, REPO_URL } from '../demo.ts';
 import type { CityId, GeoPlace, Me, Repo } from '../../../shared/types.ts';
 import { api, track } from '../api.ts';
@@ -75,7 +76,7 @@ const SAYS: { id?: string; title: string; body: string; said?: string[]; img: st
 /** Asked for real, answered from the README. */
 const QUESTIONS: [string, string][] = [
   ['Is it free?', 'Yes. OpenWorld HQ is open source under the MIT license. You bring your own Claude, Codex, Gemini or Grok login, an API key or a local model, and pay them as you already do.'],
-  ['Do I need GitHub?', 'No. The city starts out filled with famous open-source projects you can walk into. Connect GitHub and your own repositories move in as buildings, with their pull requests, issues and CI.'],
+  ['Do I need GitHub?', 'No. The city starts out filled with famous open-source projects you can walk into. In the installed app, you can connect GitHub to bring your repositories, pull requests, issues and CI into the city.'],
   ['Where do my chats and keys go?', 'They stay on your computer, in a folder of your own. A key is sent only to the service it belongs to, and your GitHub token only talks to GitHub.'],
   ['What does the microphone hear?', 'Speech is turned into words on your computer. A command changes the city and goes nowhere else. Only what you say to the Chairman or into a chat is sent to your model, like anything you type.'],
   ['Does it run on Windows or Linux?', 'The download is for Mac. On Linux and Windows (WSL) it runs from a terminal with one command: npx openworld-hq.'],
@@ -108,7 +109,7 @@ export function installLanding(opts: { onStart: (where: CityId | GeoPlace) => vo
       <a href="#" id="lp-nav-settings">Settings</a>
       ${opts.onInbox ? '<a href="#" id="lp-inbox">Agent control</a>' : ''}
     </div>
-    <div id="gh-status" class="lp-gh">Connecting to GitHub…</div>
+    ${DEMO ? '' : '<div id="gh-status" class="lp-gh">Connecting to GitHub…</div>'}
     <button type="button" class="lp-pill lp-solid lp-sm" id="lp-nav-go" disabled></button>
     <button type="button" class="lp-pill lp-ghost lp-sm lp-menu" id="lp-menu" aria-expanded="false" aria-controls="lp-links">Menu</button>
   </nav>
@@ -120,19 +121,19 @@ export function installLanding(opts: { onStart: (where: CityId | GeoPlace) => vo
     </picture>
     <div class="lp-hero-copy">
       <h1>Watch Your AI Team Work</h1>
-      <p class="lp-lede">Every chat is an agent with a desk, in a city you can leave on your screen.</p>
+      <p class="lp-lede">${DEMO ? 'Watch agents tackle Python, JavaScript and TypeScript tasks in a 3D city.' : 'Every chat is an agent with a desk, in a city you can leave on your screen.'}</p>
       <div class="lp-cta">
-        <button type="button" id="lp-resume" class="lp-pill lp-solid hidden" disabled>Continue where you left off</button>
-        <button type="button" id="play" class="lp-pill lp-solid" disabled><span id="play-label">Enter Default City</span></button>
+        ${DEMO ? '' : '<button type="button" id="lp-resume" class="lp-pill lp-solid hidden" disabled>Continue where you left off</button>'}
+        <button type="button" id="play" class="lp-pill lp-solid" disabled><span id="play-label">${DEMO ? 'See a demo' : 'Enter Default City'}</span></button>
         ${DEMO
-          ? `<a class="lp-pill lp-ghost" href="${MAC_URL}" target="_blank" rel="noopener">Download for Mac</a>`
+          ? `<button class="lp-pill lp-ghost" id="lp-download" type="button" aria-haspopup="dialog">Download for Mac</button>`
           : '<a class="lp-pill lp-ghost" id="lp-choose" href="#lp-places">Choose a city</a>'}
       </div>
-      <p id="lp-resume-sub" class="lp-fine"></p>
+      ${DEMO ? '' : '<p id="lp-resume-sub" class="lp-fine"></p>'}
     </div>
   </header>
 
-  <section class="lp-status" id="lp-status" aria-label="Your setup">
+  ${DEMO ? '<section class="lp-status" aria-label="Demo projects"><p id="lp-showcase" class="lp-repos lp-showcase hidden"></p></section>' : `<section class="lp-status" id="lp-status" aria-label="Your setup">
     <div id="gh-login" class="lp-ghlogin hidden">
       <button id="gh-login-btn" class="lp-pill lp-ghost" type="button">Sign in with GitHub</button>
       <p id="gh-login-code" class="lp-repos" aria-live="polite"></p>
@@ -150,7 +151,7 @@ export function installLanding(opts: { onStart: (where: CityId | GeoPlace) => vo
         <li id="lp-setup-agent"><span class="lp-tick"></span><span><b>Add an agent</b><small>Claude Code, Codex, Gemini, Grok or OpenCode, with your own login or API key.</small></span><button type="button" id="lp-setup-open" class="lp-pill lp-ghost lp-sm">Add agent</button></li>
       </ul>
     </div>
-  </section>
+  </section>`}
 
   ${SAYS.map((x) => `
   <section class="lp-section"${x.id ? ` id="${x.id}"` : ''}>
@@ -215,7 +216,13 @@ export function installLanding(opts: { onStart: (where: CityId | GeoPlace) => vo
   menu.addEventListener('click', () => setMenu(!nav.classList.contains('open')));
   $('lp-links').addEventListener('click', (e) => { if ((e.target as HTMLElement).closest('a')) setMenu(false); });
   root.addEventListener('keydown', (e) => { if (e.key === 'Escape' && nav.classList.contains('open')) { setMenu(false); menu.focus(); } });
-  $('lp-setup-open').addEventListener('click', () => {
+  if (DEMO) {
+    $('lp-download').addEventListener('click', showDownloads);
+    root.querySelector<HTMLAnchorElement>(`.lp-foot a[href="${MAC_URL}"]`)?.addEventListener('click', (event) => {
+      event.preventDefault();
+      showDownloads();
+    });
+  } else $('lp-setup-open').addEventListener('click', () => {
     // Re-check when Settings closes, so the card ticks off the step right away.
     openSettings('agents').onClose(() => void connect());
   });
@@ -231,8 +238,8 @@ export function installLanding(opts: { onStart: (where: CityId | GeoPlace) => vo
 
   // ---- hero
   document.getElementById('lp-inbox')?.addEventListener('click', (event) => { event.preventDefault(); opts.onInbox?.(); });
-  const first = lastStart();
-  $('play-label').textContent = `Enter ${cityOf(first)}`;
+  const first = DEMO ? CITY_CHOICES[0].place : lastStart();
+  if (!DEMO) $('play-label').textContent = `Enter ${cityOf(first)}`;
   $('play').addEventListener('click', () => go(first));
   // A link into a project (?repo=…) skips the title screen: straight into the world, then the building.
   if (new URLSearchParams(location.search).get('repo')) setTimeout(() => go(first), 0);
@@ -240,7 +247,7 @@ export function installLanding(opts: { onStart: (where: CityId | GeoPlace) => vo
   const jump = takeJump();
   if (jump) { root.classList.add('jumping'); setTimeout(() => go(jump), 0); }
   // A saved session: continuing is the main button; the start place becomes "Start fresh".
-  const saved = loadSession();
+  const saved = DEMO ? null : loadSession();
   const resume = () => { if (!saved) return; armResume(saved); go(saved.start); };
   if (saved) {
     root.classList.add('resume');
@@ -253,7 +260,7 @@ export function installLanding(opts: { onStart: (where: CityId | GeoPlace) => vo
   }
   // The bar at the top and the band at the bottom repeat the main button, in the same words.
   for (const id of ['lp-nav-go', 'lp-band-go']) {
-    $(id).textContent = saved ? 'Continue where you left off' : `Enter ${cityOf(first)}`;
+    $(id).textContent = DEMO ? 'See a demo' : saved ? 'Continue where you left off' : `Enter ${cityOf(first)}`;
     $(id).addEventListener('click', saved ? resume : () => go(first));
   }
   clearPostcard();
@@ -268,6 +275,18 @@ export function installLanding(opts: { onStart: (where: CityId | GeoPlace) => vo
     b.addEventListener('click', () => go(placeOf(c)));
   });
   cards = paintCityMaps(root);
+
+  // The public build never asks about a GitHub session, even when an old browser save exists.
+  if (DEMO) {
+    for (const id of ['play', 'lp-nav-go', 'lp-band-go']) $<HTMLButtonElement>(id).disabled = false;
+    api.showcase().then(({ repos }) => {
+      if (!repos.length) return;
+      const names = repos.slice(0, 3).map((repo) => esc(repo.name)).join(', ');
+      $('lp-showcase').innerHTML = `<b>Explore ${repos.length} open-source projects.</b> Visit ${names} and more in the demo city.`;
+      $('lp-showcase').classList.remove('hidden');
+    }).catch(() => {});
+    return;
+  }
 
   // ---- GitHub
   const connect = async () => {
