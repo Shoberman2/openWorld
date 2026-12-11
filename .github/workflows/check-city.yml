@@ -11,7 +11,7 @@ jobs:
     env:
       CPU: '1'
       SCOUT: ''
-      ANGLE: '0.81'
+      ANGLE: '1.57'
     steps:
       - uses: actions/checkout@v6
         with:
@@ -30,21 +30,12 @@ jobs:
           pip install --quiet pillow imageio-ffmpeg
           ln -s "$(python -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())')" "$RUNNER_TEMP/py/bin/ffmpeg"
           echo "$RUNNER_TEMP/py/bin" >> "$GITHUB_PATH"
-      - name: Apartment
+      - name: Walking through Default City
         working-directory: scene-check
-        run: node home.mjs
-      - name: Chat
+        run: ONLY=exit,prompt,walk,track,group,pass,arrival node take.mjs street
+      - name: Verify motion excerpt
         working-directory: scene-check
-        run: node ui.mjs
-      - name: Verify apartment excerpt
-        working-directory: scene-check
-        run: python sequence.py 120 312
-      - name: Office
-        working-directory: scene-check
-        run: ONLY=keys,chair node take.mjs street,chair
-      - name: Verify office excerpt
-        working-directory: scene-check
-        run: python sequence.py 633 870
+        run: python sequence.py 312 585
       - name: Seal snapshots for local inspection
         if: always()
         working-directory: scene-check
