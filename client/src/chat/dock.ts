@@ -18,6 +18,7 @@ import { startTour, type Tour } from './welcome.ts';
 import { onPrefs, prefs, setPref, type Prefs } from '../prefs.ts';
 import { away, canNotify, setNotify } from '../background.ts';
 import { track } from '../api.ts';
+import { showDownloads } from '../download.ts';
 import { DEMO, REPO_URL } from '../demo.ts';
 import { demoBegun, demoFetch, demoReset, demoSamples } from './demoBackend.ts';
 import type { DemoSample } from './demoScript.ts';
@@ -1318,13 +1319,17 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     const left = demoSamples().length;
     block.append(el('h3', '', left ? 'Try Asking' : 'That Is The Preview'));
     block.append(el('p', '', left
-      ? 'This page is a preview, so the replies are scripted. Ask one and watch its agent go to work in the city.'
+      ? 'Pick a task and watch its agent go to work. Replies are scripted.'
       : 'Those replies were scripted. In the app your own models answer, and work in your own folders.'));
-    samplesInto(block, 'all');
     const get = el('div', 'owc-get');
     get.innerHTML = `<a class="owc-send" data-get="mac" href="${REPO_URL}/releases/latest" target="_blank" rel="noopener">Download for Mac</a><a class="owc-link" data-get="github" href="${REPO_URL}" target="_blank" rel="noopener">View on GitHub</a>`;
+    get.querySelector('[data-get="mac"]')!.addEventListener('click', (event) => {
+      event.preventDefault();
+      showDownloads();
+    });
     if (demoBegun()) { const again = el('button', 'owc-link', 'Start over'); again.type = 'button'; again.dataset.act = 'demo-reset'; again.title = 'Clear these chats and ask the samples again'; get.append(again); }
     block.append(get);
+    samplesInto(block, 'all');
     return block;
   }
   /** Ask one sample: the Chairman's go to him, the others start a chat in their project with their model and mode. */

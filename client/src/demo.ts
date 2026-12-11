@@ -4,5 +4,5 @@
 declare const __OW_DEMO__: boolean;
 export const DEMO = typeof __OW_DEMO__ !== 'undefined' && __OW_DEMO__;
 export const REPO_URL = 'https://github.com/Shoberman2/openWorld';
-/** Open the project's page (from the demo, where Settings can't connect anything). */
-export const getOpenWorld = () => window.open(REPO_URL, '_blank', 'noopener');
+/** Open the latest installers (from the demo, where Settings can't connect anything). */
+export const getOpenWorld = () => window.open(`${REPO_URL}/releases/latest`, '_blank', 'noopener');

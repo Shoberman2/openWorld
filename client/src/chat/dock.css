@@ -575,7 +575,7 @@ body.chat-docked:not(.earth-mode) #minimap:not(.big), body.chat-full:not(.earth-
 .owc-sample { display: flex; flex-direction: column; gap: 1px; width: calc(100% + 24px); }
 .owc-sample span { font-weight: 600; }
 .owc-sample small { color: var(--c-ink-2); font-size: 14px; font-weight: 400; }
-.owc-samples .owc-get { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 16px; }
+.owc-samples .owc-get { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 12px 0 18px; }
 .owc-samples a.owc-send, .owc-samples a.owc-link { display: inline-flex; align-items: center; margin-left: 0; text-decoration: none; }
 .owc-samples a.owc-link { font-size: 16px !important; }
 
