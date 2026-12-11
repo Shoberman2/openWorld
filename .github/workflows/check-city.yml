@@ -7,10 +7,10 @@ permissions:
 jobs:
   scenes:
     runs-on: ubuntu-24.04
-    timeout-minutes: 32
+    timeout-minutes: 60
     env:
       CPU: '1'
-      SCOUT: '1'
+      SCOUT: ''
       ANGLE: '1.57'
     steps:
       - uses: actions/checkout@v6
@@ -22,18 +22,12 @@ jobs:
         run: |
           npm install --no-audit --no-fund --ignore-scripts playwright-core@1.65.0
           mkdir -p review rushes
-      - name: Apartment
+      - name: Check project facade
         working-directory: scene-check
-        continue-on-error: true
-        run: node home.mjs
-      - name: Journey
+        run: node facade.mjs
+      - name: Check skyline
         working-directory: scene-check
-        continue-on-error: true
-        run: node take.mjs street,chair
-      - name: Chat
-        working-directory: scene-check
-        continue-on-error: true
-        run: node ui.mjs
+        run: node skyline.mjs
       - name: Seal snapshots for local inspection
         if: always()
         working-directory: scene-check
