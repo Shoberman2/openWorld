@@ -542,9 +542,8 @@ body.chat-full .city-view-roster { visibility: hidden; }
 /* On the map the roster has that corner: notes go bottom left. */
 body.overlooking-city #hud.ow-earth-hud #toasts { top: auto; right: auto; bottom: 16px; left: 16px; align-items: flex-start; }
 @media (max-width: 660px) { body.overlooking-city #hud.ow-earth-hud #toasts { top: 128px; bottom: auto; right: 16px; } }
-/* The little map and Teleport step aside for the window like everything else in that corner, and wait where there is no room. */
-@media (min-width: 961px) {
-  body.chat-docked .ow-minimap, body.chat-docked .ow-tp-btn { right: 16px; }
+/* Keep the map in the viewport corner, even when the chat window is docked on a tablet. */
+@media (min-width: 701px) {
   body.overlooking-city.chat-docked .ow-chat:not(.sized):not(.full) .owc-panel[data-pop=""] {
     max-height: max(380px, calc(100dvh - var(--owc-top, 16px) - 208px));
   }
@@ -552,9 +551,9 @@ body.overlooking-city #hud.ow-earth-hud #toasts { top: auto; right: auto; bottom
     min-height: min(380px, calc(100dvh - var(--owc-top, 16px) - 16px));
   }
 }
-@media (max-width: 960px) { body.chat-docked .ow-minimap, body.chat-docked .ow-tp-btn { visibility: hidden; } }
+@media (max-width: 960px) { body.chat-docked .ow-tp-btn { visibility: hidden; } }
+@media (max-width: 700px) { body.chat-docked .ow-minimap { visibility: hidden; } }
 body.chat-full .ow-minimap, body.chat-full .ow-tp-btn, body.chat-full #hud.ow-earth-hud #toasts { visibility: hidden; }
-body.has-chat:not(.earth-mode) #minimap:not(.big) { top: 76px; }
 body.chat-docked:not(.earth-mode) #minimap:not(.big), body.chat-full:not(.earth-mode) #minimap:not(.big) { visibility: hidden; }
 
 @media (max-width: 700px) {
@@ -617,11 +616,15 @@ body.chat-docked:not(.earth-mode) #minimap:not(.big), body.chat-full:not(.earth-
 .owc-panel { border-radius: 17px; }
 .owc-panel[data-view="home"] .owc-head { padding: 10px 10px 6px; min-height: 48px; }
 .owc-nav, .owc-list-tools, .owc-thread-line { display: flex; align-items: center; gap: 2px; min-width: 0; }
-.owc-nav { flex: 1; }
+.owc-nav { flex: 1; container-type: inline-size; }
 .owc-nav.owc-head-side { flex: none; width: calc(clamp(280px, 30%, 400px) + 4px); }
 .owc-nav button {
-  background: none; padding: 8px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  background: none; padding: 8px 6px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   color: var(--c-ink-2) !important; font-size: 14px !important; font-weight: 500 !important; border: 0; border-radius: 8px;
+}
+.owc-nav button:not(:last-child) { flex: none; }
+@container (max-width: 272px) {
+  .owc-nav button { padding-inline: 4px !important; font-size: 13px !important; }
 }
 .owc-nav button[aria-pressed="true"], .owc-nav button:hover {
   color: var(--c-ink) !important; background: var(--c-dim); font-weight: 600 !important;
