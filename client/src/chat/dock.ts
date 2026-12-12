@@ -102,7 +102,9 @@ export interface ChatDock {
   openProject(projectId: string): void;
   /** Open on the Chairman's chat (started, or about to be). */
   openMaster(): void;
-  /** The city is up: at the first launch the Chairman opens the chat himself and shows you around (once, and only until it is done or passed up). */
+  /** Reveal the quick bar for a direct map selection. */
+  reveal(): void;
+  /** Prepare the Chairman's first-run setup for when the user opens chat. */
   welcome(): void;
   /** Say something to the Chairman (what the bar does when you type in it): the window opens on his chat. */
   tellMaster(text: string): void;
@@ -2486,12 +2488,13 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       update();
     } catch { note.textContent = 'Could not load this chat. Close and try again.'; return; }
     start.onclick = async () => {
+      if (back.disabled) return;
       const destination = chat.projects.find(p => p.id === project.value && available(p));
       if (!destination || !request.value.trim() || !chat.model(model.id)) {
         note.textContent = 'Check the project, request and model before starting.';
         return;
       }
-      start.disabled = back.disabled = true;
+      start.disabled = back.disabled = project.disabled = request.disabled = access.disabled = true;
       sheet.oncancel = ev => ev.preventDefault();
       try {
         const created = await chat.create(destination.id, request.value.trim(), {
@@ -2505,7 +2508,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       } catch (e) {
         note.textContent = (e as Error).message;
         sheet.oncancel = null;
-        start.disabled = back.disabled = false;
+        start.disabled = back.disabled = project.disabled = request.disabled = access.disabled = false;
       }
     };
   }
@@ -3067,6 +3070,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       setOpen(true);
       if (first && !(tour && !tour.done)) show('thread', first.id); else show('thread', null, true);
     },
+    reveal() { rest(false); },
     welcome() {
       // Keep the city clear until the user asks for chat. Offer onboarding there.
       if (DEMO) return;

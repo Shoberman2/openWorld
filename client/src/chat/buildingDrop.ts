@@ -68,7 +68,7 @@ export function buildingDrop(root: HTMLElement, targets: CityTargets, projects: 
     if (!drag || ev.pointerId !== drag.pointer) return;
     if (!drag.overlay) {
       if (Math.hypot(ev.clientX - drag.x, ev.clientY - drag.y) < 7) return;
-      if (!root.isConnected || !root.hasPointerCapture(ev.pointerId) && !ev.buttons) { reset(); return; }
+      if (!root.isConnected || !ev.buttons) { reset(); return; }
       root.setPointerCapture(ev.pointerId);
       targets.hold(true);
       root.classList.add('placing');
@@ -100,6 +100,7 @@ export function buildingDrop(root: HTMLElement, targets: CityTargets, projects: 
     if (p) launch(source, p.id);
   });
   window.addEventListener('pointercancel', ev => { if (ev.pointerId === drag?.pointer) cancel(); });
+  root.addEventListener('lostpointercapture', ev => { if (ev.target === root && ev.pointerId === drag?.pointer) cancel(); });
   window.addEventListener('blur', cancel);
   window.addEventListener('resize', cancel);
   window.addEventListener('keydown', ev => {

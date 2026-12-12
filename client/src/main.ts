@@ -274,6 +274,7 @@ async function start(where: CityId | GeoPlace) {
       // Two folders on this computer carry its name: the bar asks which, by path, and sends nothing on a guess.
       // The folders on this computer are looked up on the first such pick; when they are in, `found` (below) aims the bar.
       if (!fromList) {
+        dock.reveal();
         const to = siteTarget(site);
         if (to) dock.aim(to, { focus: true });
         else if (!site.repo.showcase && !chatCity?.isWorkplace(site) && !dock.pickFolder(site.repo.name) && dock.findFolders()) awaited = site.repo.name;
@@ -1954,7 +1955,10 @@ async function start(where: CityId | GeoPlace) {
         if (show && mapShown && !dock.isOpen && (barKey !== mapWas || (yours?.id ?? null) !== followWas)) {
           const thread = yours?.id.startsWith('chat:') ? yours.id.slice(5) : null;
           const site = barKey ? siteByRepo.get(barKey) ?? null : null;
-          if (thread && chat.thread(thread)) dock.aim({ kind: 'thread', id: thread }, { soft: true });
+          if (thread && chat.thread(thread)) {
+            dock.reveal();
+            dock.aim({ kind: 'thread', id: thread }, { soft: true });
+          }
           else if (site) { const to = siteTarget(site); if (to) dock.aim(to, { soft: true }); }
           else if (mapWas && board.lines.find((p) => p.aim === dock.line)?.key === mapWas) dock.aim({ kind: 'chair' }, { soft: true });
         }

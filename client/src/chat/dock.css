@@ -694,12 +694,15 @@ body.chat-docked:not(.earth-mode) #minimap:not(.big), body.chat-full:not(.earth-
 .owc-launch button:first-child { width: auto; padding: 0 12px; font-weight: 600; }
 .owc-launch button:hover { background: var(--c-dim); }
 .owc-launch small { color: var(--c-ok); }
-body.overlooking-city:has(.ow-chat.resting) :is(.city-welcome, .city-map-hint) { display: none; }
+body.overlooking-city:has(.ow-chat:is(.resting, .open)) :is(.city-welcome, .city-map-hint) { display: none; }
 @media (max-width: 700px) {
   .owc-launch [data-act=expand] { display: none; }
   .ow-chat.resting .owc-launch { padding: 4px; }
   .owc-launch button { height: 36px; width: 36px; }
   .owc-launch button:first-child { padding-inline: 9px; }
+  .owc-launch button:first-child:has(small:not([hidden])) { padding-inline: 5px; }
+  .owc-grip { min-height: 36px; }
+
 }
 /* Give project, model, mode and access their own row in a narrow window. */
 .owc-compose { container-type: inline-size; }
@@ -721,7 +724,7 @@ body.overlooking-city:has(.ow-chat.resting) :is(.city-welcome, .city-map-hint) {
   .owc-tools .owc-picks :is([data-act=pick-project], [data-act=pick-model]).owc-pick { flex: 1 1 0; min-width: 0; }
 }
 @container (max-width: 344px) {
-  .owc-tools .owc-picks { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .owc-tools .owc-picks:has(> :nth-child(4)) { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
 }
 
 .ow-chat .owc-draggable { cursor: grab; user-select: none; -webkit-user-select: none; }
@@ -754,7 +757,7 @@ body:has(.ow-chat.placing) :is(.wlabel.project, .city-map-hint, .city-welcome) {
 }
 .owc-handoff[open] { display: grid; gap: 12px; }
 .owc-handoff::backdrop { background: rgb(0 0 0 / .3); }
-.owc-handoff h2 { margin: 0; font-size: 20px; font-weight: 600; }
+.owc-handoff h2 { margin: 0; font-size: 20px; font-weight: 600; color: var(--c-ink); letter-spacing: -.02em; text-transform: none; }
 .owc-handoff select, .owc-handoff textarea {
   padding: 10px; width: 100%; min-width: 0; border-radius: 9px; border: 0; color: inherit; font: inherit; background: var(--c-dim);
 }
