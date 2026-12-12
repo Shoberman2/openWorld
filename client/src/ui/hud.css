@@ -44,7 +44,7 @@
 .ow-nav-text small em { font-style: normal; overflow: hidden; text-overflow: ellipsis; }
 
 /* ---- minimap ---- */
-.ow-minimap { position: absolute; right: 16px; bottom: 16px; width: 176px; height: 176px; border-radius: 10px; background: #f3efe8;
+.ow-minimap { position: fixed; right: max(8px, env(safe-area-inset-right)); bottom: max(8px, env(safe-area-inset-bottom)); width: 176px; height: 176px; border-radius: 10px; background: #f3efe8;
   border: 2px solid rgba(255,255,255,.9); box-shadow: 0 6px 22px rgba(0,0,0,.35); pointer-events: none; }
 
 @media (max-width: 700px) {

@@ -79,8 +79,8 @@ h2 { margin: 28px 0 12px; font-size: 15px; text-transform: uppercase; letter-spa
 #hud-location small { display: block; color: var(--muted); font-weight: 500; }
 #hud-time { left: 16px; top: 72px; color: var(--muted); }
 #hud-agents { left: 16px; top: 112px; color: var(--good); }
-#minimap { position: absolute; right: 16px; top: 16px; width: 220px; height: 220px; border-radius: 50%; border: 2px solid rgba(255,255,255,.25); box-shadow: 0 10px 30px rgba(0,0,0,.5); background: #0d121c; }
-#minimap.big { width: min(80vh, 90vw); height: min(80vh, 90vw); right: 50%; top: 50%; transform: translate(50%, -50%); border-radius: 16px; }
+#minimap { position: fixed; right: 8px; bottom: 8px; width: 220px; height: 220px; border-radius: 50%; border: 2px solid rgba(255,255,255,.25); box-shadow: 0 10px 30px rgba(0,0,0,.5); background: #0d121c; }
+#minimap.big { bottom: auto; width: min(80vh, 90vw); height: min(80vh, 90vw); right: 50%; top: 50%; transform: translate(50%, -50%); border-radius: 16px; }
 .prompt { position: absolute; left: 50%; bottom: 14%; transform: translateX(-50%); padding: 10px 16px; border-radius: 12px; background: var(--glass-strong); border: 1px solid var(--line); font-weight: 600; font-size: 15px; white-space: nowrap; max-width: calc(100vw - 32px); overflow: hidden; text-overflow: ellipsis; }
 .prompt kbd { display: inline-grid; place-items: center; min-width: 26px; height: 26px; margin-right: 10px; border-radius: 7px; background: var(--accent); color: #111; font-family: var(--mono); font-weight: 700; }
 .prompt small { color: var(--muted); font-weight: 500; margin-left: 8px; }
