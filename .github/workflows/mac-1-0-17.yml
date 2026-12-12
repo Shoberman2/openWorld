@@ -1,0 +1,92 @@
+name: Verify Mac 1.0.17
+on:
+  push:
+    branches: [build-mac-1.0.17]
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: macos-15
+    timeout-minutes: 24
+    env:
+      GOMAXPROCS: 2
+      RAYON_NUM_THREADS: 2
+      npm_config_jobs: 2
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: d275578ef0a61616b5ac00e94ad0acd645a2b884
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Install locked dependencies
+        run: |
+          npm ci --no-audit --no-fund
+          npm ci --prefix desktop --no-audit --no-fund
+          npm run speech
+          test -s client/public/speech/ort-wasm-simd-threaded.asyncify.wasm
+          test -s client/public/speech/transformers.min.js
+          test -s client/public/speech/ort-wasm-simd-threaded.asyncify.mjs
+      - name: Test and package both architectures
+        run: |
+          npm run typecheck
+          node --import tsx --test --test-concurrency=1 $(git ls-files '*.test.ts')
+          npm run dist --prefix desktop
+      - name: Check disk images and run the bundled server in an isolated test home
+        run: |
+          set -euo pipefail
+          for arch in arm64 x64; do
+            dmg="desktop/release/OpenWorld-1.0.17-mac-$arch.dmg"
+            hdiutil verify "$dmg"
+            mount="$RUNNER_TEMP/check-$arch"
+            hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$dmg"
+            app="$mount/OpenWorld.app"
+            test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")" = '1.0.17'
+            file "$app/Contents/MacOS/OpenWorld" | grep -E 'arm64|x86_64'
+            root="$app/Contents/Resources/openworld"
+            test -s "$root/client/dist/speech/ort-wasm-simd-threaded.asyncify.wasm"
+            grep -q 'Choose a project or chat before sending' "$root"/client/dist/assets/index-*.js
+            if grep -q 'Start a demo task' "$root"/client/dist/assets/index-*.js; then exit 1; fi
+            if [ "$arch" = arm64 ]; then
+              export OPENWORLD_HOME="$RUNNER_TEMP/integration" OPENWORLD_FAKE_CHAT=1 PORT=4399 NODE_ENV=production
+              node "$root/server/index.mjs" > "$RUNNER_TEMP/ow.log" 2>&1 &
+              pid=$!
+              trap 'kill "$pid" || true' EXIT
+              curl -fsS --retry 12 --retry-connrefused --retry-delay 1 http://localhost:4399/ -o /dev/null || { tail -30 "$RUNNER_TEMP/ow.log"; exit 1; }
+              node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          const call=async (path,method='GET',body,status=200)=>{
+            const r=await fetch('http://localhost:4399/api/chat'+path,{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+            const result=await r.json(); assert.equal(r.status,status,JSON.stringify(result));return result;
+          };
+          const p=await call('/projects','POST',{dir:process.env.OPENWORLD_HOME,name:'Test'});
+          await call('/threads','POST',{projectId:p.id,text:'test',model:'codex:no-model'},400);
+          const t=await call('/threads','POST',{projectId:p.id,text:'slow 1 first',model:'codex:gpt-test',access:'read'});
+          const path='/threads/'+t.id;
+          await call(path+'/messages','POST',{text:'second'});
+          const delay=ms=>new Promise(r=>setTimeout(r,ms));
+          let state;
+          for(let i=0;i<200;i++){state=await call(path);if(state.status==='idle')break;await delay(35)}
+          assert.equal(state.status,'idle');assert.equal(state.queue.length,1);
+          await call('/projects/'+p.id,'PATCH',{finished:true});
+          await delay(750);state=await call(path);
+          assert.equal(state.queue.length,0);assert.equal(state.messages.length,2);assert.equal(state.status,'idle');
+          assert.ok((await call('')).projects.find(x=>x.id===p.id).finishedAt);
+          console.log('Verified missing model rejection and Finish in the packaged server');
+          JS
+              kill "$pid"
+              wait "$pid" || true
+              trap - EXIT
+            fi
+            hdiutil detach "$mount"
+            shasum -a 256 "$dmg"
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mac-1.0.17
+          path: desktop/release/*.dmg
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
