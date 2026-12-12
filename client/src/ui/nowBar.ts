@@ -62,11 +62,16 @@ export function installNowBar(h: NowBarHooks): NowBar {
   el.className = 'ow-now';
   el.innerHTML = `
     <div class="own-bar" role="toolbar" aria-label="City time, weather and settings">
-${h.cities ? '<button type="button" class="own-btn own-city" data-menu="city" aria-haspopup="menu" aria-expanded="false" title="Go to another city"></button>' : ''}
+${h.cities ? '<button type="button" class="own-btn own-city" data-menu="city" aria-haspopup="menu" aria-expanded="false" title="City, time and weather"></button>' : ''}
       ${h.cityMap ? '<button type="button" class="own-btn own-up" data-act="city-map" title="Back up to the whole city from above" hidden>City map</button>' : ''}
       <button type="button" class="own-btn own-time" data-menu="time" aria-haspopup="menu" aria-expanded="false" title="Change the time of day"></button>
       <button type="button" class="own-btn own-wx" data-menu="weather" aria-haspopup="menu" aria-expanded="false" title="Change the weather"></button>
-      <button type="button" class="own-btn own-set" data-act="settings" title="Open Settings">Settings</button>
+      <button type="button" class="own-btn own-set" data-act="settings" title="Settings" aria-label="Settings">
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
+          <path d="M10 2h4l.7 2.5 1.7.8 2.4-1.1 2.8 2.9-1.1 2.3.7 1.7 2.3.9v3.5l-2.5.8-.8 1.7 1 2.3-2.8 2.8-2.4-1-1.6.7-.8 2.5h-4l-.8-2.5-1.6-.7-2.4 1-2.8-2.8 1-2.3-.8-1.7-2.5-.8V12l2.5-.9.8-1.7-1.1-2.3 2.8-2.9 2.4 1.1 1.7-.8Z" transform="translate(2 .4) scale(.85)"/>
+          <circle cx="12" cy="12" r="3.5"/>
+        </svg>
+      </button>
     </div>
     <div class="own-menu" role="menu" hidden></div>`;
   document.body.appendChild(el);
@@ -128,6 +133,7 @@ ${h.cities ? '<button type="button" class="own-btn own-city" data-menu="city" ar
       `<button type="button" class="own-row" role="menuitemradio" aria-checked="${r.id === cur}" data-pick="${r.id}"><span>${r.label}${'note' in r ? `<small>${r.note}</small>` : ''}</span><i></i></button>`).join('');
   };
   const show = (which: typeof open) => {
+    el.classList.toggle('expanded', !!which);
     open = which;
     timeBtn.setAttribute('aria-expanded', String(open === 'time'));
     wxBtn.setAttribute('aria-expanded', String(open === 'weather'));

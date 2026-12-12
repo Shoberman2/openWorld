@@ -70,3 +70,18 @@ body.earth-mode #hud.ow-earth-hud:has(.ow-info:not(.hidden)) #hud-agents { top: 
   body.chat-open .ow-now { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { .own-menu { animation: none; } }
+
+/* The clock and forecast are available from the city name. */
+.own-set { padding: 0; width: 40px; flex: none; justify-content: center; color: var(--n-ink); }
+.own-city::after { content: ''; width: 6px; height: 6px; margin: -3px 0 0 10px; border: solid currentColor; border-width: 0 1.6px 1.6px 0; transform: rotate(45deg); }
+.own-city[aria-expanded=true]::after { transform: rotate(225deg); margin-top: 3px; }
+.ow-now:has(.own-city):not(.expanded) :is(.own-time, .own-wx) { display: none; }
+.ow-now.expanded .own-bar { max-width: calc(100vw - 32px); overflow-x: auto; scrollbar-width: none; }
+.ow-now.expanded .own-btn { flex: none; }
+@media (max-width: 700px) {
+  body.overlooking-city:not(:has(.ow-chat:not(.resting))) .ow-now { top: 8px; }
+  .ow-now.expanded .own-bar { max-width: calc(100vw - 16px); }
+  body:has(.ow-now.expanded) .ow-chat.resting { visibility: hidden; }
+  .own-set { width: 36px; }
+  .own-city { padding-inline: 8px; }
+}

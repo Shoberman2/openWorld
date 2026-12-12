@@ -679,7 +679,8 @@ export class CityOverlook {
   }
 
   /** What is under a screen position: a project building, else the first roof or street the eye meets. */
-  private spotAt(clientX: number, clientY: number): MapSpot | null {
+  buildingAt(clientX: number, clientY: number): Site | null {
+    if (!this.active) return null;
     const box = this.canvas.getBoundingClientRect();
     const px = (p: THREE.Vector3) => {
       this.v.copy(p).project(this.camera);
@@ -703,6 +704,11 @@ export class CityOverlook {
       const d = Math.hypot(clientX - (a.x + sx * k), clientY - (a.y + sy * k));
       if (d <= half && d / half < bestScore) { best = site; bestScore = d / half; }
     }
+    return best;
+  }
+
+  private spotAt(clientX: number, clientY: number): MapSpot | null {
+    const best = this.buildingAt(clientX, clientY);
     if (best) return { point: best.top.clone(), site: best };
     // Anywhere else: walk the line of sight until it meets a roof or the ground.
     const ray = this.aim(clientX, clientY);
@@ -852,8 +858,9 @@ export class CityOverlook {
     this.card.style.top = `${above ? y - tall - 18 : Math.min(h - tall - 12, y + 18)}px`;
   }
 
+  placing = false;
   update(dt: number, liveRoster: () => ResidentInfo[]) {
-    if (!this.active) return;
+    if (!this.active || this.placing) return;
     if (this.rewindAt !== null) {
       this.rewindAt = Math.max(this.timeline.start, this.rewindAt + (this.playing ? dt * 1000 : 0));
       if (this.playing && this.rewindAt >= this.timeline.end - 100) this.live();
