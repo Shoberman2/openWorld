@@ -1,6 +1,6 @@
 // The bar in the top left corner of the city: which city this is, what time it is there, what the weather is doing,
 // and the way into Settings. The city, the time and the weather are buttons: each opens a short list to change it.
-// A time or a weather picked by hand is kept until another city is picked: a new city starts on its real weather.
+// Each new city starts on live weather unless the user keeps a manual setting.
 import './nowBar.css';
 import { WorkClock } from '../workClock.ts';
 import type { DayNight } from '../engine.ts';
@@ -84,11 +84,15 @@ ${h.cities ? '<button type="button" class="own-btn own-city" data-menu="city" ar
   if (prefs.weather !== 'live') dayNight.setWeather(prefs.weather);
   const work = new WorkClock();
   let count = 0, nextSample = 0;
-  onPrefs(() => {
-    if (weatherNow() !== prefs.weather) dayNight.setWeather(prefs.weather);
-  });
+
 
   const weatherNow = (): WeatherId => (dayNight.weather.mode === 'live' ? 'live' : dayNight.weather.kind);
+  let weatherPref = prefs.weather;
+  onPrefs(() => {
+    if (weatherPref === prefs.weather) return;
+    weatherPref = prefs.weather;
+    if (weatherNow() !== weatherPref) dayNight.setWeather(weatherPref);
+  });
   const timeNow = () => (prefs.clock === 'city' ? partOf(dayNight.hour) : prefs.clock);
   const setTime = (id: string) => {
     const pick = TIMES.find((t) => t.id === id);

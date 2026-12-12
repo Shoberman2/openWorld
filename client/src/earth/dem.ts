@@ -27,7 +27,16 @@ function tile(z: number, x: number, y: number) {
   if (!p) {
     p = fetch(`/api/tiles/dem/${key}`)
       .then(async (r) => (r.status === 200 ? decode(await r.blob()) : null))
-      .catch(() => null);
+      .catch(() => null)
+      .then(data => {
+        // Do not cache a network outage as a permanent hole in the terrain.
+        if (!data && cache.get(key) === p) {
+          cache.delete(key);
+          const index = ORDER.indexOf(key);
+          if (index >= 0) ORDER.splice(index, 1);
+        }
+        return data;
+      });
     cache.set(key, p);
     ORDER.push(key);
     if (ORDER.length > 48) cache.delete(ORDER.shift()!);

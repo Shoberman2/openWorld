@@ -28,6 +28,8 @@ export interface Prefs {
   /** Follow work, the city's clock (a day in 24 minutes, starting from the time at the place), or the real time on your computer. */
   clock: 'work' | 'city' | 'real';
   taskBubbles: boolean;
+  tourAgents: boolean;
+  mapAngle: 'auto' | 'skyline' | 'overhead';
   keepWeather: boolean;
   /** The weather picked in the bar in the top left corner. 'live' follows the real weather at the place. */
   weather: 'live' | 'clear' | 'cloudy' | 'rain' | 'snow' | 'storm' | 'fog' | 'dust';
@@ -38,7 +40,7 @@ export interface Prefs {
 }
 
 const STORE = 'ow.prefs';
-const DEFAULTS: Prefs = { showLocation: false, quality: 'auto', volume: 0.8, muted: true, chatTheme: 'light', look: 'smooth', startView: 'map', notify: false, clock: 'work', taskBubbles: true, keepWeather: false, weather: 'live', voiceReplies: true, voiceKeep: false };
+const DEFAULTS: Prefs = { showLocation: false, quality: 'auto', volume: 0.8, muted: true, chatTheme: 'light', look: 'smooth', startView: 'map', notify: false, clock: 'work', taskBubbles: true, tourAgents: true, mapAngle: 'auto', keepWeather: false, weather: 'live', voiceReplies: true, voiceKeep: false };
 const listeners = new Set<(p: Prefs) => void>();
 
 function load(): Prefs {

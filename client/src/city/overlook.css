@@ -144,9 +144,9 @@ body.overlooking-city .city-map-card strong .pmark { width: 28px; height: 28px; 
 }
 .city-map-hint[hidden] { display: none; }
 @media (max-width: 660px) {
-  /* A phone has one column: the hint sits above the roster, and the little map waits (the big one is on screen). */
+  /* The small map stays in the right corner below the hint. */
   .city-map-hint { white-space: normal; text-align: center; width: max-content; max-width: calc(100vw - 32px); bottom: 200px; }
-  body.overlooking-city .ow-minimap { display: none; }
+  body.overlooking-city .ow-minimap { width: 104px; height: 104px; right: 10px; bottom: 10px; }
 }
 
 /* Names on the map: white tags that read at a glance, a dot where the thing is. */

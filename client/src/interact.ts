@@ -49,7 +49,7 @@ export class Interactions {
 /** HTML labels pinned to world positions (building names, NPC tags, speech bubbles). */
 export class Labels {
   private root = document.getElementById('labels')!;
-  private items = new Map<string, { el: HTMLDivElement; pos: THREE.Vector3; maxDist: number; minDist: number; hidden: boolean; rank: number; always: boolean }>();
+  private items = new Map<string, { el: HTMLDivElement; html: string; cls: string; pos: THREE.Vector3; maxDist: number; minDist: number; hidden: boolean; rank: number; always: boolean }>();
   private v = new THREE.Vector3();
   /** Optional line-of-sight test; labels behind buildings are hidden. Re-checked a few at a time. */
   occluder: ((from: THREE.Vector3, to: THREE.Vector3) => boolean) | null = null;
@@ -69,11 +69,13 @@ export class Labels {
     if (!it) {
       const el = document.createElement('div');
       this.root.appendChild(el);
-      it = { el, pos: pos.clone(), maxDist: 80, minDist: 0, hidden: false, rank: 0, always: false };
+      it = { el, html: '', cls: '', pos: pos.clone(), maxDist: 80, minDist: 0, hidden: false, rank: 0, always: false };
       this.items.set(id, it);
     }
-    it.el.className = `wlabel ${opts.cls ?? ''}`;
-    if (it.el.innerHTML !== html) it.el.innerHTML = html;
+    // Agent positions change every frame, their words and styling rarely do.
+    const cls = `wlabel ${opts.cls ?? ''}`;
+    if (it.cls !== cls) it.el.className = it.cls = cls;
+    if (it.html !== html) it.el.innerHTML = it.html = html;
     it.pos.copy(pos);
     it.maxDist = opts.maxDist ?? 80;
     it.minDist = opts.minDist ?? 0;
@@ -121,7 +123,7 @@ export class Labels {
       // A label that matters (rank 3 and up: work is going on there, or someone is on the way to it) moves a row or two up before it gives way to a neighbor.
       let r: { x0: number; x1: number; y0: number; y1: number } | null = null, y = s.y;
       // (Up, never down: what a label names stands just under it, and a label moved down would sit on its neighbor.)
-      if (n < this.maxVisible) for (const shift of bubble ? [0, -40, -96] : s.it.rank >= 3 ? [0, -34, -68] : [0]) {
+      if (n < this.maxVisible) for (const shift of bubble ? [0, -40, -122] : s.it.rank >= 3 ? [0, -34, -68] : [0]) {
         const box = { x0: s.x - half, x1: s.x + half, y0: s.y + shift - (bubble ? 106 : 30), y1: s.y + shift + (bubble ? 14 : 4) };
         if (bubble && (box.x0 < 4 || box.x1 > w - 4 || box.y0 < 4 || box.y1 > h)) continue;
         if (placed.some((p) => box.x0 < p.x1 && p.x0 < box.x1 && box.y0 < p.y1 && p.y0 < box.y1)) continue;

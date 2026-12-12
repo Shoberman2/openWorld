@@ -28,7 +28,7 @@ test('pins span projects, recent and working sorts differ, Chairman stays separa
 });
 
 test('map task stays short and only the first sentence is shown', () => {
-  assert.equal(taskBubble('Fix signup. Next step'), 'I’m working on “Fix signup”.');
+  assert.equal(taskBubble('Fix signup. Next step'), 'I’m fixing signup.');
   assert.ok(taskBubble('long '.repeat(100)).length < 80);
 });
 

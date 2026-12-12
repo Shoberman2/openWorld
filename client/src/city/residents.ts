@@ -1103,7 +1103,9 @@ export class CityResidents {
         const tint = `#${r.accent.toString(16).padStart(6, '0')}`;
         const bubble = overhead && prefs.taskBubbles && (r.work.state === 'running' || r.work.state === 'prompted' || (r.work.state === 'waiting' && !r.work.failed && r.phase === 'Waiting for input'));
         const sentence = bubble ? `<span class="task-copy">${esc(taskBubble(r.work.title, r.work.state === 'waiting'))}</span>` : '';
-        this.labels.set(key, this.labelPosition, `<i class="bot-chip" data-agent="${esc(r.work.id)}" data-kind="${botFamily(r.accent)}" style="--bot:${tint}"></i><b>${esc(bubble ? r.work.site.repo.name : r.work.name)}</b><small>${r.phase === 'Meeting' && r.meeting ? esc(r.meeting.venue.handoff ? 'Delegation meetup' : r.meeting.venue.name) : r.phase}</small>${sentence}<i class="bot-pin" style="background:${tint}"></i>`,
+        const movement = r.phase === 'Meeting' && r.meeting ? r.meeting.venue.handoff ? 'Delegation meetup' : r.meeting.venue.name : r.phase;
+        const phase = bubble ? movement === 'Getting a prompt' ? 'Starting' : movement.replace(' to work', '').replace('Waiting for a taxi', 'Taxi') : movement;
+        this.labels.set(key, this.labelPosition, `<i class="bot-chip" data-agent="${esc(r.work.id)}" data-kind="${botFamily(r.accent)}" style="--bot:${tint}"></i><b>${esc(bubble ? r.work.site.repo.name : r.work.name)}</b><small>${esc(phase)}</small>${sentence}<i class="bot-pin" style="background:${tint}"></i>`,
           { cls: bubble ? 'agent resident-label task-bubble' : 'agent resident-label', maxDist: overhead ? Math.max(380, reach * 2.2) : 36, rank: bubble ? 10 : overhead ? (going ? 3 : 2) : 0, always: going || bubble });
         if (!overhead && !inCar) this.interactions.add({
           id: key, position: r.position, radius: 3.8, label: 'Open this chat', sub: `${r.work.name} · ${r.phase}`, action: () => this.inspect(id),

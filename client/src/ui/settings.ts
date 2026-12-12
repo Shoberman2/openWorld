@@ -187,6 +187,10 @@ function display(page: HTMLElement) {
       </section>
       <section class="st-group">
         <h4>City Activity</h4>
+        <label class="st-row"><span class="st-act"><b>Map angle</b><span>Choose the skyline, a view from above or the usual angle for each city.</span></span>
+          <select data-angle>${[['auto','City default'],['skyline','Skyline'],['overhead','Overhead']].map(([id,label]) => `<option value="${id}" ${prefs.mapAngle === id ? 'selected' : ''}>${label}</option>`).join('')}</select>
+        </label>
+        ${toggle('tour-agents', 'Follow agents when idle', 'Visit agents automatically when you leave the city map open.', prefs.tourAgents)}
         <label class="st-row"><span class="st-act"><b>Time of day</b><span>Agent activity brings daylight as work picks up. The city settles into dusk when agents rest.</span></span>
           <select data-clock>${[['work','Agent activity'],['real','My clock'],['city','24-minute day']].map(([id,label]) => `<option value="${id}" ${prefs.clock === id ? 'selected' : ''}>${label}</option>`).join('')}</select>
         </label>
@@ -250,6 +254,7 @@ function display(page: HTMLElement) {
     if (t.dataset.chat) { setPref('chatTheme', t.dataset.chat === 'dark' ? 'dark' : 'light'); render(); return; }
     const id = t.dataset.toggle;
     if (id === 'loc') setPref('showLocation', !prefs.showLocation);
+    else if (id === 'tour-agents') setPref('tourAgents', !prefs.tourAgents);
     else if (id === 'bubbles') setPref('taskBubbles', !prefs.taskBubbles);
     else if (id === 'keep-weather') setPref('keepWeather', !prefs.keepWeather);
     else if (id === 'look') lookLabels.on = !lookLabels.on;
@@ -269,6 +274,7 @@ function display(page: HTMLElement) {
   };
   const onInput = (e: Event) => {
     const r = e.target as HTMLInputElement;
+    if (r.matches('[data-angle]')) { setPref('mapAngle', r.value as typeof prefs.mapAngle); return; }
     if (r.matches('[data-clock]')) { setPref('clock', r.value as typeof prefs.clock); return; }
     if (r.matches('[data-weather]')) { setPref('weather', r.value as typeof prefs.weather); return; }
     if (r.type !== 'range') return;

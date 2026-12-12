@@ -317,6 +317,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
   root.innerHTML = `
     <div class="owc-bar">
       <button type="button" class="owc-to" data-act="to" aria-haspopup="listbox" aria-expanded="false"><span class="owc-to-pre"></span><b></b></button>
+      <button type="button" class="owc-phone-list owc-link" data-act="list">Chats</button>
       <textarea class="owc-quick" rows="1" aria-label="Message" autocomplete="off" enterkeyhint="send"></textarea>
       <button type="button" class="owc-state" data-act="news"><span class="owc-dot"></span><span class="owc-state-text"></span></button>
       <button type="button" class="owc-send owc-go" data-act="bar-send">Send</button>
@@ -1189,7 +1190,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       const results = el('div', 'owc-search-results');
       results.setAttribute('aria-live', 'polite');
       normal = el('div', 'owc-list-normal');
-      const tools = el('div', 'owc-filter');
+      const tools = el('div', 'owc-list-tools');
       const sort = el('select', 'owc-sort');
       sort.setAttribute('aria-label', 'Sort by');
       for (const [key, title] of [['recent', 'Recent'], ['name', 'A–Z'], ['working', 'Working first']]) sort.add(new Option(title, key));
@@ -1198,7 +1199,6 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       const plus = control('folders', 'Add a project', '<path d="M5 12h14M12 5v14"/>');
       tools.append(field, sort, plus);
       wrap.append(tools, results, normal);
-      renderSearchResults(wrap);
     }
     const field = wrap.querySelector<HTMLInputElement>('.owc-chat-search')!;
     field.placeholder = section === 'pinned' ? 'Find pinned chats' : 'Find projects or chats';
@@ -1263,7 +1263,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
 
   // ---------- usage: how much of each plan is used, at the bottom of the list ----------
   let usage: UsageReport | null = null, usageAt = 0, usageAsked = 0, usageBusy = false, usageFailed = false;
-  let usageShut = localStorage.getItem('ow.chat.usage') === 'shut';
+  let usageShut = (localStorage.getItem('ow.chat.usage') ?? (DEMO ? 'shut' : 'open')) === 'shut';
   const untilText = (iso?: string) => {
     const left = iso ? Date.parse(iso) - Date.now() : NaN;
     if (!Number.isFinite(left) || left <= 0) return '';
@@ -2548,7 +2548,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       case 'set-look': if (hit.dataset.v! in LOOKS) setPref('look', hit.dataset.v as Prefs['look']); break;
       case 'set-glass': glass = hit.dataset.v === 'solid' || hit.dataset.v === 'clear' ? hit.dataset.v : 'glass'; theme(); remember(); renderCustom(); break;
       case 'reset-window': pos = null; size = null; place(); remember(); if (measure()) render(); else renderCustom(); break;
-      case 'make-default': if (t) { defaultId = t.id; remember(); pop = null; render(); } break;
+      case 'make-default': if (t) { pins.delete(t.id); defaultId = t.id; remember(); pop = null; render(); } break;
       case 'fresh-default': defaultId = null; remember(); pop = null; show('thread', null, true); break;
       // The way back from the folder page his setup sent you to is back to him.
       case 'home': if (tourOut && tour && !tour.done) show('thread', null, true); else show('home'); break;
@@ -2567,7 +2567,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       case 'sample': if (DEMO) { const sample = demoSamples().find((x) => x.id === hit.dataset.sid); if (sample) askSample(sample); } break;
       case 'demo-reset': if (DEMO) { pins.clear(); section = 'projects'; demoReset(); defaultId = null; threadId = null; projectId = 'general'; remember(); show('home'); } break;
       // The last thing he offers: a first chat in the project that was just added.
-      case 'tour-project': if (chat.projects.some((p) => p.id === hit.dataset.pid)) { projectId = hit.dataset.pid!; remember(); show('home'); } break;
+      case 'tour-project': if (chat.projects.some((p) => p.id === hit.dataset.pid)) newChat(hit.dataset.pid!); break;
       case 'folders': show('folders'); break;
       case 'add-folder': void addFolder(hit.dataset.dir!); break;
       case 'remove-project': void chat.removeProject(hit.dataset.pid!).then(() => { if (projectId === hit.dataset.pid) projectId = 'general'; if (view === 'folders') renderFolders(); }, (e: Error) => { problem = e.message; }); break;
@@ -2639,6 +2639,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
   async function addFolder(dir: string) {
     try {
       const p = await chat.addProject(dir);
+      section = 'projects';
       projectId = p.id;
       // His setup sent you here for a folder: back to him, and he goes on.
       if (tourOut && tour && !tour.done) { remember(); show('thread', null, true); tour.refresh(); tour.focus(); return; }
