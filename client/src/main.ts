@@ -274,6 +274,7 @@ async function start(where: CityId | GeoPlace) {
       // Two folders on this computer carry its name: the bar asks which, by path, and sends nothing on a guess.
       // The folders on this computer are looked up on the first such pick; when they are in, `found` (below) aims the bar.
       if (!fromList) {
+        dock.reveal();
         const to = siteTarget(site);
         if (to) dock.aim(to, { focus: true });
         else if (!site.repo.showcase && !chatCity?.isWorkplace(site) && !dock.pickFolder(site.repo.name) && dock.findFolders()) awaited = site.repo.name;
@@ -1685,6 +1686,23 @@ async function start(where: CityId | GeoPlace) {
   // On the web demo the same chat runs on scripted replies (chat/demoBackend.ts): no model can answer on a public page.
   const speak = voice ? (status: (words: string | null) => void, where: 'bar' | 'box' = 'bar'): HTMLElement => speakButton(voice, status, where === 'box' ? 'owc-pick owc-hear' : 'owc-speak') : undefined;
   const dock: ChatDock | null = installChatDock({
+    buildings: {
+      hold: on => { if (overlook) overlook.placing = on; },
+      roofs: () => {
+        if (!overlook?.active || !chatCity || !sitesHere()) return [];
+        const rect = $('game').getBoundingClientRect();
+        return chatCity.workplaces().flatMap(site => {
+          const project = chatCity?.projectOf(site);
+          const roof = site.top.clone().project(engine.camera);
+          if (!project || Math.abs(roof.z) > 1) return [];
+          return [{ id: project.id, x: rect.left + rect.width * (1 + roof.x) / 2, y: rect.top + rect.height * (1 - roof.y) / 2 }];
+        });
+      },
+      at: (x, y) => {
+        const office = sitesHere() && overlook?.buildingAt(x, y);
+        return office ? chatCity?.projectOf(office)?.id ?? null : null;
+      },
+    },
     freeCursor: () => input.free(),
     keyLabel: () => keymap.label('chat'),
     tourKeys: () => ({ speak: keymap.label('speak'), map: keymap.label('map'), walk: keymap.label('city-view') }),
@@ -1781,14 +1799,14 @@ async function start(where: CityId | GeoPlace) {
   toast(local.length
     ? `Your SSHCode projects are here in <b>${esc(place.title)}</b>. Open the city directory (<b>${keymap.label('directory')}</b>) to find a project, see its work or watch an agent arrive.`
     : DEMO
-    ? `Welcome to <b>${esc(place.title)}</b>. Pick a scripted coding task in the chat bar to watch its agent go to work.${earth ? ` Hold <b>${keymap.label('jump')}</b> in the air to fly, <b>${keymap.label('map')}</b> for the map.` : ''}`
+    ? `Welcome to <b>${esc(place.title)}</b>. Open Chats and pick a scripted coding task to watch its agent go to work.${earth ? ` Hold <b>${keymap.label('jump')}</b> in the air to fly, <b>${keymap.label('map')}</b> for the map.` : ''}`
     : guestSites.length && !repos.length
     ? `Welcome to <b>${esc(place.title)}</b>. Until you connect GitHub, the city is home to ${guestSites.length} famous open-source projects, like <b>${esc(guestSites[0].repo.name)}</b>${guestSites[1] ? ` and <b>${esc(guestSites[1].repo.name)}</b>` : ''}. Walk into any of them. Your own repos move in when you connect GitHub in Settings (<b>${keymap.label('settings')}</b>).${earth ? ` Hold <b>${keymap.label('jump')}</b> in the air to fly, <b>${keymap.label('map')}</b> for the map.` : ''}`
     : !repos.length
     ? `Welcome to <b>${esc(place.title)}</b>. Connect GitHub in Settings (<b>${keymap.label('settings')}</b>) and your repos move in as buildings. ${earth ? `Hold <b>${keymap.label('jump')}</b> in the air to fly, <b>${keymap.label('map')}</b> for the map of the world.` : ''}`
     : earth
     ? `Welcome to <b>${esc(place.title)}</b>. Your ${repos.length} projects moved in; the tallest tower is <b>${esc(place.sites[0]?.repo.name ?? '')}</b>. Hold <b>${keymap.label('jump')}</b> in the air to fly, <b>${keymap.label('map')}</b> for the map of the world, <b>${keymap.label('settings')}</b> for settings.`
-    : `Welcome to <b>${esc(place.title)}</b>. Your ${repos.length} projects are here; the tallest tower is <b>${esc(place.sites[0]?.repo.name ?? '')}</b>. Press <b>${keymap.label('directory')}</b> for the directory.`, 10000);
+    : `Welcome to <b>${esc(place.title)}</b>. Your ${repos.length} projects are here; the tallest tower is <b>${esc(place.sites[0]?.repo.name ?? '')}</b>. Press <b>${keymap.label('directory')}</b> for the directory.`, 10000).classList.add('city-welcome');
   const locEl = $('hud-location'), timeEl = $('hud-time'), agentEl = $('hud-agents'), lookEl = $('click-to-look');
   let hudTimer = 0;
   let exploredFar = false;
@@ -1937,7 +1955,10 @@ async function start(where: CityId | GeoPlace) {
         if (show && mapShown && !dock.isOpen && (barKey !== mapWas || (yours?.id ?? null) !== followWas)) {
           const thread = yours?.id.startsWith('chat:') ? yours.id.slice(5) : null;
           const site = barKey ? siteByRepo.get(barKey) ?? null : null;
-          if (thread && chat.thread(thread)) dock.aim({ kind: 'thread', id: thread }, { soft: true });
+          if (thread && chat.thread(thread)) {
+            dock.reveal();
+            dock.aim({ kind: 'thread', id: thread }, { soft: true });
+          }
           else if (site) { const to = siteTarget(site); if (to) dock.aim(to, { soft: true }); }
           else if (mapWas && board.lines.find((p) => p.aim === dock.line)?.key === mapWas) dock.aim({ kind: 'chair' }, { soft: true });
         }
@@ -2120,7 +2141,7 @@ async function start(where: CityId | GeoPlace) {
   // (Not when you were brought straight into a building, and ?view=street|map overrides the setting.)
   const viewQ = link.get('view');
   if (overlook && !interior && !generic && !linkRepo && (viewQ === 'map' || (viewQ !== 'street' && prefs.startView === 'map'))) await toggleCityView();
-  // The first time the city is up, the Chairman opens the chat himself, shows you around and asks for his name.
+  // The first time the city is up, the Chairman offers his tour when you open Chats.
   // (Not when a link brought you straight into a building: that visit comes first.)
   if (!interior && !linkRepo) dock?.welcome();
   // Once a day, when something happened while you were away: a gentle nudge toward the briefing.
