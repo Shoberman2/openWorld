@@ -647,12 +647,19 @@ function makeExhaust() {
         void main() {
           float age = (uTime - born) / uLife;
           vAge = age; vSeed = seed;
+          // Some drivers clamp a zero point size to a pixel. Clip expired slots
+          // before their age can turn unused sparks into a bright vertical trail.
+          if (age < 0.0 || age >= 1.0) {
+            gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+            gl_PointSize = 1.0;
+            return;
+          }
           vec3 p = position;
           p.y += age * uLife * (0.25 + 0.5 * seed); // smoke rises, sparks barely
           vec4 mv = modelViewMatrix * vec4(p, 1.0);
           gl_Position = projectionMatrix * mv;
           float size = ${frag.includes('SMOKE') ? 'mix(0.35, 2.6, sqrt(clamp(age, 0.0, 1.0)))' : 'mix(0.45, 0.12, clamp(age, 0.0, 1.0))'};
-          gl_PointSize = age < 0.0 || age > 1.0 ? 0.0 : size * (0.7 + 0.6 * seed) * 520.0 / max(0.5, -mv.z);
+          gl_PointSize = size * (0.7 + 0.6 * seed) * 520.0 / max(0.5, -mv.z);
         }`,
       fragmentShader: frag,
       transparent: true, depthWrite: false, blending, toneMapped: false,
@@ -693,11 +700,15 @@ function makeExhaust() {
       vec3 col = mix(vec3(0.7, 0.84, 1.0), vec3(0.8, 0.81, 0.83), smoothstep(0.0, 0.12, vAge));
       gl_FragColor = vec4(col, a);
     }`, THREE.NormalBlending);
+  let visibleUntil = -1;
   const last: (THREE.Vector3 | null)[] = [null, null];
   const at = new THREE.Vector3();
   return {
     group,
     update(t: number, dt: number, r: number, nozzles: THREE.Object3D[]) {
+      if (r >= .3) visibleUntil = t + Math.max(fire.life, smoke.life);
+      group.visible = t <= visibleUntil;
+      if (!group.visible) { last[0] = last[1] = null; return; }
       fire.mat.uniforms.uTime.value = t;
       smoke.mat.uniforms.uTime.value = t;
       if (r < 0.3) { last[0] = last[1] = null; return; }

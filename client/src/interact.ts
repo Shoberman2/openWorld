@@ -116,12 +116,14 @@ export class Labels {
     const placed: { x0: number; x1: number; y0: number; y1: number }[] = [...this.keepOut];
     let n = 0;
     for (const s of shown) {
-      const half = Math.min(150, (s.it.el.textContent?.length ?? 10) * 3.8 + 14);
+      const bubble = s.it.el.classList.contains('task-bubble');
+      const half = bubble ? 120 : Math.min(150, (s.it.el.textContent?.length ?? 10) * 3.8 + 14);
       // A label that matters (rank 3 and up: work is going on there, or someone is on the way to it) moves a row or two up before it gives way to a neighbor.
       let r: { x0: number; x1: number; y0: number; y1: number } | null = null, y = s.y;
       // (Up, never down: what a label names stands just under it, and a label moved down would sit on its neighbor.)
-      if (n < this.maxVisible) for (const shift of s.it.rank >= 3 ? [0, -34, -68] : [0]) {
-        const box = { x0: s.x - half, x1: s.x + half, y0: s.y + shift - 30, y1: s.y + shift + 4 };
+      if (n < this.maxVisible) for (const shift of bubble ? [0, -40, -96] : s.it.rank >= 3 ? [0, -34, -68] : [0]) {
+        const box = { x0: s.x - half, x1: s.x + half, y0: s.y + shift - (bubble ? 106 : 30), y1: s.y + shift + (bubble ? 14 : 4) };
+        if (bubble && (box.x0 < 4 || box.x1 > w - 4 || box.y0 < 4 || box.y1 > h)) continue;
         if (placed.some((p) => box.x0 < p.x1 && p.x0 < box.x1 && box.y0 < p.y1 && p.y0 < box.y1)) continue;
         r = box; y = s.y + shift;
         break;

@@ -106,3 +106,4 @@ body:not(.show-location) .agent-call { top: 60px; }
 .ak-compat-btns { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; }
 .st-group > .ak-card { margin-top: 10px; }
 @media (max-width: 600px) { .ak-compat { grid-template-columns: 1fr; } }
+.st-row select[data-clock], .st-row select[data-weather] { font: 500 14px system-ui; padding: 8px 10px; border-radius: 8px; background: #252932; color: var(--text); border: 1px solid var(--line); color-scheme: dark; }

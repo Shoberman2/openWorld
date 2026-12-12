@@ -295,3 +295,21 @@ body.overlooking-city .wlabel.project.hot {
 }
 body.overlooking-city .wlabel.project.hot small { color: #5a574f; }
 body.overlooking-city .wlabel.project.hot .pmark { box-shadow: none; }
+
+/* A task stays with the agent on the street and with the office at the desk. */
+body.overlooking-city .wlabel.task-bubble {
+  width: 240px; box-sizing: border-box; padding: 10px 12px; border-radius: 14px;
+  line-height: 20px; overflow: visible; text-align: left; color: #18191c; background: #fff;
+}
+body.overlooking-city .task-bubble b, body.overlooking-city .task-bubble small {
+  display: inline-block; vertical-align: middle; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  max-width: 88px; font-size: 13px;
+}
+body.overlooking-city .task-bubble .task-copy {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; white-space: normal;
+  overflow-wrap: anywhere; overflow: hidden; font-size: 15px; line-height: 20px; font-weight: 500; margin-top: 4px;
+}
+body.overlooking-city .wlabel.task-bubble::after {
+  content: ''; position: absolute; bottom: -5px; left: calc(50% - 6px);
+  width: 12px; height: 12px; background: inherit; transform: rotate(45deg); border-radius: 2px;
+}

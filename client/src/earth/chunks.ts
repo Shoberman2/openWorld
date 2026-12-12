@@ -204,6 +204,7 @@ export class Chunks {
   /** Footprint keys (per chunk key) of buildings replaced by project HQs. */
   hidden = new Map<string, Set<number>>();
   private want = new Map<string, 0 | 1>();
+  private retryAfter = new Map<string, number>();
   private loading = new Map<string, 0 | 1>();
   private decks: { ax: number; az: number; bx: number; bz: number; ya: number; yb: number; w: number; owner: string }[][] = [];
   private deckGrid = new Map<string, { ax: number; az: number; bx: number; bz: number; ya: number; yb: number; w: number; owner: string }[]>();
@@ -342,7 +343,10 @@ export class Chunks {
       })
       .catch((e: Error) => {
         if (this.loading.get(key) === lod) this.loading.delete(key);
-        if (e.message !== 'cancelled') console.warn('chunk failed', key, e.message);
+        if (e.message !== 'cancelled') {
+          this.retryAfter.set(key, performance.now() + 15_000);
+          console.warn('chunk failed', key, e.message);
+        }
       });
   }
 
@@ -378,11 +382,14 @@ export class Chunks {
     for (const [key, lod] of next) {
       const cur = this.chunks.get(key);
       if (cur?.lod === lod || this.loading.get(key) === lod) continue;
+      if ((this.retryAfter.get(key) ?? 0) > performance.now()) continue;
+      this.retryAfter.delete(key);
       const [tx, ty] = key.split(',').map(Number);
       const rect = this.frame.tileRect(Z, tx, ty);
       // Nearest to where you're going first (the lead point), detail before scenery.
       this.request(tx, ty, lod, () => Math.min(this.distRect(p.x, p.z, rect), this.distRect(lead.x, lead.z, rect) * 0.8) + (lod === 1 ? 1500 : 0) + (this.chunks.has(key) ? 800 : 0));
     }
+    for (const key of this.retryAfter.keys()) if (!next.has(key)) this.retryAfter.delete(key);
     for (const [key, ch] of this.chunks) if (!next.has(key)) this.remove(ch);
     this.pump(p);
     this.gatherLamps(p);

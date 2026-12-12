@@ -4,7 +4,7 @@ import * as THREE from 'three';
 
 export type WeatherKind = 'clear' | 'cloudy' | 'rain' | 'snow' | 'storm' | 'fog' | 'dust';
 
-interface Live { tempC: number; windKmh: number; windDir: number; cloudCover: number; precip: number; kind: WeatherKind }
+interface Live { stale?: boolean; tempC: number; windKmh: number; windDir: number; cloudCover: number; precip: number; kind: WeatherKind }
 
 const DIRS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
 
@@ -32,10 +32,19 @@ export class WeatherState {
   cover = 0.55; dark = 0; rain = 0; snow = 0; fog = 0; dust = 0; storm = 0;
   private lat = NaN; private lon = NaN;
   private fetchedAt = 0;
-  private fetching = false;
+  private pending?: AbortController;
+  private retryAt = 0;
+  private status: 'loading' | 'current' | 'stale' | 'offline' = 'loading';
+  get liveLabel() {
+    return this.status === 'current' ? 'Live weather at this location' : this.status === 'loading' ? 'Updating local weather' :
+      this.status === 'stale' ? 'Showing the last available weather' : 'Live weather unavailable. Showing simulated conditions.';
+  }
 
   setWeather(kind: WeatherKind, intensity = 1, opts: { windDir?: number; windSpeed?: number; tempC?: number } = {}) {
+    this.pending?.abort();
+    this.pending = undefined;
     this.mode = 'manual';
+    if (kind === 'clear') this.baseCover = .15;
     this.kind = kind;
     this.intensity = THREE.MathUtils.clamp(intensity, 0, 1);
     if (opts.windDir !== undefined) this.windDir = opts.windDir;
@@ -46,20 +55,27 @@ export class WeatherState {
   }
 
   /** Back to the real weather where you are. */
-  live() { this.mode = 'live'; this.fetchedAt = 0; if (Number.isFinite(this.lat)) this.setLocation(this.lat, this.lon); }
+  live() { this.mode = 'live'; this.retryAt = this.fetchedAt = 0; if (Number.isFinite(this.lat)) this.setLocation(this.lat, this.lon); }
 
   /** Tell the weather where you are; in live mode it follows the real conditions there. */
   setLocation(lat: number, lon: number) {
-    const moved = !Number.isFinite(this.lat) || Math.abs(lat - this.lat) > 0.2 || Math.abs(lon - this.lon) > 0.2;
+    // Compare to the request location, not the previous frame of a moving camera.
+    const moved = !Number.isFinite(this.lat) || Math.abs(lat - this.lat) > .04 || Math.abs(lon - this.lon) > .04;
+    if (this.mode !== 'live') { this.lat = lat; this.lon = lon; return; }
+    if (!moved && (this.pending || Date.now() < this.retryAt)) return;
+    if (moved) this.fetchedAt = 0;
     this.lat = lat; this.lon = lon;
-    if (this.mode !== 'live' || this.fetching) return;
-    if (!moved && Date.now() - this.fetchedAt < 15 * 60_000) return;
-    this.fetching = true;
-    fetch(`/api/weather?lat=${lat.toFixed(3)}&lon=${lon.toFixed(3)}`)
+    this.pending?.abort();
+    const req = this.pending = new AbortController();
+    if (!this.fetchedAt) this.status = 'loading';
+    fetch(`/api/weather?lat=${lat.toFixed(3)}&lon=${lon.toFixed(3)}`, { signal: req.signal })
       .then((r) => (r.ok ? r.json() : null))
       .then((w: Live | null) => {
+        if (req !== this.pending) return;
+        if (!w || !Object.hasOwn(LOOK, w.kind) || ![w.tempC,w.windDir,w.windKmh,w.cloudCover,w.precip].every(Number.isFinite)) throw Error('Weather unavailable');
+        this.status = w.stale ? 'stale' : 'current';
         this.fetchedAt = Date.now();
-        if (!w || this.mode !== 'live') return;
+        this.retryAt = this.fetchedAt + (w.stale ? 60_000 : 15 * 60_000);
         this.kind = w.kind;
         this.tempC = w.tempC;
         this.windDir = w.windDir;
@@ -67,8 +83,12 @@ export class WeatherState {
         this.intensity = w.kind === 'rain' || w.kind === 'snow' ? THREE.MathUtils.clamp(0.3 + w.precip / 4, 0.3, 1) : w.kind === 'clear' ? 0.6 : 1;
         this.baseCover = THREE.MathUtils.clamp(w.cloudCover, 0.15, 0.95);
       })
-      .catch(() => {})
-      .finally(() => { this.fetching = false; });
+      .catch(() => {
+        if (req !== this.pending) return;
+        this.status = this.fetchedAt ? 'stale' : 'offline';
+        this.retryAt = Date.now() + 60_000;
+      })
+      .finally(() => { if (req === this.pending) this.pending = undefined; });
   }
 
   /** Snow instead of rain when it's freezing (cold places, high mountains). */
@@ -102,6 +122,8 @@ export class WeatherState {
   }
 
   summary(imperial = false, hour = 12) {
+    if (this.mode === 'live' && this.status === 'loading') return 'Updating weather…';
+    if (this.mode === 'live' && this.status === 'offline') return 'Weather offline';
     const night = hour < 6 || hour > 20;
     const k = this.effectiveKind(0), i = this.intensity;
     const word = k === 'rain' ? (i < 0.45 ? 'Light rain' : i > 0.8 ? 'Heavy rain' : 'Rain')
@@ -112,7 +134,7 @@ export class WeatherState {
     const from = DIRS[Math.round((((this.windDir % 360) + 360) % 360) / 45) % 8];
     const temp = imperial ? `${Math.round(this.tempC * 9 / 5 + 32)} °F` : `${Math.round(this.tempC)} °C`;
     const wind = imperial ? `${Math.round(this.windSpeed / 1.609)} mph` : `${Math.round(this.windSpeed)} km/h`;
-    return `${word} · ${temp} · wind ${wind} from the ${from}`;
+    return `${this.mode === 'live' && this.status === 'stale' ? 'Last known · ' : ''}${word} · ${temp} · wind ${wind} from the ${from}`;
   }
 }
 

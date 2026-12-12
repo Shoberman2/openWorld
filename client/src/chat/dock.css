@@ -16,7 +16,7 @@
   --c-rim: rgba(255, 255, 255, .6);
   --c-shadow: 0 1px 2px rgba(20, 20, 15, .08), 0 14px 36px rgba(20, 20, 15, .22);
   /* How much of the window is its own color, and how soft what shows through it is. */
-  --glass: 78%;
+  --glass: 94%;
   --blur: 26px;
   --c-surface: color-mix(in srgb, var(--c-bg) var(--glass), transparent);
   position: fixed;
@@ -46,7 +46,7 @@
 .ow-chat[data-glass="solid"] { --glass: 100%; --blur: 0px; }
 .ow-chat[data-glass="clear"] { --glass: 52%; --blur: 14px; }
 /* Wide enough for the header to say what the agent is doing beside Full screen. */
-.ow-chat.open { width: 500px; }
+.ow-chat.open { width: 408px; }
 /* Over the whole screen: the city still shows through and around it. */
 .ow-chat.open.full { top: 12px; right: 12px; bottom: 12px; left: 12px; width: auto; }
 .ow-chat [hidden] { display: none !important; }
@@ -515,7 +515,7 @@ body.photo-mode .ow-chat, body.settings-open .ow-chat { visibility: hidden; }
 /* What shares the top right corner steps aside for the window while it is there (body.chat-docked). Dragged
    somewhere else, or over the whole screen, it is a window on top of the city and nothing moves for it. */
 body.has-chat { --ow-chat-w: 350px; }
-body.chat-docked { --ow-chat-w: 470px; }
+body.chat-docked { --ow-chat-w: 392px; }
 /* The view buttons sit under the chat bar (beside it they would cover the compass), and step left of the open window. */
 body.chat-docked .city-view-roster { right: calc(17px + var(--ow-chat-w)); }
 @media (min-width: 661px) {
@@ -543,7 +543,15 @@ body.chat-full .city-view-roster { visibility: hidden; }
 body.overlooking-city #hud.ow-earth-hud #toasts { top: auto; right: auto; bottom: 16px; left: 16px; align-items: flex-start; }
 @media (max-width: 660px) { body.overlooking-city #hud.ow-earth-hud #toasts { top: 128px; bottom: auto; right: 16px; } }
 /* The little map and Teleport step aside for the window like everything else in that corner, and wait where there is no room. */
-@media (min-width: 961px) { body.chat-docked .ow-minimap, body.chat-docked .ow-tp-btn { right: calc(16px + var(--ow-chat-w)); } }
+@media (min-width: 961px) {
+  body.chat-docked .ow-minimap, body.chat-docked .ow-tp-btn { right: 16px; }
+  body.overlooking-city.chat-docked .ow-chat:not(.sized):not(.full) .owc-panel[data-pop=""] {
+    max-height: max(380px, calc(100dvh - var(--owc-top, 16px) - 208px));
+  }
+  body.overlooking-city.chat-docked .ow-chat:not(.sized):not(.full) .owc-panel[data-view="thread"][data-pop=""] {
+    min-height: min(380px, calc(100dvh - var(--owc-top, 16px) - 16px));
+  }
+}
 @media (max-width: 960px) { body.chat-docked .ow-minimap, body.chat-docked .ow-tp-btn { visibility: hidden; } }
 body.chat-full .ow-minimap, body.chat-full .ow-tp-btn, body.chat-full #hud.ow-earth-hud #toasts { visibility: hidden; }
 body.has-chat:not(.earth-mode) #minimap:not(.big) { top: 76px; }
@@ -604,3 +612,58 @@ body.chat-docked:not(.earth-mode) #minimap:not(.big), body.chat-full:not(.earth-
 .ow-chat .owc-tour-name button:focus-visible { outline-offset: -4px; outline-color: var(--c-bg); }
 @keyframes owc-tour-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .owc-tour-says.fresh, .owc-tour-answers, .owc-tour-name, .owc-tour-folders { animation: none; } }
+
+/* The same workspace sits over the map and beside a full-screen conversation. */
+.owc-panel { border-radius: 17px; }
+.owc-panel[data-view="home"] .owc-head { padding: 10px 10px 6px; min-height: 48px; }
+.owc-nav, .owc-filter, .owc-thread-line { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.owc-nav { flex: 1; }
+.owc-nav.owc-head-side { flex: none; width: calc(clamp(280px, 30%, 400px) + 4px); }
+.owc-nav button {
+  background: none; padding: 8px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  color: var(--c-ink-2) !important; font-size: 14px !important; font-weight: 500 !important; border: 0; border-radius: 8px;
+}
+.owc-nav button[aria-pressed="true"], .owc-nav button:hover {
+  color: var(--c-ink) !important; background: var(--c-dim); font-weight: 600 !important;
+}
+.owc-panel[data-view="home"] .owc-ic, .owc-thread-line .owc-ic { width: 32px; height: 32px; flex: none; }
+.owc-panel .owc-filter .owc-chat-search {
+  height: 36px; margin: 0; padding: 0 6px; flex: 1; width: 0; min-width: 0; font-size: 14px;
+  border-radius: 8px; background: transparent; border: 0;
+}
+.owc-filter { margin: 0 -6px 4px; }
+.owc-sort {
+  color: var(--c-ink-2); max-width: 105px; font: 500 13px Inter, system-ui; background: transparent;
+  border: none; padding: 6px 2px; cursor: pointer; border-radius: 6px;
+}
+.ow-chat[data-theme="dark"] .owc-sort { color-scheme: dark; }
+.owc-sort:hover { background: var(--c-dim); }
+.owc-proj { margin: 0; }
+.owc-fold, .owc-proj-head { min-height: 40px; }
+.owc-fold b { font-size: 15px; font-weight: 550; }
+.owc-proj-head > .owc-link, .owc-proj-note, .owc-thread-line .owc-row-sub { font-size: 13px !important; }
+.owc-thread-line .owc-row { flex: 1; min-width: 0; margin: 0; width: auto; padding: 6px; min-height: 36px; font-size: 14px; }
+.owc-proj .owc-thread-line { padding-left: 20px; }
+.owc-thread-line .owc-row-main small { display: block; font-size: 13px; color: var(--c-ink-2); }
+.owc-thread-line .owc-ic[aria-pressed="true"] svg { fill: currentColor; }
+.owc-thread-line .owc-ic[aria-pressed="false"]:not(:focus-visible) { opacity: .55; }
+.owc-thread-line:hover .owc-ic[aria-pressed="false"]:not(:focus-visible) { opacity: 1; }
+.owc-panel .owc-compose { border-radius: 12px; padding: 5px 7px 7px; }
+.owc-panel .owc-input { font-size: 16px; }
+.owc-panel .owc-pick { font-size: 13px !important; min-height: 32px; padding: 5px 6px; }
+.owc-panel .owc-tools .owc-send { border-radius: 10px; font-size: 14px !important; padding: 6px 16px; min-height: 34px; }
+.owc-samples { margin: 13px 0 0; }
+.owc-samples .owc-demo-note { color: var(--c-ink-2); font-size: 13px; margin: 4px 0; }
+.owc-samples .owc-demo-list .owc-sample {
+  display: flex; flex-direction: row; justify-content: space-between; align-items: center; gap: 8px;
+  padding: 7px 6px; margin: 0 -6px; width: calc(100% + 12px); font-size: 14px !important;
+}
+.owc-demo-list .owc-sample span { font-weight: 500; }
+.owc-demo-list .owc-sample small { font-size: 13px; flex: none; }
+.owc-demo-more summary { cursor: pointer; color: var(--c-ink-2); font-size: 13px; padding: 6px 0; }
+.owc-samples .owc-get { margin: 6px 0 0; gap: 4px; }
+.owc-samples .owc-get :is(a.owc-link,a.owc-send,button.owc-link) { font-size: 13px !important; padding: 6px 8px; min-height: 30px; border-radius: 8px; }
+@media (max-width: 420px) {
+  .owc-nav button { padding-inline: 6px; }
+  .owc-panel[data-view="home"] .owc-head { padding-inline: 6px; }
+}

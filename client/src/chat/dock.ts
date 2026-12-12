@@ -1,3 +1,4 @@
+import { workspace, type Order } from './workspace.ts';
 // The chat: a small bar you can type into, which opens into a window over the city with your projects and
 // the agents working in them. The bar is the quick way. On the city map the lines under it are who it talks to:
 // the Chairman first, then one line per project (city/board.ts draws those), and picking a line, its building on
@@ -155,6 +156,8 @@ interface Saved {
   glass?: Glass;
   /** Projects folded shut in the list. */
   closed?: string[];
+  pins?: string[];
+  order?: Order;
   /** The chat the bar talks to. */
   defaultId?: string | null;
 }
@@ -186,7 +189,7 @@ const LOOKS: Record<Prefs['look'], [string, string]> = {
   pixel: ['Pixel', 'Drawn in chunky pixels.'],
 };
 /** The window at its starting size, the smallest it can be made, and the width from which it has room for the list beside the chat. */
-const WIN_W = 500, MIN_W = 360, MIN_H = 320, SPLIT_W = 700;
+const WIN_W = 408, MIN_W = 360, MIN_H = 320, SPLIT_W = 700;
 const ICONS = {
   min: '<path d="M5 12h14"/>',
   more: '<circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/>',
@@ -239,6 +242,10 @@ export function installChatDock(hooks: DockHooks): ChatDock {
   let size = box(saved.size, 'w', 'h') ? saved.size! : null;
   let glass: Glass = saved.glass === 'solid' || saved.glass === 'clear' ? saved.glass : 'glass';
   const closed = new Set<string>(Array.isArray(saved.closed) ? saved.closed : []);
+  const pins = new Set<string>(Array.isArray(saved.pins) ? saved.pins : []);
+  let order: Order = saved.order === 'name' || saved.order === 'working' ? saved.order : 'recent';
+  let section: 'projects' | 'pinned' = 'projects';
+  let expandedDemo = false;
   let defaultId: string | null = typeof saved.defaultId === 'string' ? saved.defaultId : null;
   master = defaultId;
   /** The chat being started is the Chairman's (the one the bar talks to). */
@@ -390,7 +397,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
   onPrefs(() => { theme(); if (open && view === 'custom') renderCustom(); });
 
   const remember = () => {
-    const keep: Saved = { threadId: threadId ?? undefined, projectId, model: draftModel ?? undefined, access: draftAccess, mode: draftMode, opts: modelOptions, full: lastMode === 'full', pos, size, glass, closed: [...closed], defaultId };
+    const keep: Saved = { threadId: threadId ?? undefined, projectId, model: draftModel ?? undefined, access: draftAccess, mode: draftMode, opts: modelOptions, full: lastMode === 'full', pos, size, glass, closed: [...closed], pins: [...pins], order, defaultId };
     master = defaultId;
     try { localStorage.setItem(STORE, JSON.stringify(keep)); } catch { /* private mode */ }
   };
@@ -963,6 +970,21 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     b.innerHTML = svg(icon);
     return b;
   }
+  function workspaceNav() {
+    const nav = el('nav', 'owc-nav');
+    nav.setAttribute('aria-label', 'Workspace');
+    const chair = view === 'thread' && (asDefault || !!threadId && threadId === defaultId);
+    for (const [id, label] of [['projects', 'Projects'], ['pinned', 'Pinned'], ['chair', chairName()]]) {
+      const item = el('button', '', label);
+      item.type = 'button';
+      item.dataset.act = 'workspace-' + id;
+      item.setAttribute('aria-pressed', String(chair ? id === 'chair' : id === section));
+      item.title = id === 'chair' ? 'Chairman · Master agent' : label;
+      nav.append(item);
+    }
+    return nav;
+  }
+
   function renderHead() {
     head.replaceChildren();
     const link = (text: string, act: string) => { const b = el('button', 'owc-link', text); b.type = 'button'; b.dataset.act = act; return b; };
@@ -976,12 +998,14 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       const whole = link(mode === 'full' ? 'Window' : 'Full screen', 'full');
       whole.classList.add('owc-whole');
       whole.title = mode === 'full' ? 'Back to a window over the city' : 'The chat over the whole screen, with the list beside it';
-      controls.prepend(whole);
+      if (!split && view === 'home') {
+        controls.prepend(control('full', 'Full screen', '<path d="M9 4H4v5M15 4h5v5M4 15v5h5m6 0h5v-5"/>'));
+      } else controls.prepend(whole);
     }
     // With the list beside the chat, the list has its name over it and needs no way back.
-    if (split) head.append(el('h2', 'owc-head-side', 'Chats'));
+    if (split) { const nav = workspaceNav(); nav.classList.add('owc-head-side'); head.append(nav); }
     if (view === 'home') {
-      head.append(el('h2', '', split ? 'New Chat' : 'Chats'), controls);
+      head.append(split ? el('h2', '', 'New Chat') : workspaceNav(), controls);
       return;
     }
     if (!split) head.append(link('Chats', 'home'));
@@ -1052,15 +1076,29 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     results.hidden = !searching;
     results.replaceChildren();
     if (!searching) return;
-    if (!searchHits?.length) {
+    const needle = searchQuery.trim().toLowerCase();
+    if (section === 'projects') {
+      for (const p of chat.projects) {
+        if (!p.name.toLowerCase().includes(needle)) continue;
+        const start = el('button', 'owc-opt owc-search-hit', p.name);
+        start.type = 'button';
+        start.dataset.act = 'new';
+        start.dataset.pid = p.id;
+        start.append(el('small', '', 'New chat'));
+        results.append(start);
+      }
+    }
+    const hits = searchHits?.filter(hit => section !== 'pinned' || pins.has(hit.threadId) && hit.threadId !== defaultId);
+    if (!hits?.length) {
+      if (results.childElementCount) return;
       const words = searchProblem ? 'Search could not be reached' : searchHits ? 'No chats found' : 'Searching chats';
       results.append(el('p', 'owc-search-note', words));
       return;
     }
     // One chat found by its name and by what was said in it is listed by what was said (at most three places).
     const said = new Map<string, number>();
-    for (const hit of searchHits) if (hit.messageId) said.set(hit.threadId, 0);
-    for (const hit of searchHits) {
+    for (const hit of hits) if (hit.messageId) said.set(hit.threadId, 0);
+    for (const hit of hits) {
       if (!hit.messageId && said.has(hit.threadId)) continue;
       if (hit.messageId) { const n = said.get(hit.threadId) ?? 0; if (n >= 3) continue; said.set(hit.threadId, n + 1); }
       const row = el('button', 'owc-opt owc-search-hit');
@@ -1151,24 +1189,40 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       const results = el('div', 'owc-search-results');
       results.setAttribute('aria-live', 'polite');
       normal = el('div', 'owc-list-normal');
-      wrap.append(field, results, normal);
+      const tools = el('div', 'owc-filter');
+      const sort = el('select', 'owc-sort');
+      sort.setAttribute('aria-label', 'Sort by');
+      for (const [key, title] of [['recent', 'Recent'], ['name', 'A–Z'], ['working', 'Working first']]) sort.add(new Option(title, key));
+      sort.value = order;
+      sort.onchange = () => { order = sort.value as Order; remember(); render(); };
+      const plus = control('folders', 'Add a project', '<path d="M5 12h14M12 5v14"/>');
+      tools.append(field, sort, plus);
+      wrap.append(tools, results, normal);
       renderSearchResults(wrap);
     }
+    const field = wrap.querySelector<HTMLInputElement>('.owc-chat-search')!;
+    field.placeholder = section === 'pinned' ? 'Find pinned chats' : 'Find projects or chats';
+    field.setAttribute('aria-label', field.placeholder);
+    wrap.querySelector<HTMLSelectElement>('.owc-sort')!.value = order;
+    wrap.querySelector<HTMLButtonElement>('[data-act="folders"]')!.hidden = section === 'pinned';
+    renderSearchResults(wrap);
     wrap = normal;
     wrap.replaceChildren();
-    // The Chairman comes first: the master agent, one conversation that needs no project, the one the bar talks to.
-    const first = defaultId ? chat.thread(defaultId) : null;
-    if (first) {
-      const row = rowFor(first, chairName());
-      row.classList.add('owc-default');
-      wrap.append(row);
-    } else {
-      const row = el('button', `owc-row owc-default${view === 'thread' && !threadId && asDefault ? ' on' : ''}`);
-      row.type = 'button';
-      row.dataset.act = 'default';
-      row.title = 'The master agent. He needs no project, and the bar talks to him.';
-      row.append(faceFor(null), el('span', 'owc-row-main', chairName()), el('span', 'owc-row-sub', 'At his desk'));
-      wrap.append(row);
+    const data = workspace(chat.projects, chat.threads, defaultId, pins, order);
+    const withPin = (t: ChatThreadInfo, context = false) => {
+      const line = el('div', 'owc-thread-line');
+      const row = rowFor(t);
+      if (context) row.querySelector('.owc-row-main')!.append(el('small', '', chat.project(t.projectId).name));
+      const pin = control('pin', pins.has(t.id) ? 'Unpin chat' : 'Pin chat', '<path d="M6 4h12v16l-6-4-6 4z"/>');
+      pin.dataset.id = t.id;
+      pin.setAttribute('aria-pressed', String(pins.has(t.id)));
+      line.append(row, pin);
+      return line;
+    };
+    if (section === 'pinned') {
+      if (!data.pinned.length) wrap.append(el('p', 'owc-quiet', 'Pin a chat from its project to keep it here.'));
+      for (const t of data.pinned) wrap.append(withPin(t, true));
+      return;
     }
     // Work elsewhere that waits for you is never out of sight.
     const waiting = hooks.inboxCount?.() ?? 0;
@@ -1178,21 +1232,10 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       inbox.dataset.act = 'inbox';
       wrap.append(inbox);
     }
-    // Projects: their name over them, and the plus that adds one.
-    const top0 = el('div', 'owc-list-head');
-    const plus = el('button', 'owc-plus', '+');
-    plus.type = 'button';
-    plus.dataset.act = 'folders';
-    plus.title = 'Add a project';
-    plus.setAttribute('aria-label', 'Add a project');
-    top0.append(el('span', '', 'Projects'), plus);
-    wrap.append(top0);
-    // Each project is a fold: its mark and name, and its chats under it. Shut, its line says how they are doing.
-    for (const p of chat.projects) {
-      const mine = chat.threads.filter((t) => chat.project(t.projectId).id === p.id && t.id !== defaultId);
+    for (const { project: p, chats: mine } of data.groups) {
       if (!mine.length && p.id === 'general' && chat.projects.length > 1 && projectId !== 'general') continue;
       const shut = closed.has(p.id);
-      const section = el('section', `owc-proj${p.id === projectId && view === 'home' ? ' on' : ''}${shut ? ' shut' : ''}`);
+      const group = el('section', `owc-proj${p.id === projectId && view === 'home' ? ' on' : ''}${shut ? ' shut' : ''}`);
       const top = el('div', 'owc-proj-head');
       const fold = el('button', 'owc-fold');
       fold.type = 'button';
@@ -1206,13 +1249,15 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       const note: { text: string; tone: Tone } | null = p.missing ? { text: 'Folder is missing', tone: 'error' } : p.finishedAt ? { text: 'Finished', tone: 'rest' } : shut && mine.length ? projectNote(mine) : null;
       if (note) { const words = el('span', 'owc-proj-note', note.text); words.dataset.tone = note.tone; fold.append(words); }
       const fresh = el('button', 'owc-link', 'New chat');
+      fresh.setAttribute('aria-label', 'New chat in ' + p.name);
+      fresh.title = 'Start an agent in ' + p.name;
       fresh.type = 'button';
       fresh.dataset.act = 'new';
       fresh.dataset.pid = p.id;
       top.append(fold, fresh);
-      section.append(top);
-      if (!shut) for (const t of mine) section.append(rowFor(t));
-      wrap.append(section);
+      group.append(top);
+      if (!shut) for (const t of mine) group.append(withPin(t));
+      wrap.append(group);
     }
   }
 
@@ -1317,10 +1362,22 @@ export function installChatDock(hooks: DockHooks): ChatDock {
   function demoBlock() {
     const block = el('div', 'owc-empty owc-samples');
     const left = demoSamples().length;
-    block.append(el('h3', '', left ? 'Try Asking' : 'That Is The Preview'));
-    block.append(el('p', '', left
-      ? 'Pick a task and watch its agent go to work. Replies are scripted.'
-      : 'Those replies were scripted. In the app your own models answer, and work in your own folders.'));
+    block.append(el('p', 'owc-demo-note', left ? 'Start a demo task · Scripted replies' : 'Demo complete · Replies were scripted'));
+    const samples = el('div', 'owc-demo-list');
+    samplesInto(samples, 'all');
+    const more = el('details', 'owc-demo-more');
+    more.open = expandedDemo;
+    more.ontoggle = () => { if (more.isConnected) expandedDemo = more.open; };
+    more.append(el('summary', '', 'More examples'));
+    for (const row of [...samples.querySelectorAll<HTMLElement>('.owc-sample')]) {
+      if (['bookings', 'fix', 'waitlist'].includes(row.dataset.sid!)) {
+        const note = row.querySelector('small')!;
+        row.title = note.textContent!;
+        note.textContent = row.title.split(' · ')[0];
+      } else more.append(row);
+    }
+    block.append(samples);
+    if (more.childElementCount > 1) { if (!samples.childElementCount) more.open = true; block.append(more); }
     const get = el('div', 'owc-get');
     get.innerHTML = `<a class="owc-send" data-get="mac" href="${REPO_URL}/releases/latest" target="_blank" rel="noopener">Download for Mac</a><a class="owc-link" data-get="github" href="${REPO_URL}" target="_blank" rel="noopener">View on GitHub</a>`;
     get.querySelector('[data-get="mac"]')!.addEventListener('click', (event) => {
@@ -1329,7 +1386,6 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     });
     if (demoBegun()) { const again = el('button', 'owc-link', 'Start over'); again.type = 'button'; again.dataset.act = 'demo-reset'; again.title = 'Clear these chats and ask the samples again'; get.append(again); }
     block.append(get);
-    samplesInto(block, 'all');
     return block;
   }
   /** Ask one sample: the Chairman's go to him, the others start a chat in their project with their model and mode. */
@@ -1339,10 +1395,9 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     if (sample.to === 'chair') { tell(sample.ask); return; }
     if (!chat.projects.some((p) => p.id === sample.to)) return;
     const was = { model: draftModel, mode: draftMode };
-    projectId = sample.to;
     draftModel = sample.model;
     draftMode = sample.mode;
-    show('home');
+    newChat(sample.to);
     void send(sample.ask);
     // The sample's model and mode are its own: the next chat you start yourself begins as you left things.
     draftModel = was.model;
@@ -1371,7 +1426,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
         wrap.append(hint);
       }
       const starters = (into: HTMLElement) => { for (const s of STARTERS) { const b = el('button', 'owc-starter', s); b.type = 'button'; b.dataset.act = 'starter'; into.append(b); } };
-      if (DEMO) wrap.append(demoBlock());
+      if (DEMO && (split || section === 'projects')) wrap.append(demoBlock());
       if (split && !DEMO) {
         // The list is beside this: here a new chat starts.
         const start = el('div', 'owc-empty');
@@ -1394,7 +1449,8 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       }
     }
     homeList.hidden = split || !chat.loaded;
-    homeWrap.prepend(wrap);
+    if (!split && DEMO && homeList.parentElement === homeWrap) homeList.after(wrap);
+    else homeWrap.prepend(wrap);
   }
   /** The list beside the open chat, in a window wide enough for both. */
   function renderSide() {
@@ -1841,8 +1897,10 @@ export function installChatDock(hooks: DockHooks): ChatDock {
   }
 
   function newChat(pid: string) {
-    projectId = pid;
-    show('home');
+    section = 'projects';
+    setSearchQuery('');
+    closed.delete(pid);
+    show('home', null, false, undefined, pid);
   }
 
   function composerCommands() {
@@ -2116,6 +2174,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       popEl.append(option('Settings', 'all-settings', {}, false));
     } else if (pop === 'more') {
       const chair = !!t && t.id === defaultId;
+      if (t && !chair) popEl.append(option(pins.has(t.id) ? 'Unpin chat' : 'Pin chat', 'pin', { id: t.id }, false));
       if (chair && hooks.visitMaster) popEl.append(option(`Visit ${theChair()}`, 'visit-master', {}, false, 'Stand before his desk'));
       else if (hooks.watch) popEl.append(option('Watch in the city', 'watch', {}, false));
       // The Chairman's chat is the one the bar talks to: any chat can take that place, and it can be started over.
@@ -2154,8 +2213,9 @@ export function installChatDock(hooks: DockHooks): ChatDock {
   }
 
   /** Go to a page of the window. `fresh`: a thread page with no thread yet is the Chairman's chat about to start. */
-  function show(next: View, id: string | null = threadId, fresh = false, messageId?: string) {
+  function show(next: View, id: string | null = threadId, fresh = false, messageId?: string, destination?: string) {
     drafts.set(draftKey(), input.value);
+    if (destination) projectId = destination;
     view = next;
     asDefault = next === 'thread' && !id && fresh;
     // His tour is over (or it was only his name, asked again): leaving his page puts it away. The first tour waits for you.
@@ -2452,6 +2512,28 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       case 'full': setMode(mode === 'full' ? 'win' : 'full'); break;
       case 'usage-fold': toggleUsage(); break;
       case 'usage-refresh': void loadUsage(true); break;
+      case 'workspace-chair': {
+        setSearchQuery('');
+        const first = defaultId && chat.thread(defaultId);
+        if (first && !(tour && !tour.done)) show('thread', first.id);
+        else show('thread', null, true);
+        break;
+      }
+      case 'workspace-pinned': case 'workspace-projects':
+        section = hit.dataset.act === 'workspace-pinned' ? 'pinned' : 'projects';
+        setSearchQuery('');
+        if (split && view === 'thread') { render(); sideList.scrollTop = 0; }
+        else { show('home'); body.scrollTop = 0; }
+        break;
+      case 'pin': {
+        const id = hit.dataset.id;
+        if (!id || id === defaultId || !chat.thread(id)) break;
+        if (!pins.delete(id)) pins.add(id);
+        pop = null;
+        remember();
+        render();
+        break;
+      }
       case 'default': show('thread', null, true); break;
       case 'fold': {
         const id = hit.dataset.pid!;
@@ -2483,7 +2565,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       case 'starter': input.value = hit.textContent ?? ''; grow(); input.focus(); break;
       // The web demo only (the `DEMO` checks keep its scripted chats out of the app's build).
       case 'sample': if (DEMO) { const sample = demoSamples().find((x) => x.id === hit.dataset.sid); if (sample) askSample(sample); } break;
-      case 'demo-reset': if (DEMO) { demoReset(); defaultId = null; threadId = null; projectId = 'general'; remember(); show('home'); } break;
+      case 'demo-reset': if (DEMO) { pins.clear(); section = 'projects'; demoReset(); defaultId = null; threadId = null; projectId = 'general'; remember(); show('home'); } break;
       // The last thing he offers: a first chat in the project that was just added.
       case 'tour-project': if (chat.projects.some((p) => p.id === hit.dataset.pid)) { projectId = hit.dataset.pid!; remember(); show('home'); } break;
       case 'folders': show('folders'); break;
@@ -2528,7 +2610,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
         renderTools();
         input.focus();
         break;
-      case 'set-project': projectId = hit.dataset.pid!; remember(); setPop(null); render(); input.focus(); break;
+      case 'set-project': newChat(hit.dataset.pid!); break;
       case 'send': void send(); break;
       case 'stop':
         if (t) {
@@ -2774,6 +2856,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
   // ---------- staying in step with the server ----------
   chat.on((e: ChatEvent) => {
     if (e.kind === 'removed') {
+      if (pins.delete(e.id)) remember();
       if (defaultId === e.id) { defaultId = null; remember(); }
       if (threadId === e.id) { threadId = null; if (view === 'thread') view = 'home'; remember(); }
       render();
@@ -2856,9 +2939,8 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       setTimeout(() => { if (open) setOpen(true); else quick.focus({ preventScroll: true }); }, 0);
     },
     openProject(id) {
-      if (chat.projects.some((p) => p.id === id)) projectId = id;
       setOpen(true);
-      show('home', null);
+      newChat(chat.projects.some(p => p.id === id) ? id : projectId);
     },
     openMaster() {
       const first = defaultId ? chat.thread(defaultId) : null;
@@ -2904,9 +2986,8 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       if (!chat.loaded || starting || barStarting || !text.trim() || !chat.projects.some((p) => p.id === id)) return false;
       // The window is away: the new chat starts from the bar, and its answer shows under it.
       if (!open) { aimAt({ kind: 'project', id }, { fresh: true, tell: true }); barSend(text.trim(), false); return true; }
-      projectId = id;
       setOpen(true);
-      show('home', null);
+      newChat(id);
       void send(text.trim());
       return true;
     },

@@ -25,8 +25,10 @@ export interface Prefs {
   startView: 'map' | 'street';
   /** A desktop notification when a reply lands while OpenWorld is in the background. Off until asked for. */
   notify: boolean;
-  /** The city's clock: its own (a day in 24 minutes, starting from the time at the place), or the real time on your computer. */
-  clock: 'city' | 'real';
+  /** Follow work, the city's clock (a day in 24 minutes, starting from the time at the place), or the real time on your computer. */
+  clock: 'work' | 'city' | 'real';
+  taskBubbles: boolean;
+  keepWeather: boolean;
   /** The weather picked in the bar in the top left corner. 'live' follows the real weather at the place. */
   weather: 'live' | 'clear' | 'cloudy' | 'rain' | 'snow' | 'storm' | 'fog' | 'dust';
   /** Voice: what was done, and the Chairman's answer to what you asked aloud, are read aloud. */
@@ -36,7 +38,7 @@ export interface Prefs {
 }
 
 const STORE = 'ow.prefs';
-const DEFAULTS: Prefs = { showLocation: false, quality: 'auto', volume: 0.8, muted: true, chatTheme: 'light', look: 'toy', startView: 'map', notify: false, clock: 'city', weather: 'live', voiceReplies: true, voiceKeep: false };
+const DEFAULTS: Prefs = { showLocation: false, quality: 'auto', volume: 0.8, muted: true, chatTheme: 'light', look: 'smooth', startView: 'map', notify: false, clock: 'work', taskBubbles: true, keepWeather: false, weather: 'live', voiceReplies: true, voiceKeep: false };
 const listeners = new Set<(p: Prefs) => void>();
 
 function load(): Prefs {

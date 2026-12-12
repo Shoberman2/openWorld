@@ -2,7 +2,7 @@
 // bridges, markings, street furniture and trees, plus the data the main thread needs.
 import { WORLD } from '../frame.ts';
 import { demFor } from '../dem.ts';
-import { clipLine, clipRing, decodeTile, num, str, type Layers } from '../mvt.ts';
+import { clipLine, clipRing, num, str } from '../mvt.ts';
 import { GROUND, regionKey, regionOf, taggedColor } from './palette.ts';
 import { isGreenPark, streetPalmShare } from './apac-climate.ts';
 import { GROUND_KIND, STYLE, STYLES, chooseStyle, encodeSeed, facadeDims, groundFromPoi, knownStyle } from './facades.ts';
@@ -20,7 +20,8 @@ import { realDecks } from './nyc-bridges.ts';
 import { westBridgeDeck, westClimate } from '../cities/west.ts'; // ---- West Coast
 import { meetRoads, type MeetRoad } from './meet.ts';
 
-const EMPTY: Layers = { extent: 4096, buffer: 0, polys: {}, lines: {}, points: {} };
+import { dimensions, supported } from './buildingData.ts';
+import { vectorTile } from '../vectorTile.ts';
 const DRIVE = new Set(['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'minor', 'service', 'busway']);
 const MAJOR = new Set(['motorway', 'trunk', 'primary', 'secondary', 'tertiary']);
 const SKIP_ROAD = new Set(['rail', 'transit', 'ferry', 'aerialway', 'raceway', 'bus_guideway', 'construction', 'proposed']);
@@ -116,7 +117,7 @@ export async function buildChunk(job: ChunkJob): Promise<{ out: ChunkOut; transf
   const north = Math.abs(job.lat) > 52;
 
   const [layers, dem] = await Promise.all([
-    fetch(`/api/tiles/v/${z}/${tx}/${ty}`).then(async (r) => (r.status === 200 ? decodeTile(await r.arrayBuffer()) : EMPTY)).catch(() => EMPTY),
+    vectorTile(`/api/tiles/v/${z}/${tx}/${ty}`),
     demFor(lod === 0 ? Math.min(13, z - 1) : Math.min(12, z - 2), mxW - s * 0.03, myN - s * 1.03, mxW + s * 1.03, myN + s * 0.03, lod === 0 ? 1.4 : 0.8),
   ]);
   const E = layers.extent, S = size / E;
@@ -220,7 +221,8 @@ export async function buildChunk(job: ChunkJob): Promise<{ out: ChunkOut; transf
   const density = new Float32Array(16 * 16);
   const paintBuildings: number[][] = [];
   let nBuildings = 0;
-  const B = layers.buffer;
+  // Other layers (especially labels) can extend far beyond the building buffer.
+  const B = Math.min(layers.buffer, E / 32);
   // Landmarks are drawn by hand (landmarks/): their map buildings are handed over, not extruded.
   const lmZones = landmarkZones(job);
   const lmClaims: LandmarkClaim[] = [];
@@ -261,12 +263,11 @@ export async function buildChunk(job: ChunkJob): Promise<{ out: ChunkOut; transf
     return best;
   };
   for (const f of layers.polys.building ?? []) {
-    if (f.props.hide_3d === true) continue;
-    const hTag = Math.max(3, num(f.props.render_height, 8));
-    const minH = Math.max(0, num(f.props.render_min_height, 0));
-    const colourTag = str(f.props.colour);
+    if ([true, 1, 'true', '1'].includes(f.props.hide_3d)) continue;
+    const { height: hTag, minH, estimated } = dimensions(f.props);
+    const colourTag = str(f.props.colour ?? f.props['building:colour'] ?? f.props.color);
     // A roof color of its own: only a city that paints its roofs says so (the Default City does; the real map has none).
-    const roofTag = str(f.props.roof_colour);
+    const roofTag = str(f.props.roof_colour ?? f.props['roof:colour']);
     f.polys.forEach((poly, pi) => {
       let outer = poly[0], holes = poly.slice(1);
       let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
@@ -289,13 +290,13 @@ export async function buildChunk(job: ChunkJob): Promise<{ out: ChunkOut; transf
       const hs = holes.map((h) => { const c = cleanRing(toM(h)); return c.length >= 6 ? (signedArea(c) < 0 ? reversed(c) : c) : null; }).filter((h): h is number[] => !!h);
       const area = Math.abs(sa);
       // Far away, small low buildings are just noise (and most of Tokyo): leave them out.
-      if (lod === 1 && area < 140 && hTag < 13) return;
+      if (lod === 1 && area < 35 && hTag < 7) return;
       const key = f.id * 16 + (pi % 16);
       const seed = hash01(key % 2147483647 + pi);
       let gmin = Infinity, cx = 0, cz = 0;
       for (let q = 0; q < ring.length; q += 2) { gmin = Math.min(gmin, hAt(ring[q], ring[q + 1])); cx += ring[q]; cz += ring[q + 1]; }
       cx /= ring.length / 2; cz /= ring.length / 2;
-      const h = eastHeight(job.country, latAt(cz), lonAt(cx), Math.max(hTag, minH + 1.5), minH, area, seed); // ---- East US: untagged Deco hotels, row houses
+      const h = estimated ? eastHeight(job.country, latAt(cz), lonAt(cx), hTag, minH, area, seed) : hTag; // ---- East US: untagged Deco hotels, row houses
       const lmId = lmZones.any ? lmZones.claim(cx, cz, h) : null;
       if (lmId) { lmClaims.push({ id: lmId, ring, holes: hs, base: gmin, top: gmin + h, minH }); return; }
       // Ensembles everyone knows (Rockefeller Center, the Place des Vosges) are never glass.
@@ -310,7 +311,7 @@ export async function buildChunk(job: ChunkJob): Promise<{ out: ChunkOut; transf
       const tint = glass && hash01(key + 107) < 0.14 ? [0x4f7a6a, 0x7a5c44, 0x8a3c38, 0x3c5a86][Math.floor(hash01(key + 109) * 4)] : null;
       const pal = glass ? (eastGlass(job.country, latAt(cz), lonAt(cx)) ?? reg.glass) : style === STYLE.generic ? reg.walls : sty.walls; // ---- East US: Miami / Toronto glass
       const tagged = colourTag ? taggedColor(colourTag) : null;
-      const wall = tint ?? (!glass && known < 0 && tagged !== null && seed < 0.8 ? tagged : pal[Math.floor(hash01(key + 3) * pal.length)]);
+      const wall = tagged ?? tint ?? pal[Math.floor(hash01(key + 3) * pal.length)];
       const roofTagged = roofTag ? taggedColor(roofTag) : null;
       const roof = roofTagged ?? (glass ? 0x9aa4ad : west?.roof(sty.name, hash01(key + 5)) ?? reg.roofs[Math.floor(hash01(key + 5) * reg.roofs.length)]);
       // Flat roofs: the region's mix of roofing where it has one (a city from above is not one gray), else one color in three shades.
@@ -361,7 +362,9 @@ export async function buildChunk(job: ChunkJob): Promise<{ out: ChunkOut; transf
       // Roof: gabled for small houses in places that build them, flat otherwise.
       let pitched = false;
       const pitchy = style === STYLE.generic || style === STYLE.stucco || style === STYLE.mediterranean || style === STYLE.canal || style === STYLE.altbau || style === STYLE.latin || style === STYLE.asiamodern || !!west?.pitchy(sty.name);
-      if (!glass && pitchy && !hs.length && reg.pitch > 0 && h <= reg.pitch && area >= 25 && area <= 520 && minH < 0.5 && hash01(key + 11) < 0.85) {
+      const shape = str(f.props['roof:shape'] ?? f.props.roof_shape);
+      const pitchedHere = shape ? ['gabled', 'gable'].includes(shape) : pitchy && reg.pitch > 0 && h <= reg.pitch && hash01(key + 11) < 0.85;
+      if (!glass && pitchedHere && !hs.length && area >= 25 && area <= 520 && minH < 0.5) {
         pitched = gable(bld, ring, area, top, h, gmin, sd, W, rgb(roof));
       }
       if (!pitched) {
@@ -383,13 +386,13 @@ export async function buildChunk(job: ChunkJob): Promise<{ out: ChunkOut; transf
         for (let q = 0; q < nBox; q++) {
           const bx = cx + (hash01(key + q * 17) - 0.5) * Math.sqrt(area) * 0.6, bz = cz + (hash01(key + q * 29) - 0.5) * Math.sqrt(area) * 0.6;
           const w = 1.6 + hash01(key + q * 3) * 2.6, d = 1.4 + hash01(key + q * 5) * 2.2, hh = 1.2 + hash01(key + q * 7) * 2;
-          if (!inRing(ring, bx - w / 2, bz - d / 2) || !inRing(ring, bx + w / 2, bz + d / 2)) continue;
+          if (!supported(ring, hs, bx, bz, w, d)) continue;
           roofBox(bld, bx, bz, w, d, top, top + hh, glass ? [196, 200, 204] : [178, 175, 168], sd, h);
         }
         const towerP = style === STYLE.prewar || style === STYLE.tenement || style === STYLE.castiron ? 0.55 : style === STYLE.office || style === STYLE.deco ? 0.35 : 0.2;
-        if (job.country === 'us' && !glass && !isEastStyle(style) && h > 15 && h < 90 && area > 220 && hash01(key + 21) < towerP) {
+        if (job.country === 'us' && lat0 > 40.49 && lat0 < 40.92 && lon0 > -74.26 && lon0 < -73.69 && !glass && !isEastStyle(style) && h > 15 && h < 90 && area > 220 && hash01(key + 21) < towerP) {
           const tx0 = cx + (hash01(key + 23) - 0.5) * Math.sqrt(area) * 0.4, tz0 = cz + (hash01(key + 25) - 0.5) * Math.sqrt(area) * 0.4;
-          if (inRing(ring, tx0, tz0)) waterTower(bld, tx0, tz0, top, sd, h);
+          if (supported(ring, hs, tx0, tz0, 4.5, 4.5)) waterTower(bld, tx0, tz0, top, sd, h);
         }
       }
       // Near tier: real trim. A cornice and parapet around flat roofs (a thin metal coping on glass

@@ -1,9 +1,10 @@
-// Live weather where you are, from Open-Meteo (free, no key). Cached for 15 minutes per 0.25° cell;
+// Live weather where you are, from Open-Meteo (free, no key). Cached for 15 minutes per 0.05° cell;
 // if the service is down the game just keeps its own weather.
 //   GET /api/weather?lat=&lon=  -> LiveWeather
 import type { Express, Request, Response } from 'express';
 
 export interface LiveWeather {
+  stale?: boolean;
   tempC: number;
   windKmh: number;
   windDir: number; // degrees the wind blows FROM
@@ -26,7 +27,7 @@ function kindOf(code: number, cloud: number, tempC: number, precip: number): Liv
 }
 
 export async function liveWeather(lat: number, lon: number): Promise<LiveWeather | null> {
-  const key = `${Math.round(lat * 4) / 4},${Math.round(lon * 4) / 4}`;
+  const key = `${Math.round(lat * 20) / 20},${Math.round(lon * 20) / 20}`;
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < 15 * 60_000) return hit.w;
   try {
@@ -35,6 +36,7 @@ export async function liveWeather(lat: number, lon: number): Promise<LiveWeather
     const res = await fetch(url, { headers: { 'User-Agent': 'OpenWorldHQ/0.1 (local open-world game)' }, signal: AbortSignal.timeout(8000) });
     if (!res.ok) throw new Error(String(res.status));
     const c = ((await res.json()) as { current?: Record<string, number> }).current ?? {};
+    if (![c.temperature_2m, c.cloud_cover, c.weather_code, c.precipitation, c.wind_speed_10m, c.wind_direction_10m].every(Number.isFinite)) throw Error('Incomplete weather report');
     const tempC = c.temperature_2m ?? 15, cloud = (c.cloud_cover ?? 30) / 100, precip = c.precipitation ?? 0, code = c.weather_code ?? 0;
     const w: LiveWeather = {
       tempC, windKmh: c.wind_speed_10m ?? 8, windDir: c.wind_direction_10m ?? 270, cloudCover: cloud, precip, code,
@@ -43,7 +45,7 @@ export async function liveWeather(lat: number, lon: number): Promise<LiveWeather
     cache.set(key, { at: Date.now(), w });
     return w;
   } catch {
-    return hit?.w ?? null;
+    return hit ? { ...hit.w, stale: true } : null;
   }
 }
 
