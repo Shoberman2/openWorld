@@ -423,7 +423,11 @@ export function buildingMaterial() {
             vec3 frameCol = sys > 1.5 ? base * 0.5 + 0.08 : vec3(0.12, 0.125, 0.13);
             vec3 spandC = sys < 1.5 ? base * 0.18 + vec3(0.015) : base * 0.3;
             spandrel = mix(spandrel, spH, farG);
-            vec3 c = mix(glassC, spandC, spandrel);
+            // Adjacent blinds and the shadow of each slab break up a uniform mirror.
+            float blind = step(.74, eh21(floor(pane / vec2(3.,1.)) + seed * 27.0));
+            float sill = smoothstep(.70, 1., fract(fv)) * (1.0 - farG);
+            glassC = mix(glassC, vec3(.34,.32,.28), blind * .19 * day * (1.0 - farG));
+            vec3 c = mix(glassC * (1.0 - .20 * sill), spandC, spandrel);
             c = mix(c, frameCol, clamp(mull, 0.0, 1.0) * (1.0 - smoothstep(0.08, 0.2, px)));
             diffuseColor.rgb = c;
             win = (1.0 - clamp(mull + spandrel, 0.0, 1.0));
@@ -685,9 +689,18 @@ export function buildingMaterial() {
           rough = 0.75;
         } else if (W > -0.5) {
           // Flat roof: membrane and gravel, ponding stains, a few lighter patches.
-          float n1 = evn(vec2(vWy, seed * 40.0) * 2.0);
-          diffuseColor.rgb = base * (0.82 + 0.25 * n1);
-          rough = 0.95;
+          // Height is constant across a flat roof. Use the two horizontal axes
+          // for membrane strips, drainage stains and aggregate, stable across LOD.
+          vec2 roof = vWp.xz + seed * 61.0;
+          vec2 footprint = fwidth(roof);
+          float span = max(footprint.x, footprint.y);
+          float damp = smoothstep(0.36, 0.85, evn(roof * .105) * .7 + evn(roof * .36) * .3);
+          float fine = 1.0 - smoothstep(.06, .65, span);
+          float run = (seed > .5 ? roof.x : roof.y) / 2.2;
+          float seam = 1.0 - smoothstep(.008, .025 + span * .45, abs(fract(run) - .5));
+          float grit = (evn(roof * 8.0) - .5) * (1.0 - smoothstep(.02, .16, span));
+          diffuseColor.rgb = base * (1.00 - .26 * damp + .22 * grit - fine * .17 * seam);
+          rough = .94 - .32 * damp;
         } else {
           // Gable ends (-2), stone trim and canopies (-3), signs (-4), awning canvas (-5, striped -6):
           // the plain material, a little weathered.

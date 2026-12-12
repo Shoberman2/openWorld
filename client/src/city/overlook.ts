@@ -81,6 +81,8 @@ export class CityOverlook {
   private wide = 62;
   /** The tilt the map opens on and comes back to. */
   private rest = TILT;
+  private naturalTilt = TILT;
+  private mapTilt() { return prefs.mapAngle === 'skyline' ? .58 : prefs.mapAngle === 'overhead' ? 1.32 : this.naturalTilt; }
   private bounds: CityBounds | null = null;
   /** The zoom the map opens on and comes back to: the whole city at work. Scroll in to follow a street. */
   private fit = 600;
@@ -246,6 +248,15 @@ export class CityOverlook {
     const theme = () => { this.section.dataset.theme = this.card.dataset.theme = prefs.chatTheme === 'dark' ? 'dark' : 'light'; };
     theme();
     onPrefs(theme);
+    onPrefs(() => {
+      const tilt = this.mapTilt();
+      if (this.rest !== tilt) this.rest = this.incline = tilt;
+      if (!prefs.tourAgents && this.touring) {
+        this.selected = this.tourPick = null;
+        this.goal.copy(this.tourFrom);
+        this.zoom = this.fit;
+      }
+    });
     this.card.hidden = true;
     this.card.addEventListener('click', (event) => {
       const b = (event.target as HTMLElement).closest<HTMLButtonElement>('button[data-map]');
@@ -431,7 +442,8 @@ export class CityOverlook {
    * The camera rises out of the street you were standing in.
    */
   open(home: THREE.Vector3, reach = 0, tilt = TILT) {
-    this.rest = tilt;
+    this.naturalTilt = tilt;
+    this.rest = this.mapTilt();
     if (!this.active) this.wide = this.camera.fov;
     this.active = true;
     this.input.allowPointerLock = false;
@@ -572,7 +584,7 @@ export class CityOverlook {
     this.quiet += dt;
     const mine = this.selected !== null && this.selected === this.tourPick;
     if (!mine) this.tourPick = null;
-    if (!this.hasResidents || STILL.matches || this.auto || this.diving || this.spot || this.rewindAt !== null || this.pointers.size
+    if (!prefs.tourAgents || !this.hasResidents || STILL.matches || this.auto || this.diving || this.spot || this.rewindAt !== null || this.pointers.size
       || (this.selected !== null && !mine) || this.quiet < TOUR_AFTER) return;
     this.tourLeft -= dt;
     if (mine) {

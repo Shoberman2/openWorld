@@ -385,6 +385,7 @@ const FOG_K = 0.62;
 /** Sun, moon, physically based sky, clouds, haze and environment lighting, driven by a 24h clock. */
 export class DayNight {
   hour = 16.5;
+  drivenClock = false;
   speed = 1 / 60; // game hours per real second (1 game day = 24 real minutes)
   sun = new THREE.DirectionalLight(0xffffff, 3);
   hemi = new THREE.HemisphereLight(0xbfd9ff, 0x3a3226, 0.6);
@@ -509,7 +510,7 @@ export class DayNight {
   set cloudCover(v: number) { this.cloudLayer.cover = v; }
 
   update(dt: number, focus: THREE.Vector3) {
-    this.hour = (this.hour + dt * this.speed) % 24;
+    if (!this.drivenClock || this.lapse) this.hour = (this.hour + dt * this.speed) % 24;
     shared.uTime.value += dt;
     const w = this.weather;
     w.update(this.lapse ? dt * 8 : dt, focus.y);

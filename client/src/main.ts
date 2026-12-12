@@ -59,6 +59,7 @@ import { hashStr } from './city/layout.ts';
 import { activityRepo, fetchSshcodeActivity, openProjectActivity, projectKey, ProjectArrivals } from './city/activity.ts';
 import { openReview } from './ui/review.ts';
 import { installSettings, openSettings, toggleSettings } from './ui/settings.ts';
+import { taskBubble } from './city/taskBubble.ts';
 import { installNowBar } from './ui/nowBar.ts';
 import { keymap } from './keymap.ts';
 import { installTeam } from './team/index.ts';
@@ -187,17 +188,23 @@ async function start(where: CityId | GeoPlace) {
   /**
    * Move the whole city somewhere else: your buildings, your agents and you. One world lives on a page, so the
    * page starts again in the new place (the chats keep working: they run in the server, not here). The weather
-   * goes back to the real weather there, whatever was picked by hand in the last city.
+   * goes back to the real weather there, unless a manual override was pinned in Settings.
    */
   const switchCity = (to: GeoPlace) => {
     track('city_switch', { to: choiceFor(to)?.id ?? 'world' });
-    setPref('weather', 'live');
+    if (!prefs.keepWeather) setPref('weather', 'live');
     jumpToCity(to);
   };
 
   // Top left: the time in the city, the weather, and the way into Settings.
   const nowBar = earth ? installNowBar({
-    dayNight, imperial, openSettings: () => toggleSettings(), track,
+    dayNight, imperial,
+    working: () => {
+      let total = chat.working.length + (activity?.active.length ?? 0);
+      for (const a of ctx.agents.values()) if (a.status === 'running' || a.status === 'preparing') total++;
+      return total;
+    },
+    openSettings: () => toggleSettings(), track,
     cities: () => cityList(),
     pickCity: (id) => { const c = CITY_CHOICES.find((x) => x.id === id); if (c) switchCity(c.place); },
     anywhere: () => openMap(false, { search0: true }),
@@ -369,7 +376,7 @@ async function start(where: CityId | GeoPlace) {
   /** Where the panels over the map are on screen (the chat, the list of projects, the residents, the small map): tags keep out from under them. */
   function panelBoxes() {
     const boxes: { x0: number; x1: number; y0: number; y1: number }[] = [];
-    for (const el of document.querySelectorAll<HTMLElement>('.ow-chat, .city-board, .city-view-roster, .ow-minimap')) {
+    for (const el of document.querySelectorAll<HTMLElement>('.ow-chat, .city-board, .city-view-roster, .ow-minimap, .ow-now')) {
       const r = el.getBoundingClientRect();
       if (r.width && r.height && getComputedStyle(el).visibility !== 'hidden') boxes.push({ x0: r.left - 6, x1: r.right + 6, y0: r.top - 6, y1: r.bottom + 6 });
     }
@@ -585,9 +592,12 @@ async function start(where: CityId | GeoPlace) {
         const live = !!progress || n > 0;
         const done = works && !live && !!chatCity!.finished(s);
         const words = progress ? esc(progress.words) : n ? `${n} working` : done ? 'Finished' : open ? (chatCity!.isHeadquarters(s) ? 'The Chairman is in' : 'Open') : '';
+        // Once inside, the task follows the agent to the building's label.
+        const desk = prefs.taskBubbles && progress?.tone === 'work' ? chatCity.crew(s).find(c => c.tone === 'work') : null;
+        const update = desk ? `<span class="task-copy">${esc(taskBubble(desk.title))}</span>` : '';
         // Every project wears its mark (its logo, or its initials on its own color: city/marks.ts), the same one its roof is banded in.
-        labels.set(`b:${s.repo.name}`, new THREE.Vector3(s.top.x, s.top.y + 6, s.top.z), `${markHtml(s.repo)}${esc(s.repo.name)}${words ? `<small>${words}</small>` : ''}`,
-          { maxDist: live || open ? 1e6 : LABEL_DIST[s.repo.tier] * (s.repo.showcase ? 2 : 3.5), cls: `project ${progress ? `agent tone-${progress.tone}` : n ? 'agent' : done ? 'quiet done' : open ? 'workplace' : 'quiet'}`, rank: live ? 5 : open ? 4 : works ? 2 : s.repo.showcase ? 0 : 1 });
+        labels.set(`b:${s.repo.name}`, new THREE.Vector3(s.top.x, s.top.y + 6, s.top.z), `${markHtml(s.repo)}${desk ? `<b>${esc(s.repo.name)}</b>` : esc(s.repo.name)}${words ? `<small>${desk ? esc(desk.doing) : words}</small>` : ''}${update}`,
+          { maxDist: live || open ? 1e6 : LABEL_DIST[s.repo.tier] * (s.repo.showcase ? 2 : 3.5), cls: `project ${desk ? 'task-bubble ' : ''}${progress ? `agent tone-${progress.tone}` : n ? 'agent' : done ? 'quiet done' : open ? 'workplace' : 'quiet'}`, rank: live ? 5 : open ? 4 : works ? 2 : s.repo.showcase ? 0 : 1 });
         continue;
       }
       labels.set(`b:${s.repo.name}`, new THREE.Vector3(s.top.x, s.top.y + 10, s.top.z),
@@ -1437,8 +1447,8 @@ async function start(where: CityId | GeoPlace) {
       onAutopilot: (lat, lon, name) => { waypoint = { lat, lon, name }; startAutopilot(); },
       settings: [
         { label: 'Clouds', value: () => (dayNight.clouds ? 'On' : 'Off'), next: () => { dayNight.clouds = !dayNight.clouds; } },
-        { label: 'Time of day', value: () => dayNight.label(), next: () => { dayNight.hour = (dayNight.hour + 3) % 24; } },
-        { label: 'Time speed', value: () => (dayNight.speed > 0.05 ? 'Fast' : 'Normal'), next: () => { dayNight.speed = dayNight.speed > 0.05 ? 1 / 60 : 0.5; } },
+        { label: 'Time of day', value: () => dayNight.label(), next: () => { if (nowBar) setPref('clock', 'city'); dayNight.hour = (dayNight.hour + 3) % 24; } },
+        { label: 'Time speed', value: () => (dayNight.speed > 0.05 ? 'Fast' : 'Normal'), next: () => { if (nowBar) setPref('clock', 'city'); dayNight.speed = dayNight.speed > 0.05 ? 1 / 60 : 0.5; } },
         { label: 'Weather', value: () => (dayNight.weather.mode === 'live' ? 'Live' : dayNight.weather.kind[0].toUpperCase() + dayNight.weather.kind.slice(1)), next: () => {
           const order = ['live', 'clear', 'cloudy', 'rain', 'storm', 'snow', 'fog', 'dust'] as const;
           const cur = dayNight.weather.mode === 'live' ? 'live' : dayNight.weather.kind;
@@ -1496,7 +1506,7 @@ async function start(where: CityId | GeoPlace) {
     else if (!interior && !panelOpen()) minimap!.toggle();
   });
   if (hud) hud.onTeleport = () => { if (photo.active) return; if (panelOpen() && !worldMapOpen()) closePanel(); openMap(true); };
-  input.onPress('KeyT', () => { dayNight.hour = (dayNight.hour + 3) % 24; });
+  input.onPress('KeyT', () => { if (nowBar) setPref('clock', 'city'); dayNight.hour = (dayNight.hour + 3) % 24; });
   // Time-lapse (L): clouds race and the day flies by, like sitting down in his game.
   input.onPress('KeyL', () => { dayNight.timelapse(!dayNight.timelapsing); toast(dayNight.timelapsing ? `Time-lapse on (<b>${keymap.label('timelapse')}</b> to stop)` : 'Time-lapse off', 2500); });
   input.onPress('KeyG', () => { if (!panelOpen() && player.mode === 'walk') robot.play('wave'); });
@@ -1797,7 +1807,7 @@ async function start(where: CityId | GeoPlace) {
       place: generic ? generic.it.title : interior ? `${interior.repo.name} HQ` : place.locationName(player.position.x, player.position.z),
       time: dayNight.label(),
     }),
-    skipTime: () => { dayNight.hour = (dayNight.hour + 3) % 24; },
+    skipTime: () => { if (nowBar) setPref('clock', 'city'); dayNight.hour = (dayNight.hour + 3) % 24; },
     panelOpen, closePanel,
   });
   xrShift = xr.shift;
@@ -1884,7 +1894,7 @@ async function start(where: CityId | GeoPlace) {
       // far, and the camera stays under the clouds.
       dayNight.clearTo = isOverhead ? overlook!.distance : 0;
       if (overlook) overlook.ceiling = engine.atmo.clouds.base - 90;
-      nowBar?.update();
+      nowBar?.update(dt);
       dayNight.update(dt, center);
       // From the map there is nobody standing at the middle of the view for the cars to stop for.
       if (earth) earth.traffic.afoot = !isOverhead;
@@ -1948,7 +1958,7 @@ async function start(where: CityId | GeoPlace) {
     // The buildings' tags follow the work inside them.
     if (isOverhead && labelsForMap && chatCity && (tagTick -= dt) <= 0) {
       tagTick = .7;
-      let news = '';
+      let news = String(prefs.taskBubbles);
       for (const s of chatCity.workplaces()) { const p = chatCity.progress(s); if (p) news += `${s.repo.name}:${p.words};`; else if (chatCity.finished(s)) news += `${s.repo.name}:done;`; }
       if (news !== tagNews) { tagNews = news; refreshCityLabels(); }
     }
@@ -2074,7 +2084,7 @@ async function start(where: CityId | GeoPlace) {
     } else if (!earth && s.x != null && s.z != null) player.setWorld(place.world, new THREE.Vector3(s.x, 0, s.z), s.facing);
     player.facing = player.yaw = s.facing;
     if (!s.inside && s.agl > 4) { player.position.y += s.agl; player.mode = 'air'; player.vel.set(0, 0, 0); }
-    dayNight.hour = s.hour;
+    if (!nowBar || prefs.clock === 'city') dayNight.hour = s.hour;
     if (s.inside?.kind === 'hq') {
       const site = siteByRepo.get(s.inside.repo);
       if (site && sitesHere()) {

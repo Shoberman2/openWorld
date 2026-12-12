@@ -13,6 +13,7 @@ import { agentsTab } from './agentKeys.ts';
 import { teamTab } from '../team/settingsTab.ts';
 import { Ear } from '../voice/ear.ts';
 import './settings.css';
+import { WEATHERS } from './nowBar.ts';
 
 type Tab = 'controls' | 'agents' | 'team' | 'display' | 'location';
 
@@ -185,6 +186,21 @@ function display(page: HTMLElement) {
         ${DEMO || !canNotify() ? '' : toggle('notify', 'Reply notifications', 'A desktop notification when a reply lands while OpenWorld is in the background. The tab always shows who is working and what is waiting.', prefs.notify)}
       </section>
       <section class="st-group">
+        <h4>City Activity</h4>
+        <label class="st-row"><span class="st-act"><b>Map angle</b><span>Choose the skyline, a view from above or the usual angle for each city.</span></span>
+          <select data-angle>${[['auto','City default'],['skyline','Skyline'],['overhead','Overhead']].map(([id,label]) => `<option value="${id}" ${prefs.mapAngle === id ? 'selected' : ''}>${label}</option>`).join('')}</select>
+        </label>
+        ${toggle('tour-agents', 'Follow agents when idle', 'Visit agents automatically when you leave the city map open.', prefs.tourAgents)}
+        <label class="st-row"><span class="st-act"><b>Time of day</b><span>Agent activity brings daylight as work picks up. The city settles into dusk when agents rest.</span></span>
+          <select data-clock>${[['work','Agent activity'],['real','My clock'],['city','24-minute day']].map(([id,label]) => `<option value="${id}" ${prefs.clock === id ? 'selected' : ''}>${label}</option>`).join('')}</select>
+        </label>
+        <label class="st-row"><span class="st-act"><b>Weather</b><span>Live follows the location on the map. Pick a condition to override it.</span></span>
+          <select data-weather>${WEATHERS.map(w => `<option value="${w.id}" ${prefs.weather === w.id ? 'selected' : ''}>${w.label}</option>`).join('')}</select>
+        </label>
+        ${toggle('keep-weather', 'Keep weather across cities', 'Carry your chosen conditions to the next city.', prefs.keepWeather)}
+        ${toggle('bubbles', 'Agent updates', 'Show a short task bubble above each working agent on the city map.', prefs.taskBubbles)}
+      </section>
+      <section class="st-group">
         <h4>Graphics</h4>
         <div class="st-row">
           <div class="st-act"><b>Look</b><span>Toy is a bright model city, sharp where you look and soft around it. Realistic is the full picture. Animated draws the same city like an animated film, with ink lines and flat, bright color. Pixel draws it in chunky pixels. Switches right away.</span></div>
@@ -238,6 +254,9 @@ function display(page: HTMLElement) {
     if (t.dataset.chat) { setPref('chatTheme', t.dataset.chat === 'dark' ? 'dark' : 'light'); render(); return; }
     const id = t.dataset.toggle;
     if (id === 'loc') setPref('showLocation', !prefs.showLocation);
+    else if (id === 'tour-agents') setPref('tourAgents', !prefs.tourAgents);
+    else if (id === 'bubbles') setPref('taskBubbles', !prefs.taskBubbles);
+    else if (id === 'keep-weather') setPref('keepWeather', !prefs.keepWeather);
     else if (id === 'look') lookLabels.on = !lookLabels.on;
     else if (id === 'sound') setPref('muted', !prefs.muted);
     else if (id === 'voice-replies') setPref('voiceReplies', !prefs.voiceReplies);
@@ -255,6 +274,9 @@ function display(page: HTMLElement) {
   };
   const onInput = (e: Event) => {
     const r = e.target as HTMLInputElement;
+    if (r.matches('[data-angle]')) { setPref('mapAngle', r.value as typeof prefs.mapAngle); return; }
+    if (r.matches('[data-clock]')) { setPref('clock', r.value as typeof prefs.clock); return; }
+    if (r.matches('[data-weather]')) { setPref('weather', r.value as typeof prefs.weather); return; }
     if (r.type !== 'range') return;
     setPref('volume', Number(r.value) / 100);
     r.nextElementSibling!.textContent = `${r.value}%`;

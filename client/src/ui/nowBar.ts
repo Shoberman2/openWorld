@@ -1,13 +1,15 @@
 // The bar in the top left corner of the city: which city this is, what time it is there, what the weather is doing,
 // and the way into Settings. The city, the time and the weather are buttons: each opens a short list to change it.
-// A time or a weather picked by hand is kept until another city is picked: a new city starts on its real weather.
+// Each new city starts on live weather unless the user keeps a manual setting.
 import './nowBar.css';
+import { WorkClock } from '../workClock.ts';
 import type { DayNight } from '../engine.ts';
 import { onPrefs, prefs, setPref } from '../prefs.ts';
 
 export interface NowBarHooks {
   dayNight: DayNight;
   /** Fahrenheit and miles where the place uses them. */
+  working(): number;
   imperial(): boolean;
   openSettings(): void;
   track?(name: string, props: Record<string, string | number>): void;
@@ -23,7 +25,7 @@ export interface NowBarHooks {
 export interface NowBar {
   el: HTMLElement;
   /** Call every frame; the words are only redrawn when they change. */
-  update(): void;
+  update(dt?: number): void;
   /** Set the time of day by name ('morning', 'midday', 'evening', 'night') or follow the real clock ('real'). */
   setTime(id: string): boolean;
   /** Set the weather by name ('live', 'clear', 'rain', …). */
@@ -31,13 +33,14 @@ export interface NowBar {
 }
 
 const TIMES = [
+  { id: 'work', label: 'Follow agent activity', note: 'Daylight while busy, dusk at rest' },
   { id: 'real', label: 'Follow my clock', note: 'The real time where you are' },
   { id: 'morning', label: 'Morning', hour: 8 },
   { id: 'midday', label: 'Midday', hour: 12.5 },
   { id: 'evening', label: 'Evening', hour: 18.25 },
   { id: 'night', label: 'Night', hour: 22 },
 ] as const;
-const WEATHERS = [
+export const WEATHERS = [
   { id: 'live', label: 'Live', note: 'The real weather here' },
   { id: 'clear', label: 'Clear' },
   { id: 'cloudy', label: 'Cloudy' },
@@ -79,16 +82,23 @@ ${h.cities ? '<button type="button" class="own-btn own-city" data-menu="city" ar
 
   // What was picked last time.
   if (prefs.weather !== 'live') dayNight.setWeather(prefs.weather);
-  let held = prefs.clock === 'real' ? realHour() : NaN;
-  if (prefs.clock === 'real') dayNight.hour = held;
+  const work = new WorkClock();
+  let count = 0, nextSample = 0;
+
 
   const weatherNow = (): WeatherId => (dayNight.weather.mode === 'live' ? 'live' : dayNight.weather.kind);
-  const timeNow = () => (prefs.clock === 'real' ? 'real' : partOf(dayNight.hour));
+  let weatherPref = prefs.weather;
+  onPrefs(() => {
+    if (weatherPref === prefs.weather) return;
+    weatherPref = prefs.weather;
+    if (weatherNow() !== weatherPref) dayNight.setWeather(weatherPref);
+  });
+  const timeNow = () => (prefs.clock === 'city' ? partOf(dayNight.hour) : prefs.clock);
   const setTime = (id: string) => {
     const pick = TIMES.find((t) => t.id === id);
     if (!pick) return false;
-    if (pick.id === 'real') { setPref('clock', 'real'); held = dayNight.hour = realHour(); }
-    else { setPref('clock', 'city'); held = NaN; dayNight.hour = pick.hour; }
+    if ('hour' in pick) { setPref('clock', 'city'); dayNight.hour = pick.hour; }
+    else setPref('clock', pick.id);
     h.track?.('time_set', { to: pick.id });
     return true;
   };
@@ -152,18 +162,20 @@ ${h.cities ? '<button type="button" class="own-btn own-city" data-menu="city" ar
   let lastTime = '', lastWx = '', seen = weatherNow(), lastUp: boolean | null = null, live = false;
   const api: NowBar = {
     el, setTime, setWeather,
-    update() {
-      if (prefs.clock === 'real') {
-        // The clock was moved by hand somewhere else (a key, Settings): the city keeps its own time again.
-        if (Math.abs(dayNight.hour - held) > 0.02 && Math.abs(dayNight.hour - held) < 23.9) { setPref('clock', 'city'); held = NaN; if (open === 'time') draw(); }
-        else held = dayNight.hour = realHour();
+    update(dt = 0) {
+      dayNight.drivenClock = prefs.clock !== 'city';
+      if (!dayNight.timelapsing && prefs.clock === 'real') dayNight.hour = realHour();
+      if (dt && !dayNight.timelapsing && prefs.clock === 'work') {
+        const now = performance.now() / 1000;
+        if (now >= nextSample) { count = h.working(); nextSample = now + .4; }
+        dayNight.hour = work.update(dayNight.hour, count, now, dt);
       }
       // On the street the way back up to the city map is a button here; from above there is nothing to go up to.
       if (upBtn && h.cityMap && live) { const up = !h.cityMap.on(); if (up !== lastUp) { lastUp = up; upBtn.hidden = !up; } }
       const time = dayNight.label();
-      if (time !== lastTime) { lastTime = time; timeBtn.textContent = time; }
+      if (time !== lastTime) { lastTime = time; timeBtn.textContent = time; timeBtn.title = prefs.clock === 'work' ? 'Following agent activity' : prefs.clock === 'real' ? 'Following your clock' : 'City time'; }
       const wx = dayNight.weather.summary(h.imperial(), dayNight.hour).split(' · ').slice(0, 2).join(' · ');
-      if (wx !== lastWx) { lastWx = wx; wxBtn.textContent = wx; wxBtn.title = dayNight.weather.mode === 'live' ? 'The real weather here, right now. Click to change it.' : 'Weather picked by hand. Click to go back to the real weather.'; }
+      if (wx !== lastWx) { lastWx = wx; wxBtn.textContent = wx; wxBtn.title = dayNight.weather.mode === 'live' ? dayNight.weather.liveLabel : 'Weather picked by hand. Click to go back to the real weather.'; }
       // Changed from Settings: remember it all the same.
       const now = weatherNow();
       if (now !== seen) { seen = now; if (prefs.weather !== now) setPref('weather', now); if (open === 'weather') draw(); }
