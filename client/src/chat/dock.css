@@ -722,6 +722,7 @@ body.overlooking-city:has(.ow-chat:is(.resting, .open)) :is(.city-welcome, .city
   .owc-tools .owc-picks { flex: 1 0 100%; }
   .owc-tools .owc-picks .owc-pick { max-width: 100%; flex: 0 0 auto; padding-inline: 6px; gap: 2px; }
   .owc-tools .owc-picks :is([data-act=pick-project], [data-act=pick-model]).owc-pick { flex: 1 1 0; min-width: 0; }
+  .owc-tools .owc-picks .owc-pick[data-act=pick-project] { flex-grow: 1.25; }
 }
 @container (max-width: 344px) {
   .owc-tools .owc-picks:has(> :nth-child(4)) { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
