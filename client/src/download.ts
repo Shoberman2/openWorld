@@ -1,7 +1,7 @@
 // Keep the direct links on a published build even while the next version is being packaged.
 import { REPO_URL } from './demo.ts';
 
-export const RELEASE = '1.0.16';
+export const RELEASE = '1.0.17';
 export const installer = (arch: 'arm64' | 'x64') =>
   `${REPO_URL}/releases/download/v${RELEASE}/OpenWorld-${RELEASE}-mac-${arch}.dmg`;
 export const sourceZip = `${REPO_URL}/archive/refs/tags/v${RELEASE}.zip`;
