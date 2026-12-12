@@ -146,7 +146,7 @@ body.overlooking-city .city-map-card strong .pmark { width: 28px; height: 28px; 
 @media (max-width: 660px) {
   /* The small map stays in the right corner below the hint. */
   .city-map-hint { white-space: normal; text-align: center; width: max-content; max-width: calc(100vw - 32px); bottom: 200px; }
-  body.overlooking-city .ow-minimap { width: 104px; height: 104px; right: 10px; bottom: 10px; }
+  body.overlooking-city .ow-minimap { width: 104px; height: 104px; }
 }
 
 /* Names on the map: white tags that read at a glance, a dot where the thing is. */
@@ -310,6 +310,7 @@ body.overlooking-city .task-bubble .task-copy {
   overflow-wrap: anywhere; overflow: hidden; font-size: 15px; line-height: 20px; font-weight: 500; margin-top: 4px;
 }
 body.overlooking-city .wlabel.task-bubble::after {
-  content: ''; position: absolute; bottom: -5px; left: calc(50% - 6px);
+  content: ''; position: absolute; bottom: -5px; left: calc(50% + var(--tail, 0px) - 6px);
   width: 12px; height: 12px; background: inherit; transform: rotate(45deg); border-radius: 2px;
 }
+body.overlooking-city .task-bubble .bot-pin { left: calc(50% + var(--tail, 0px)); }

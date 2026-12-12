@@ -27,6 +27,17 @@ test('pins span projects, recent and working sorts differ, Chairman stays separa
   assert.equal(get('recent').groups[0].chats.length, 1);
 });
 
+test('past chats are available across projects even when unpinned, including former Chairman chats', () => {
+  const projects = [{ id: 'general', name: 'General', dir: null }];
+  const threads = ['old', 'current', 'other'].map((id, i) => ({
+    id, title: 'Same title', projectId: i === 2 ? 'elsewhere' : 'general', updatedAt: String(i),
+  } as ChatThreadInfo));
+  const view = workspace(projects, threads, 'current', new Set(), 'recent');
+  assert.deepEqual(view.history.map(t => t.id), ['other', 'old']);
+  assert.equal(view.pinned.length, 0);
+  assert.equal(threads[0].id, 'old');
+});
+
 test('map task stays short and only the first sentence is shown', () => {
   assert.equal(taskBubble('Fix signup. Next step'), 'I’m fixing signup.');
   assert.ok(taskBubble('long '.repeat(100)).length < 80);

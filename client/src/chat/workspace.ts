@@ -19,5 +19,5 @@ export function workspace(projects: ChatProject[], threads: ChatThreadInfo[], ch
   });
   groups.sort((a, b) => order === 'name' ? a.project.name.localeCompare(b.project.name)
     : (order === 'working' && b.busy - a.busy) || b.latest.localeCompare(a.latest));
-  return { groups, pinned: pinned.sort(sort) };
+  return { groups, pinned: pinned.sort(sort), get history() { return threads.filter(t => t.id !== chairman).sort(sort); } };
 }

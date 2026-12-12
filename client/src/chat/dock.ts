@@ -244,7 +244,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
   const closed = new Set<string>(Array.isArray(saved.closed) ? saved.closed : []);
   const pins = new Set<string>(Array.isArray(saved.pins) ? saved.pins : []);
   let order: Order = saved.order === 'name' || saved.order === 'working' ? saved.order : 'recent';
-  let section: 'projects' | 'pinned' = 'projects';
+  let section: 'projects' | 'history' | 'pinned' = 'projects';
   let expandedDemo = false;
   let defaultId: string | null = typeof saved.defaultId === 'string' ? saved.defaultId : null;
   master = defaultId;
@@ -975,12 +975,12 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     const nav = el('nav', 'owc-nav');
     nav.setAttribute('aria-label', 'Workspace');
     const chair = view === 'thread' && (asDefault || !!threadId && threadId === defaultId);
-    for (const [id, label] of [['projects', 'Projects'], ['pinned', 'Pinned'], ['chair', chairName()]]) {
+    for (const [id, label] of [['projects', 'Projects'], ['history', 'History'], ['pinned', 'Pinned'], ['chair', chairName()]]) {
       const item = el('button', '', label);
       item.type = 'button';
       item.dataset.act = 'workspace-' + id;
       item.setAttribute('aria-pressed', String(chair ? id === 'chair' : id === section));
-      item.title = id === 'chair' ? 'Chairman · Master agent' : label;
+      item.title = id === 'chair' ? 'Chairman · Master agent' : id === 'history' ? 'Open past chats' : label;
       nav.append(item);
     }
     return nav;
@@ -1089,7 +1089,8 @@ export function installChatDock(hooks: DockHooks): ChatDock {
         results.append(start);
       }
     }
-    const hits = searchHits?.filter(hit => section !== 'pinned' || pins.has(hit.threadId) && hit.threadId !== defaultId);
+    const hits = searchHits?.filter(hit => section === 'projects' ||
+      hit.threadId !== defaultId && (section === 'history' || pins.has(hit.threadId)));
     if (!hits?.length) {
       if (results.childElementCount) return;
       const words = searchProblem ? 'Search could not be reached' : searchHits ? 'No chats found' : 'Searching chats';
@@ -1111,6 +1112,8 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       const title = el('span', 'owc-search-line');
       highlightSearch(title, hit.title);
       words.append(title);
+      const found = section === 'history' && chat.thread(hit.threadId);
+      if (found) words.append(el('small', 'owc-search-line', chat.project(found.projectId).name));
       if (hit.snippet) {
         const snippet = el('small', 'owc-search-line');
         // What was said, without the marks it was written with.
@@ -1201,10 +1204,10 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       wrap.append(tools, results, normal);
     }
     const field = wrap.querySelector<HTMLInputElement>('.owc-chat-search')!;
-    field.placeholder = section === 'pinned' ? 'Find pinned chats' : 'Find projects or chats';
+    field.placeholder = section === 'pinned' ? 'Find pinned chats' : section === 'history' ? 'Search past chats' : 'Find projects or chats';
     field.setAttribute('aria-label', field.placeholder);
     wrap.querySelector<HTMLSelectElement>('.owc-sort')!.value = order;
-    wrap.querySelector<HTMLButtonElement>('[data-act="folders"]')!.hidden = section === 'pinned';
+    wrap.querySelector<HTMLButtonElement>('[data-act="folders"]')!.hidden = section !== 'projects';
     renderSearchResults(wrap);
     wrap = normal;
     wrap.replaceChildren();
@@ -1219,6 +1222,14 @@ export function installChatDock(hooks: DockHooks): ChatDock {
       line.append(row, pin);
       return line;
     };
+    if (section === 'history') {
+      const chats = data.history;
+      if (!chats.length) wrap.append(el('p', 'owc-quiet', DEMO
+        ? 'Start a demo task in Projects. Its chat stays here until you close this tab.'
+        : 'Start a chat in Projects to see it here.'));
+      for (const t of chats) wrap.append(withPin(t, true));
+      return;
+    }
     if (section === 'pinned') {
       if (!data.pinned.length) wrap.append(el('p', 'owc-quiet', 'Pin a chat from its project to keep it here.'));
       for (const t of data.pinned) wrap.append(withPin(t, true));
@@ -1434,7 +1445,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
         starters(start);
         wrap.append(start);
       } else if (!split) {
-        if (!chat.threads.length && !chat.setupHint && !DEMO) {
+        if (!chat.threads.length && !chat.setupHint && !DEMO && section !== 'history') {
           const empty = el('div', 'owc-empty');
           empty.append(el('h3', '', 'The City Is Quiet'), el('p', '', 'Say what you need below. An agent wakes up, heads to the project building and gets to work where you can watch.'));
           starters(empty);
@@ -2519,8 +2530,8 @@ export function installChatDock(hooks: DockHooks): ChatDock {
         else show('thread', null, true);
         break;
       }
-      case 'workspace-pinned': case 'workspace-projects':
-        section = hit.dataset.act === 'workspace-pinned' ? 'pinned' : 'projects';
+      case 'workspace-history': case 'workspace-pinned': case 'workspace-projects':
+        section = hit.dataset.act === 'workspace-history' ? 'history' : hit.dataset.act === 'workspace-pinned' ? 'pinned' : 'projects';
         setSearchQuery('');
         if (split && view === 'thread') { render(); sideList.scrollTop = 0; }
         else { show('home'); body.scrollTop = 0; }
