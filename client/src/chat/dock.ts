@@ -736,7 +736,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     list.forEach((c, i) => {
       if (c.fresh && !labeled) {
         labeled = true;
-        const heading = el('div', 'owc-find-heading', 'On This Mac');
+        const heading = el('div', 'owc-find-heading', /Windows/.test(navigator.userAgent) ? 'On This PC' : 'On This Mac');
         heading.setAttribute('role', 'presentation');
         findEl.append(heading);
       }

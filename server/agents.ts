@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import type { ChildProcess } from 'node:child_process';
 import type { AgentEvent, AgentInfo, AgentProviderId, Repo, ReviewAction, ServerMsg } from '../shared/types.ts';
+import { stopGroup } from './windows.ts';
 import { PATHS, readJson, writeJson, run, spawnProc, logEvent } from './config.ts';
 import { getDefaultBranch, isHiddenRepo } from './github.ts';
 import { summarizeTool } from './providers/common.ts';
@@ -234,7 +235,7 @@ function launch(a: LiveAgent, prompt: string) {
   const child = spawnProc(r.bin, cmd.args, {
     cwd: a.dir,
     stdio: [cmd.stdin != null ? 'pipe' : 'ignore', 'pipe', 'pipe'],
-    detached: true,
+    detached: process.platform !== 'win32',
     // PWD too: some CLIs (OpenCode) take their project from it, and the inherited one is the server's own folder.
     env: { ...runnerEnv(r), PWD: a.dir },
   });
@@ -477,11 +478,7 @@ export function stopAgent(id: string): AgentInfo {
   const a = getAgent(id);
   if (a.fake?.timer) { clearTimeout(a.fake.timer); a.fake.timer = null; }
   if (a.proc?.pid) {
-    try {
-      process.kill(-a.proc.pid, 'SIGTERM');
-    } catch {
-      a.proc.kill('SIGTERM');
-    }
+    stopGroup(a.proc);
   }
   if (a.info.status === 'running' || a.info.status === 'preparing' || a.info.status === 'needs_input') {
     update(a, { status: 'stopped', endedAt: new Date().toISOString(), question: null, lastAction: 'Stopped by you' });
@@ -538,7 +535,7 @@ export function stopAllAgents() {
   for (const a of agents.values()) {
     if (a.fake?.timer) clearTimeout(a.fake.timer);
     if (!a.proc?.pid) continue;
-    try { process.kill(-a.proc.pid, 'SIGTERM'); } catch { a.proc.kill('SIGTERM'); }
+    stopGroup(a.proc);
     a.info.status = 'stopped';
     a.info.endedAt = new Date().toISOString();
     a.info.lastAction = 'Stopped when OpenWorld shut down';

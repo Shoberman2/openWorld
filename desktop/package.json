@@ -11,6 +11,7 @@
   "scripts": {
     "stage": "node build.mjs",
     "start": "node build.mjs && electron .",
+    "dist:win": "node build.mjs && electron-builder --win nsis --x64 --publish never",
     "dist": "node build.mjs && electron-builder --mac --publish never"
   },
   "devDependencies": {
@@ -35,6 +36,14 @@
         "to": "openworld"
       }
     ],
+    "win": {
+      "icon": "resources/icon.png",
+      "artifactName": "OpenWorld-${version}-windows-${arch}-setup.${ext}"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false
+    },
     "mac": {
       "category": "public.app-category.developer-tools",
       "icon": "resources/icon.icns",

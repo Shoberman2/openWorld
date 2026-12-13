@@ -1,0 +1,48 @@
+name: Windows desktop
+on:
+  workflow_dispatch:
+  push:
+    branches: [windows-desktop]
+permissions:
+  contents: read
+jobs:
+  installer:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    env:
+      GOMAXPROCS: '2'
+      RAYON_NUM_THREADS: '2'
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - run: npm ci --no-fund --no-audit
+      - run: npm ci --prefix desktop --no-fund --no-audit
+      - run: npm run typecheck
+      - run: node --import tsx --test --test-concurrency=1 server/windows.test.ts server/chat-routing.test.ts
+      - run: npm run dist:win --prefix desktop
+      - name: Install and run the packaged app
+        run: |
+          $setup = (Get-Item desktop/release/*-setup.exe).FullName
+          Get-FileHash $setup | Format-List
+          $install = Start-Process $setup -ArgumentList '/S' -Wait -PassThru
+          if ($install.ExitCode) { throw "Setup exited with $($install.ExitCode)" }
+          $app = Get-ChildItem "$env:LOCALAPPDATA/Programs/*/OpenWorld.exe" | Select-Object -First 1
+          if (!$app) { throw 'Missing installed app' }
+          node desktop/windows-smoke.mjs $app.FullName
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: windows-preview
+          path: desktop/release/*.jpg
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v7
+        with:
+          name: OpenWorld-Windows-x64
+          path: desktop/release/*-setup.exe
+          if-no-files-found: error
+          compression-level: 0

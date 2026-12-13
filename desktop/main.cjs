@@ -63,7 +63,14 @@ function serverEnv(fromShell) {
   const env = { ...process.env, ...fromShell };
   for (const key of ['_', 'SHLVL', 'PWD', 'OLDPWD', 'ELECTRON_RUN_AS_NODE']) delete env[key];
   const home = os.homedir();
-  const usual = process.platform === 'win32' ? [] : [
+  const windows = process.platform === 'win32';
+  if (windows) {
+    for (const key of Object.keys(env)) if (key.toUpperCase() === 'PATH') delete env[key];
+  }
+  const usual = windows ? [
+    path.join(home, '.local', 'bin'), path.join(home, '.bun', 'bin'),
+    path.join(process.env.APPDATA || path.join(home, 'AppData', 'Roaming'), 'npm'),
+  ] : [
     '/opt/homebrew/bin', '/usr/local/bin', path.join(home, '.local', 'bin'), path.join(home, '.bun', 'bin'),
     path.join(home, '.npm-global', 'bin'), path.join(home, '.cargo', 'bin'), '/usr/bin', '/bin', '/usr/sbin', '/sbin',
   ];
@@ -233,6 +240,7 @@ function serverGone(child, code) {
 }
 
 async function main() {
+  if (process.platform === 'win32') app.setAppUserModelId('io.github.shoberman2.openworld');
   if (!app.requestSingleInstanceLock()) { app.quit(); return; }
   app.on('second-instance', showWindow);
   app.on('activate', showWindow);
@@ -247,7 +255,8 @@ async function main() {
     const leave = () => app.quit();
     const timer = setTimeout(leave, 4000);
     child.once('exit', () => { clearTimeout(timer); leave(); });
-    child.kill();
+    if (process.platform === 'win32') child.postMessage('shutdown');
+    else child.kill();
   });
 
   await app.whenReady();

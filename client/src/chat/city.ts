@@ -17,7 +17,7 @@ export const STAY_MS = 150_000;
 const NEIGHBORS = 12;
 
 const alias = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
-const folderName = (dir: string | null) => dir?.split('/').filter(Boolean).pop() ?? '';
+const folderName = (dir: string | null) => dir?.split(/[\\/]/).filter(Boolean).pop() ?? '';
 
 /** The building a chat project works in: one that already carries its name (a repo HQ), else its own. */
 export function buildingName(project: ChatProject, known: Iterable<string>) {

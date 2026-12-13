@@ -423,10 +423,14 @@ server.listen(PORT, () => {
 
 // A stray rejection in a background job (a report, a schedule tick) shouldn't take the whole server down.
 process.on('unhandledRejection', (e) => console.warn('Unhandled:', e instanceof Error ? e.message : e));
-for (const sig of ['SIGINT', 'SIGTERM'] as const) {
-  process.once(sig, () => {
-    stopAllAgents();
-    chat.stopAll();
-    void cityControl.close().finally(() => process.exit(0));
-  });
+function shutdown() {
+  stopAllAgents();
+  chat.stopAll();
+  void cityControl.close().finally(() => process.exit(0));
+}
+for (const sig of ['SIGINT', 'SIGTERM'] as const) process.once(sig, shutdown);
+// Windows terminates a killed utility process without delivering SIGTERM.
+if (process.platform === 'win32') {
+  const parent = (process as NodeJS.Process & { parentPort?: NodeJS.EventEmitter }).parentPort;
+  parent?.on('message', ({ data }) => { if (data === 'shutdown') shutdown(); });
 }
