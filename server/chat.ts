@@ -8,12 +8,13 @@ import { randomUUID } from 'node:crypto';
 import { constants as FS, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { lstat, open as openFile, readdir, stat, type FileHandle } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, isAbsolute, join, resolve } from 'node:path';
+import { basename, isAbsolute, join, parse, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import type { ChildProcess } from 'node:child_process';
 import type { Express, Request, Response } from 'express';
 import type { ChatAccess, ChatEngineId, ChatFolder, ChatMessage, ChatMode, ChatModelOption, ChatModelSetting, ChatOptions, ChatPart, ChatProject, ChatState, ChatThread, ChatThreadInfo, ServerMsg, ChatTurnUsage, TourProgress } from '../shared/types.ts';
 import { subject } from '../shared/subject.ts';
+import { stopGroup } from './windows.ts';
 import { HOME, logEvent, readJson, run, spawnProc, writeJson } from './config.ts';
 import { loopback } from './guard.ts';
 import { keyFor, keyedChatModels, providerStatuses, runner, runnerEnv } from './providers/index.ts';
@@ -543,7 +544,7 @@ function runCli(turn: Turn, engine: CliEngine, model: string, prompt: string, pr
   const child = spawnProc(cmd.bin, cmd.args, {
     cwd: dir,
     stdio: [cmd.stdin != null ? 'pipe' : 'ignore', 'pipe', 'pipe'],
-    detached: true,
+    detached: process.platform !== 'win32',
     env: { ...runnerEnv(r), PWD: dir, ...(engine === 'grok' ? { GROK_MEMORY: '0' } : {}) },
   });
   turn.proc = child;
@@ -781,7 +782,7 @@ function stopTurn(id: string) {
   turn.stopped = true;
   turn.abort.abort();
   if (turn.proc?.pid) {
-    try { process.kill(-turn.proc.pid, 'SIGTERM'); } catch { turn.proc.kill('SIGTERM'); }
+    stopGroup(turn.proc);
     // A CLI that ignores the request still gets closed out, so the thread never hangs on "working".
     setTimeout(() => { if (turns.get(id) === turn) finishTurn(turn); }, 2500);
   } else finishTurn(turn);
@@ -863,13 +864,18 @@ async function originName(dir: string): Promise<string | null> {
 
 function addProject(rawDir: string, rawName?: string): ChatProject {
   let dir = rawDir.trim();
+  if (process.platform === 'win32') dir = dir.replace(/^"(.+)"$/, '$1').replace(/^~\\/, '~/');
   if (dir === '~' || dir.startsWith('~/')) dir = join(homedir(), dir.slice(1));
   if (!dir || !isAbsolute(dir)) throw fail(400, 'Give the full path of a folder on this computer.');
   dir = resolve(dir);
   let isDir = false;
   try { isDir = statSync(dir).isDirectory(); } catch { /* missing */ }
   if (!isDir) throw fail(400, `There is no folder at ${dir}.`);
-  if (dir === '/' || dir === homedir()) throw fail(400, 'Pick one project folder, not your whole computer.');
+  if (process.platform === 'win32') {
+    dir = realpathSync.native(dir);
+    if (dir.toLowerCase() === homedir().toLowerCase()) throw fail(400, 'Pick one project folder, not your whole computer.');
+  }
+  if (dir === parse(dir).root || dir === homedir()) throw fail(400, 'Pick one project folder, not your whole computer.');
   const existing = projects.find((p) => p.dir === dir);
   if (existing) return existing;
   const taken = new Set(allProjects().map((p) => p.name.toLowerCase()));

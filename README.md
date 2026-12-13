@@ -4,7 +4,7 @@ Your GitHub, as a living open world. Start anywhere on Earth, walk the real stre
 
 You play a robot with a white shell head and a visor face, in a navy suit and rocket shoes.
 
-**Try it in your browser: [openworld-phi.vercel.app](https://openworld-phi.vercel.app)** (the real planet and a city of famous open-source projects, no install). **Download the Mac app: [latest release](https://github.com/Shoberman2/openWorld/releases/latest)** (the city, the chat and your own models in one window, with nothing else to install).
+**Try it in your browser: [openworld-phi.vercel.app](https://openworld-phi.vercel.app)** (the real planet and a city of famous open-source projects, no install). **Download the desktop app for [Windows x64](https://github.com/Shoberman2/openWorld/releases/tag/windows-v1.0.18) or [Mac](https://github.com/Shoberman2/openWorld/releases/latest)** (the city, the chat and your own models in one window, with nothing else to install).
 
 Or run it on your computer with one command:
 
@@ -14,7 +14,7 @@ npx openworld-hq
 
 Free and open source under the [MIT License](LICENSE). Everything runs on your own computer, with your own GitHub account and your own AI keys or logins.
 
-- [Download the app](#download-the-app): OpenWorld for Mac, in a window of its own
+- [Download the app](#download-the-app): OpenWorld for Windows and Mac, in a window of its own
 - [Quick start](#quick-start)
 - [Connect your AI](#connect-your-ai): Claude, ChatGPT, Gemini, Grok, local models, OpenRouter and more
 - [Connect GitHub](#connect-github)
@@ -27,17 +27,18 @@ Free and open source under the [MIT License](LICENSE). Everything runs on your o
 
 ## Download the app
 
-OpenWorld for Mac is one download: the city, the chat and the server that runs your agents, in a window of its own. You don't need Node.js or a terminal.
+OpenWorld for Windows and Mac includes the city, the chat and the server that runs your agents, in a window of its own. You don't need Node.js or a terminal.
 
-- **Get it**: from the [latest release](https://github.com/Shoberman2/openWorld/releases/latest), take `OpenWorld-…-mac-arm64.dmg` for a Mac with Apple silicon or `OpenWorld-…-mac-x64.dmg` for an Intel Mac (macOS 13 or newer). Open it and drag **OpenWorld** to **Applications**.
-- **The first time you open it**: this build is not notarized by Apple yet, so macOS says it can't check the app. Open **System Settings → Privacy & Security**, find the line about OpenWorld and choose **Open Anyway**. Or run `xattr -dr com.apple.quarantine /Applications/OpenWorld.app` in Terminal. Either one is needed once.
-- **Connect a model**: click the chat bar in the upper-right corner and choose **Connect a model**. A signed-in Claude Code, Codex or Grok on this Mac is found on its own; an API key or a local model (Ollama, LM Studio) works too. See [Connect your AI](#connect-your-ai).
-- **It keeps working in the background**: closing the window leaves OpenWorld running. Agents keep going, a reply can raise a notification, and the Dock icon counts the replies that wait. Click the Dock icon to bring the city back. **Quit** (⌘Q) stops OpenWorld and its agents.
+- **Windows x64** · Download the [Windows installer](https://github.com/Shoberman2/openWorld/releases/download/windows-v1.0.18/OpenWorld-1.0.18-windows-x64-setup.exe) on an Intel or AMD PC. Run Setup and open OpenWorld from Start. This build is unsigned and Windows may show an unknown publisher warning. Compare the SHA-256 with the [release notes](https://github.com/Shoberman2/openWorld/releases/tag/windows-v1.0.18). Minimize the window to keep agents running. Closing it quits the app and stops the agents it started.
+- **Mac** · From the [latest release](https://github.com/Shoberman2/openWorld/releases/latest), take `OpenWorld-…-mac-arm64.dmg` for a Mac with Apple silicon or `OpenWorld-…-mac-x64.dmg` for an Intel Mac (macOS 13 or newer). Open it and drag **OpenWorld** to **Applications**.
+- **First launch on Mac**: this build is not notarized by Apple yet, so macOS says it can't check the app. Open **System Settings → Privacy & Security**, find the line about OpenWorld and choose **Open Anyway**. Or run `xattr -dr com.apple.quarantine /Applications/OpenWorld.app` in Terminal. Either one is needed once.
+- **Connect a model**: click the chat bar in the upper-right corner and choose **Connect a model**. A signed-in Claude Code, Codex or Grok on your PATH is detected automatically. On Windows, npm-installed tools also need Node.js on PATH. Restart OpenWorld after installing tools. An API key or a local model (Ollama, LM Studio) works too. See [Connect your AI](#connect-your-ai).
+- **Background work on Mac**: closing the window leaves OpenWorld running. Agents keep going, a reply can raise a notification, and the Dock icon counts the replies that wait. Click the Dock icon to bring the city back. **Quit** (⌘Q) stops OpenWorld and its agents.
 - **Same data as the command line**: chats, keys and settings live in `~/.openworld`. The app uses port 4317, and if an OpenWorld is already running there (say from `npm start`) the window shows that one.
 
-There is no Windows or Linux download yet, and the app does not update itself: get a newer release the same way. On those systems, or to work on the code, use the quick start below.
+Install newer versions the same way. For Linux or to work on the code, use the quick start below.
 
-To build the app yourself: `cd desktop && npm install && npm run dist` puts the disk images in `desktop/release`, and `npm start` in the same folder runs it without packaging. `desktop/main.cjs` is the whole app: it starts the server (bundled into one file by `desktop/build.mjs`) and shows it in a window.
+To build from source, run `npm ci` in the repository root and again in `desktop`. From `desktop`, run `npm run dist:win` on Windows or `npm run dist` on macOS. Installers go in `desktop/release`. Use `npm start` in `desktop` to run without packaging. `desktop/main.cjs` is the whole app: it starts the server (bundled into one file by `desktop/build.mjs`) and shows it in a window.
 
 ## Quick start
 
@@ -139,10 +140,10 @@ A classic token needs the **`repo`** scope (to see private repos and open pull r
 
 The city opens with chat closed. Choose **Chats** in the upper-right corner for the compact workspace. The expand icon opens the project list beside the conversation on larger screens. Choose **Window** to return to the compact view, or minimize to see the city.
 
-Choose **Projects**, then **New chat** next to a project and type a task. The composer shows the destination, model and mode before you send. Use the pencil or press **Enter** from the city to open the quick bar. You can also type **@** in the small bar to pick a destination without opening the window. The Mac app uses models connected in **Settings → Agents & keys**, including Claude Code, Codex, Grok, vendor keys and local models.
+Choose **Projects**, then **New chat** next to a project and type a task. The composer shows the destination, model and mode before you send. Use the pencil or press **Enter** from the city to open the quick bar. You can also type **@** in the small bar to pick a destination without opening the window. The desktop app uses models connected in **Settings → Agents & keys**, including Claude Code, Codex, Grok, vendor keys and local models.
 
 - **Projects** groups chats by folder. Search by project or chat and sort by most recent activity, name or working agents first. Each project's new chat keeps its own draft while you switch.
-- **History** shows past conversations across projects, even when their folders are collapsed. Search the title or a message and select a result to continue in the original thread. The Mac app keeps chats on your computer. The web demo keeps them in this tab until you close it.
+- **History** shows past conversations across projects, even when their folders are collapsed. Search the title or a message and select a result to continue in the original thread. The desktop app keeps chats on your computer. The web demo keeps them in this tab until you close it.
 - **Start in another building** by dragging a chat from Projects, History or Pinned onto a project building. Review the destination, model, access and latest request. Choose **Start chat** to send just that request in a fresh conversation. The original chat, earlier messages and unsent drafts stay in their project. Full access resets to read-only for this handoff. On a phone, drag the six dots. Click the dots or press **Option + Enter** on a focused chat to choose from a list. Finished and missing projects cannot accept drops.
 - **Pinned** collects chats across folders. Use the bookmark beside a chat or **Pin chat** in its menu. Pins stay on this device.
 - **Chairman** opens the master chat. If you renamed the Chairman, look for the new name.
@@ -390,7 +391,7 @@ OpenWorld keeps its state in `~/.openworld/`: settings and keys, the map tile ca
 - `server/`: Express + WebSocket. Map tiles proxied and cached (`tiles.ts`), place search (`geo.ts`), GitHub (`github.ts`), conversations through your chosen provider (`llm.ts`), agent runs in git worktrees (`agents.ts`, one adapter per coding CLI in `providers/`, plus `providers/compat.ts` for OpenAI-compatible servers), HQ (`office.ts`), the boardroom (`boardroom.ts`), HTTPS for headsets (`https.ts`).
 - `server/team/` and `client/src/team/`: teammates. `relay.ts` is the relay (also `npm run team-relay`), `protocol.ts` the few messages it passes and the cleaners both ends run, `index.ts` this player's connection to it and the `/api/team` routes; on the client, `avatars.ts` draws teammates, `phoneApp.ts` and `settingsTab.ts` are the UI.
 - `shared/types.ts`: the contract between them.
-- `desktop/`: the Mac app (Electron). `main.cjs` starts the server and shows it in a window; `build.mjs` stages the built client and bundles the server into one file.
+- `desktop/`: the Windows and Mac app (Electron). `main.cjs` starts the server and shows it in a window; `build.mjs` stages the built client and bundles the server into one file.
 
 Want to help, or to make the city your own? See [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/make-it-yours.md](docs/make-it-yours.md): add a city, draw a new look or poke at the running world from the console. Product experiments and local analytics are described in [docs/experiments.md](docs/experiments.md).
 

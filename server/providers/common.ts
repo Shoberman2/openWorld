@@ -48,7 +48,7 @@ export async function versionOf(bin: string): Promise<string | null> {
 
 export function rel(dir: string, p: unknown) {
   const s = String(p ?? '');
-  return dir && s.startsWith(dir + '/') ? s.slice(dir.length + 1) : s;
+  return dir && (s.startsWith(dir + '/') || s.startsWith(dir + '\\')) ? s.slice(dir.length + 1) : s;
 }
 
 export function summarizeTool(name: string, input: any, dir: string): string {

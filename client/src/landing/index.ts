@@ -44,7 +44,7 @@ function takeJump(): GeoPlace | null {
 const cityOf = (p: GeoPlace) => choiceFor(p)?.name ?? p.name;
 
 const DEMO_URL = 'https://openworld-phi.vercel.app';
-const MAC_URL = `${REPO_URL}/releases/latest`;
+const DOWNLOAD_URL = `${REPO_URL}/releases/latest`;
 const doc = (path: string) => `${REPO_URL}/blob/main/${path}`;
 const guide = (anchor: string) => `${REPO_URL}#${anchor}`;
 
@@ -79,12 +79,12 @@ const QUESTIONS: [string, string][] = [
   ['Do I need GitHub?', 'No. The city starts out filled with famous open-source projects you can walk into. In the installed app, you can connect GitHub to bring your repositories, pull requests, issues and CI into the city.'],
   ['Where do my chats and keys go?', 'They stay on your computer, in a folder of your own. A key is sent only to the service it belongs to, and your GitHub token only talks to GitHub.'],
   ['What does the microphone hear?', 'Speech is turned into words on your computer. A command changes the city and goes nowhere else. Only what you say to the Chairman or into a chat is sent to your model, like anything you type.'],
-  ['Does it run on Windows or Linux?', 'The download is for Mac. On Linux and Windows (WSL) it runs from a terminal with one command: npx openworld-hq.'],
-  ['What is the web demo missing?', 'The demo uses scripted replies. You can try sample chats, explore the city and change the weather by voice. Connect your own models in the Mac app or run OpenWorld locally.'],
+  ['Does it run on Windows or Linux?', 'Download the desktop app for Windows x64 or Mac. On Linux or Windows with WSL, run npx openworld-hq in a terminal.'],
+  ['What is the web demo missing?', 'The demo uses scripted replies. You can try sample chats, explore the city and change the weather by voice. Connect your own models in the desktop app or run OpenWorld locally.'],
 ];
 
 const FOOT: [string, [string, string][]][] = [
-  ['Product', [['Download for Mac', MAC_URL], ['Web demo', DEMO_URL], ['Releases', `${REPO_URL}/releases`]]],
+  ['Product', [['Download app', DOWNLOAD_URL], ['Web demo', DEMO_URL], ['Releases', `${REPO_URL}/releases`]]],
   ['Guides', [['Quick start', guide('quick-start')], ['Connect your AI', guide('connect-your-ai')], ['Talk to the city', guide('talk-to-the-city')], ['Controls', guide('controls')], ['Make it yours', doc('docs/make-it-yours.md')]]],
   ['Project', [['GitHub', REPO_URL], ['Issues', `${REPO_URL}/issues`], ['Contributing', doc('CONTRIBUTING.md')], ['Security', doc('SECURITY.md')]]],
   ['Legal', [['License', doc('LICENSE')], ['Third-party notices', doc('NOTICE')], ['Credits', guide('credits')]]],
@@ -126,7 +126,7 @@ export function installLanding(opts: { onStart: (where: CityId | GeoPlace) => vo
         ${DEMO ? '' : '<button type="button" id="lp-resume" class="lp-pill lp-solid hidden" disabled>Continue where you left off</button>'}
         <button type="button" id="play" class="lp-pill lp-solid" disabled><span id="play-label">${DEMO ? 'See a demo' : 'Enter Default City'}</span></button>
         ${DEMO
-          ? `<button class="lp-pill lp-ghost" id="lp-download" type="button" aria-haspopup="dialog">Download for Mac</button>`
+          ? `<button class="lp-pill lp-ghost" id="lp-download" type="button" aria-haspopup="dialog">Download app</button>`
           : '<a class="lp-pill lp-ghost" id="lp-choose" href="#lp-places">Choose a city</a>'}
       </div>
       ${DEMO ? '' : '<p id="lp-resume-sub" class="lp-fine"></p>'}
@@ -218,7 +218,7 @@ export function installLanding(opts: { onStart: (where: CityId | GeoPlace) => vo
   root.addEventListener('keydown', (e) => { if (e.key === 'Escape' && nav.classList.contains('open')) { setMenu(false); menu.focus(); } });
   if (DEMO) {
     $('lp-download').addEventListener('click', showDownloads);
-    root.querySelector<HTMLAnchorElement>(`.lp-foot a[href="${MAC_URL}"]`)?.addEventListener('click', (event) => {
+    root.querySelector<HTMLAnchorElement>(`.lp-foot a[href="${DOWNLOAD_URL}"]`)?.addEventListener('click', (event) => {
       event.preventDefault();
       showDownloads();
     });

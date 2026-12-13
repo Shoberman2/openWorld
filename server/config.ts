@@ -1,4 +1,5 @@
 import { mkdirSync, readFileSync, writeFileSync, existsSync, appendFileSync, chmodSync } from 'node:fs';
+import { commandLine } from './windows.ts';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { execFile, spawn, type SpawnOptions } from 'node:child_process';
@@ -82,10 +83,11 @@ export function run(
   opts: { cwd?: string; timeoutMs?: number; input?: string } = {},
 ): Promise<string> {
   return new Promise((resolve, reject) => {
+    const line = commandLine(cmd, args);
     const child = execFile(
-      cmd,
-      args,
-      { cwd: opts.cwd, timeout: opts.timeoutMs ?? 60_000, maxBuffer: 64 * 1024 * 1024 },
+      line.bin,
+      line.args,
+      { windowsHide: true, cwd: opts.cwd, timeout: opts.timeoutMs ?? 60_000, maxBuffer: 64 * 1024 * 1024 },
       (err, stdout, stderr) => {
         if (err) reject(new Error((stderr || err.message).toString().trim()));
         else resolve(stdout.toString());
@@ -110,5 +112,6 @@ export async function hasClaude(): Promise<boolean> {
 }
 
 export function spawnProc(cmd: string, args: string[], opts: SpawnOptions) {
-  return spawn(cmd, args, { ...opts, env: { ...process.env, ...(opts.env || {}) } });
+  const line = commandLine(cmd, args);
+  return spawn(line.bin, line.args, { ...opts, windowsHide: true, env: { ...process.env, ...(opts.env || {}) } });
 }

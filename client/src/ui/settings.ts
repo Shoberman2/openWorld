@@ -58,7 +58,7 @@ export function openSettings(tab: Tab = 'controls') {
     if (t === 'controls') cleanup = controls(page);
     else if (t === 'agents') {
       if (DEMO) {
-        page.innerHTML = '<div class="st-intro"><p>The demo uses scripted chats and sample projects. Download OpenWorld to work with your own models and repositories.</p><button type="button" class="st-btn" aria-haspopup="dialog">Download for Mac</button></div>';
+        page.innerHTML = '<div class="st-intro"><p>The demo uses scripted chats and sample projects. Download OpenWorld to work with your own models and repositories.</p><button type="button" class="st-btn" aria-haspopup="dialog">Download app</button></div>';
         page.querySelector('button')!.addEventListener('click', showDownloads);
       } else cleanup = agentsTab(page);
     }

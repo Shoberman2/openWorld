@@ -233,7 +233,7 @@ function since(iso: string | null, brief = false) {
   return s < 3600 ? `${Math.floor(s / 60)}${brief ? 'm' : ' min'}` : `${Math.floor(s / 3600)}${brief ? 'h' : ' h'}`;
 }
 
-const short = (dir: string | null) => (dir ? dir.replace(/^\/(Users|home)\/[^/]+/, '~') : '');
+const short = (dir: string | null) => (dir ? dir.replace(/^[a-z]:\\Users\\[^\\]+/i, '~').replace(/^\/(Users|home)\/[^/]+/, '~') : '');
 
 export function installChatDock(hooks: DockHooks): ChatDock {
   const saved = (() => { try { return JSON.parse(localStorage.getItem(STORE) || '{}') as Saved; } catch { return {} as Saved; } })();
@@ -736,7 +736,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     list.forEach((c, i) => {
       if (c.fresh && !labeled) {
         labeled = true;
-        const heading = el('div', 'owc-find-heading', 'On This Mac');
+        const heading = el('div', 'owc-find-heading', /Windows/.test(navigator.userAgent) ? 'On This PC' : 'On This Mac');
         heading.setAttribute('role', 'presentation');
         findEl.append(heading);
       }
@@ -1410,7 +1410,7 @@ export function installChatDock(hooks: DockHooks): ChatDock {
     block.append(samples);
     if (more.childElementCount > 1) { if (!samples.childElementCount) more.open = true; block.append(more); }
     const get = el('div', 'owc-get');
-    get.innerHTML = `<a class="owc-send" data-get="mac" href="${REPO_URL}/releases/latest" target="_blank" rel="noopener">Download for Mac</a><a class="owc-link" data-get="github" href="${REPO_URL}" target="_blank" rel="noopener">View on GitHub</a>`;
+    get.innerHTML = `<a class="owc-send" data-get="mac" href="${REPO_URL}/releases/latest" target="_blank" rel="noopener">Download app</a><a class="owc-link" data-get="github" href="${REPO_URL}" target="_blank" rel="noopener">View on GitHub</a>`;
     get.querySelector('[data-get="mac"]')!.addEventListener('click', (event) => {
       event.preventDefault();
       showDownloads();

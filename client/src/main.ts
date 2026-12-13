@@ -410,6 +410,9 @@ async function start(where: CityId | GeoPlace) {
     }
     return out;
   };
+  const device = /Windows/.test(navigator.userAgent) ? 'PC' : 'Mac';
+  const localLabel = `On this ${device}`;
+  const localHelp = `A folder on this ${device}. Its first message makes it a project.`;
   /** How many of a project's chats have answered and wait to be read. */
   const repliesIn = (projectId: string) => chat.threads.filter((t) => t.projectId === projectId && t.id !== masterThreadId() && waits(t) && t.status !== 'error').length;
   /**
@@ -473,14 +476,14 @@ async function start(where: CityId | GeoPlace) {
         : tone === 'work' ? (hands > 1 ? `${hands} working` : lead?.thread && lead.tone === 'work' ? lead.doing : 'Working')
         : tone === 'wait' ? (lead?.doing === 'At the desk' || lead?.doing === 'Finished' ? lead.doing : 'Waiting for you')
         : tone === 'way' ? 'On the way'
-        : over ? 'Finished' : hq ? 'The Chairman is in' : folder ? 'On this Mac' : 'Nobody in';
+        : over ? 'Finished' : hq ? 'The Chairman is in' : folder ? localLabel : 'Nobody in';
       // An answer that waits to be read comes first, and keeps the project listed after its agent has gone home.
       if (replies && tone !== 'error') { tone = 'wait'; brief = replies > 1 ? `${replies} replied` : 'Replied'; }
       const rows = own ? [...members, ...moreChats(own.id, members)] : members;
       (members.length || replies ? busy : over ? done : quiet).push({
         key: s.repo.name, name: s.repo.name, mark: markHtml(s.repo), members: rows, finished: over, brief,
         chat: !!aim, aim, finish: own && own.id !== 'general' ? (own.finishedAt ? 'reopen' : 'finish') : undefined,
-        words: replies ? brief : progress?.words ?? (n ? `${n} working` : lead ? `${lead.name}: ${lead.doing}` : over ? 'Finished' : hq ? 'The Chairman is in' : folder ? 'A folder on this Mac. Its first message makes it a project.' : 'Nobody in'),
+        words: replies ? brief : progress?.words ?? (n ? `${n} working` : lead ? `${lead.name}: ${lead.doing}` : over ? 'Finished' : hq ? 'The Chairman is in' : folder ? localHelp : 'Nobody in'),
         tone,
       });
     }
@@ -511,7 +514,7 @@ async function start(where: CityId | GeoPlace) {
     // The folder the bar talks to, when no building carries its name: its first message makes it a project.
     const to = dock?.target;
     if (aimLine?.startsWith('f:') && to?.kind === 'folder' && !sited.has(aimLine)) {
-      all.push({ key: aimLine, name: to.name, mark: markHtml(siteNamedLike(to.name)?.repo ?? chatRepo({ id: '', name: to.name, dir: to.dir })), members: [], brief: 'On this Mac', words: 'A folder on this Mac. Its first message makes it a project.', tone: 'rest', chat: true, aim: aimLine, nowhere: true });
+      all.push({ key: aimLine, name: to.name, mark: markHtml(siteNamedLike(to.name)?.repo ?? chatRepo({ id: '', name: to.name, dir: to.dir })), members: [], brief: localLabel, words: localHelp, tone: 'rest', chat: true, aim: aimLine, nowhere: true });
     }
     return all;
   }
