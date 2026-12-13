@@ -51,6 +51,10 @@ export function folderChoices(folders: readonly ChatFolder[], projects: readonly
 
 /** A folder's path, short enough for one line: the home folder is "~", and a long middle is left out. */
 export function shortPath(dir: string, home?: string | null) {
+  if (/^[a-z]:\\/i.test(dir)) {
+    dir = dir.replaceAll('\\', '/').replace(/^[a-z]:\/Users\/[^/]+/i, '~');
+    home = home?.replaceAll('\\', '/');
+  }
   let path = home && (dir === home || dir.startsWith(`${home}/`)) ? `~${dir.slice(home.length)}` : dir.replace(/^\/(?:Users|home)\/[^/]+/, '~');
   const parts = path.split('/');
   if (parts.length > 4) path = [parts[0], '…', ...parts.slice(-2)].join('/');

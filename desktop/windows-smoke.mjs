@@ -7,9 +7,31 @@ import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 
 assert.equal(process.env.GITHUB_ACTIONS, 'true');
+const watchdog = setTimeout(() => { console.error('Windows smoke timeout'); process.exit(1); }, 240000);
+watchdog.unref();
 const home = mkdtempSync(join(tmpdir(), 'OpenWorld smoke '));
+// Exercise real discovery, npm command resolution, stdin, streamed output and cwd.
+// This CLI fixture has no network access requirements or real credentials.
+const tools = join(home, 'fixture tools');
+const fixture = join(tools, 'node_modules', 'local-fixture');
+mkdirSync(fixture, { recursive: true });
+writeFileSync(join(tools, 'codex.cmd'), String.raw`@"%_prog%" "%dp0%\node_modules\local-fixture\agent.cjs" %*`);
+writeFileSync(join(home, 'auth.json'), '{}');
+writeFileSync(join(home, 'models_cache.json'), JSON.stringify({ models: [{ slug: 'gpt-test' }] }));
+writeFileSync(join(fixture, 'agent.cjs'), `
+  if (process.argv.includes('--version')) { console.log('codex 1.0.0'); process.exit(0); }
+  let input = '';
+  process.stdin.on('data', data => { input += data; });
+  process.stdin.on('end', () => {
+    if (!input.includes('Check my project')) process.exit(2);
+    const item = { type: 'agent_message', text: 'Fixture working in ' + process.cwd() };
+    console.log(JSON.stringify({ type: 'item.completed', item }));
+    console.log(JSON.stringify({ type: 'turn.completed' }));
+  });
+`);
 const base = 'http://127.0.0.1:4317';
 async function until(label, fn) {
+  console.log('Checking', label);
   for (let i = 0; i < 90; i++) {
     const result = await fn();
     if (result) return result;
@@ -28,9 +50,10 @@ async function api(path, body) {
 let thread, project;
 for (const pass of [1, 2]) {
   const proc = spawn(process.argv[2], ['--remote-debugging-port=9229', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'], {
-    stdio: 'inherit', env: { ...process.env, OPENWORLD_HOME: home, OPENWORLD_FAKE_CHAT: '1' },
+    stdio: 'inherit', env: { ...process.env, OPENWORLD_HOME: home, CODEX_HOME: home, PATH: tools + ';' + process.env.PATH },
   });
   const exited = new Promise(resolve => proc.once('exit', resolve));
+  console.log('Started installed process', proc.pid);
   let socket;
   try {
     const page = await until('installed renderer', async () => {
@@ -62,28 +85,40 @@ for (const pass of [1, 2]) {
       const create = async parent => {
         const dir = join(home, parent, 'Same Name');
         mkdirSync(dir, { recursive: true });
-        return api('/projects', { dir });
+        return api('/projects', { dir: `"${dir}"` });
       };
       const first = await create('Client A');
       project = await create('Client B');
       assert.notEqual(first.id, project.id);
       thread = await api('/threads', { projectId: project.id, model: 'codex:gpt-test', text: 'Check my project' });
-      await until('scripted reply', async () => (await api('/threads/' + thread.id)).status === 'idle');
+      await until('agent reply', async () => {
+        const t = await api('/threads/' + thread.id);
+        assert.notEqual(t.status, 'error', JSON.stringify(t.messages));
+        return t.status === 'idle';
+      });
       console.log('Two distinct projects, scripted turn complete');
+      // The hosted runner renders WebGL on its CPU.
+      await call('Emulation.setDeviceMetricsOverride', { width: 960, height: 640, deviceScaleFactor: 1, mobile: false });
       await until('city entry', () => evaluate('!!document.querySelector("#play:enabled") || window.__ow?.overlook?.active'));
       await evaluate('document.querySelector("#play:enabled")?.click()');
+      await wait(2500);
+      console.log(await evaluate('JSON.stringify([location.href, !!window.__ow, !!window.__ow?.overlook?.active, document.body.innerText.slice(0, 260)])'));
       await until('city', () => evaluate('window.__ow?.overlook?.active && !!document.querySelector("[data-act=launch]")'));
       await wait(2400);
+      assert.equal(await evaluate(`window.__ow.chatCity.site(${JSON.stringify(project.id)})?.repo.name`), project.name);
+      console.log('Verified building', project.name);
       await shot('city');
+      console.log('City rendered');
       await evaluate('document.querySelector("[data-act=launch]").click()');
       await wait(1200);
+      console.log(await evaluate('document.body.innerText.slice(0, 300)'));
       await shot('chats');
       console.log('Opened city and chats');
     } else {
       const saved = await api('/threads/' + thread.id);
       assert.equal(saved.projectId, project.id);
       assert.equal(saved.model, 'codex:gpt-test');
-      assert.ok(saved.messages.some(m => m.role === 'assistant'));
+      assert.ok(saved.messages.some(m => m.role === 'assistant' && m.parts.some(p => p.t === 'text' && p.text.includes(project.dir))), JSON.stringify(saved.messages));
       console.log('Project, model and messages restored after restart');
     }
     socket.send(JSON.stringify({ id: ++seq, method: 'Page.close' }));

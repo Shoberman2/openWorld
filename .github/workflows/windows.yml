@@ -26,14 +26,21 @@ jobs:
       - run: node --import tsx --test --test-concurrency=1 server/windows.test.ts server/chat-routing.test.ts
       - run: npm run dist:win --prefix desktop
       - name: Install and run the packaged app
+        timeout-minutes: 6
         run: |
           $setup = (Get-Item desktop/release/*-setup.exe).FullName
           Get-FileHash $setup | Format-List
-          $install = Start-Process $setup -ArgumentList '/S' -Wait -PassThru
+          $install = Start-Process $setup -ArgumentList '/S' -PassThru
+          if (!$install.WaitForExit(90000)) { throw "Installer timed out" }
           if ($install.ExitCode) { throw "Setup exited with $($install.ExitCode)" }
           $app = Get-ChildItem "$env:LOCALAPPDATA/Programs/*/OpenWorld.exe" | Select-Object -First 1
           if (!$app) { throw 'Missing installed app' }
+          Write-Output "Installed $($app.FullName)"
           node desktop/windows-smoke.mjs $app.FullName
+          if ($LASTEXITCODE) {
+            Get-Content "$env:APPDATA/OpenWorld/logs/server.log" -Tail 15 -ErrorAction SilentlyContinue
+            throw "Windows smoke test failed"
+          }
       - uses: actions/upload-artifact@v7
         if: always()
         with:

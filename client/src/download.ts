@@ -1,9 +1,10 @@
 // Keep the direct links on a published build even while the next version is being packaged.
-import { REPO_URL } from './demo.ts';
+import { REPO_URL, WINDOWS_RELEASE } from './demo.ts';
 
 export const RELEASE = '1.0.18';
 export const installer = (arch: 'arm64' | 'x64') =>
   `${REPO_URL}/releases/download/v${RELEASE}/OpenWorld-${RELEASE}-mac-${arch}.dmg`;
+export const windowsInstaller = `${REPO_URL}/releases/download/windows-v${WINDOWS_RELEASE}/OpenWorld-${WINDOWS_RELEASE}-windows-x64-setup.exe`;
 export const sourceZip = `${REPO_URL}/archive/refs/tags/v${RELEASE}.zip`;
 
 /** Shared by the public landing page, sample chats and demo Settings. */
@@ -12,19 +13,22 @@ export function showDownloads() {
   sheet.className = 'ow-download';
   sheet.dataset.theme = document.getElementById('title')?.dataset.theme ?? 'light';
   sheet.setAttribute('aria-labelledby', 'ow-download-title');
+  const windows = `<a href="${windowsInstaller}">Windows · Intel or AMD (x64)</a>`;
+  const mac = `<a href="${installer('arm64')}">Mac · Apple silicon</a>
+      <a href="${installer('x64')}">Mac · Intel</a>`;
   sheet.innerHTML = `
     <form method="dialog"><button autofocus>Close</button></form>
-    <h2 id="ow-download-title">OpenWorld for Mac</h2>
-    <p>Version ${RELEASE} · macOS 13 or later</p>
-    <p>Check About This Mac in the Apple menu to find your chip.</p>
+    <h2 id="ow-download-title">Download OpenWorld</h2>
+    <p>Choose your computer.</p>
     <div class="ow-installers">
-      <a href="${installer('arm64')}">Download for Apple silicon</a>
-      <a href="${installer('x64')}">Download for Intel</a>
+      ${/Windows/.test(navigator.userAgent) ? windows + mac : mac + windows}
     </div>
-    <p>Open the DMG and drag OpenWorld into Applications. This build is not notarized by Apple.</p>
+    <p><strong>Windows · ${WINDOWS_RELEASE}</strong> · Run the setup file. This build is unsigned, so Windows may warn about the publisher.</p>
+    <p><strong>macOS 13 or later · ${RELEASE}</strong> · Check About This Mac for your chip. Open the DMG and drag OpenWorld into Applications. This build is not notarized by Apple.</p>
     <div class="ow-sources">
       <a href="${REPO_URL}/releases/latest" target="_blank" rel="noopener">GitHub releases</a>
-      <a href="${sourceZip}">Source code (ZIP)</a>
+      <a href="${sourceZip}">Mac source (ZIP)</a>
+      <a href="${REPO_URL}/archive/refs/tags/windows-v${WINDOWS_RELEASE}.zip">Windows source (ZIP)</a>
     </div>`;
   sheet.addEventListener('close', () => sheet.remove(), { once: true });
   sheet.addEventListener('click', (event) => {

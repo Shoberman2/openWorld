@@ -59,6 +59,8 @@ test('a path is short enough for one line', () => {
   assert.equal(shortPath('/home/sam/harbor'), '~/harbor');
   assert.equal(shortPath('/Users/sam/a/b/c/d/harbor'), '~/…/d/harbor');
   assert.equal(shortPath('/srv/harbor', '/srv'), '~/harbor');
+  assert.equal(shortPath('C:\\Users\\Sam Smith\\work\\Harbor App'), '~/work/Harbor App');
+  assert.equal(shortPath('D:\\code\\harbor'), 'D:/code/harbor');
   assert.equal(shortPath('/opt/harbor'), '/opt/harbor');
 });
 

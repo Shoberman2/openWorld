@@ -21,8 +21,19 @@ const folderName = (dir: string | null) => dir?.split(/[\\/]/).filter(Boolean).p
 
 /** The building a chat project works in: one that already carries its name (a repo HQ), else its own. */
 export function buildingName(project: ChatProject, known: Iterable<string>) {
+  // Windows projects can have the same final folder name on different drives.
+  // Prefer their unique project building before using the folder as a repo alias.
+  const windows = project.dir?.includes('\\');
   const want = new Set([alias(project.name), alias(folderName(project.dir))].filter(Boolean));
-  for (const name of known) if (want.has(alias(name))) return name;
+  let match: string | undefined;
+  for (const name of known) {
+    if (name === project.name) return name;
+    if (!match && want.has(alias(name))) {
+      if (!windows) return name;
+      match = name;
+    }
+  }
+  if (match) return match;
   return project.name;
 }
 

@@ -4,5 +4,6 @@
 declare const __OW_DEMO__: boolean;
 export const DEMO = typeof __OW_DEMO__ !== 'undefined' && __OW_DEMO__;
 export const REPO_URL = 'https://github.com/Shoberman2/openWorld';
+export const WINDOWS_RELEASE = '1.0.18';
 /** Open the latest installers (from the demo, where Settings can't connect anything). */
-export const getOpenWorld = () => window.open(`${REPO_URL}/releases/latest`, '_blank', 'noopener');
+export const getOpenWorld = () => window.open(/Windows/.test(navigator.userAgent) ? `${REPO_URL}/releases/tag/windows-v${WINDOWS_RELEASE}` : `${REPO_URL}/releases/latest`, '_blank', 'noopener');

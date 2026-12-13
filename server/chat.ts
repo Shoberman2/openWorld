@@ -864,13 +864,17 @@ async function originName(dir: string): Promise<string | null> {
 
 function addProject(rawDir: string, rawName?: string): ChatProject {
   let dir = rawDir.trim();
+  if (process.platform === 'win32') dir = dir.replace(/^"(.+)"$/, '$1').replace(/^~\\/, '~/');
   if (dir === '~' || dir.startsWith('~/')) dir = join(homedir(), dir.slice(1));
   if (!dir || !isAbsolute(dir)) throw fail(400, 'Give the full path of a folder on this computer.');
   dir = resolve(dir);
   let isDir = false;
   try { isDir = statSync(dir).isDirectory(); } catch { /* missing */ }
   if (!isDir) throw fail(400, `There is no folder at ${dir}.`);
-  if (process.platform === 'win32') dir = realpathSync(dir);
+  if (process.platform === 'win32') {
+    dir = realpathSync.native(dir);
+    if (dir.toLowerCase() === homedir().toLowerCase()) throw fail(400, 'Pick one project folder, not your whole computer.');
+  }
   if (dir === parse(dir).root || dir === homedir()) throw fail(400, 'Pick one project folder, not your whole computer.');
   const existing = projects.find((p) => p.dir === dir);
   if (existing) return existing;
