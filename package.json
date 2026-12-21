@@ -75,6 +75,7 @@
     "client/dist",
     "!client/dist/models/*.glb",
     "scripts/fetch-models.mjs",
+    "scripts/fetch-speech.mjs",
     "NOTICE"
   ]
 }

@@ -24,7 +24,11 @@ const FILES = {
     sha: '49871f5a4409519797e127440868a6d1923339d9185907f301a5b2a1d90af082',
   },
 };
-const dir = join(dirname(fileURLToPath(import.meta.url)), '..', 'client', 'public', 'speech');
+// Vite copies public into dist in a checkout. The npm package ships only dist,
+// so check and repair the exact files the packaged server will serve.
+const client = join(dirname(fileURLToPath(import.meta.url)), '..', 'client');
+const packaged = !existsSync(join(client, 'index.html')) && existsSync(join(client, 'dist', 'index.html'));
+const dir = join(client, packaged ? 'dist' : 'public', 'speech');
 const sha = (buf) => createHash('sha256').update(buf).digest('hex');
 
 mkdirSync(dir, { recursive: true });

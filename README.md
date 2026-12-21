@@ -6,11 +6,7 @@ You play a robot with a white shell head and a visor face, in a navy suit and ro
 
 **Try it in your browser: [openworld-phi.vercel.app](https://openworld-phi.vercel.app)** (the real planet and a city of famous open-source projects, no install). **Download the desktop app for [Windows x64](https://github.com/Shoberman2/openWorld/releases/tag/windows-v1.0.18) or [Mac](https://github.com/Shoberman2/openWorld/releases/latest)** (the city, the chat and your own models in one window, with nothing else to install).
 
-Or run it on your computer with one command:
-
-```bash
-npx openworld-hq
-```
+On Linux or Windows with WSL, [run OpenWorld from source](#quick-start).
 
 Free and open source under the [MIT License](LICENSE). Everything runs on your own computer, with your own GitHub account and your own AI keys or logins.
 
@@ -42,20 +38,14 @@ To build from source, run `npm ci` in the repository root and again in `desktop`
 
 ## Quick start
 
-You need **Node.js 22.9 or newer**. macOS, Linux and Windows (WSL) work; a computer with a decent GPU makes the city look its best.
+Use the source instructions below. The `openworld-hq` package is unavailable on npm. The packaging scripts in this repository let maintainers build and test an archive locally.
 
-```bash
-npx openworld-hq
-```
-
-That downloads OpenWorld, starts it and opens http://localhost:4317 in your browser. Run the same command whenever you want to play.
-
-To work on the code instead, you also need **git**:
+To run from source on macOS, Linux or Windows with WSL, install **Git** and **Node.js 22.9 or newer**. A computer with a decent GPU makes the city look its best.
 
 ```bash
 git clone https://github.com/Shoberman2/openWorld.git
 cd openWorld
-npm install      # also downloads the two character rigs and the speech recognizer (see Credits)
+npm ci           # also downloads the two character rigs and the speech recognizer (see Credits)
 npm run dev
 ```
 
