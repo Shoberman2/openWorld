@@ -12,7 +12,11 @@ const MODELS = {
   'Xbot.glb': '002f8d269de68e5dce3d25195caf390d1aa359bbfaae3fcf4c8dc78ec36c3ba5',
   'Soldier.glb': 'dfb230fc1f942f259dd00281a1186953ad602fc5d69067ce63e24b2aa439736b',
 };
-const dir = join(dirname(fileURLToPath(import.meta.url)), '..', 'client', 'public', 'models');
+// Vite copies public into dist in a checkout. The npm package ships only dist,
+// so check and repair the exact files the packaged server will serve.
+const client = join(dirname(fileURLToPath(import.meta.url)), '..', 'client');
+const packaged = !existsSync(join(client, 'index.html')) && existsSync(join(client, 'dist', 'index.html'));
+const dir = join(client, packaged ? 'dist' : 'public', 'models');
 const sha = (buf) => createHash('sha256').update(buf).digest('hex');
 
 mkdirSync(dir, { recursive: true });

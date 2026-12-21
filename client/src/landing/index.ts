@@ -74,12 +74,12 @@ const SAYS: { id?: string; title: string; body: string; said?: string[]; img: st
 ];
 
 /** Asked for real, answered from the README. */
-const QUESTIONS: [string, string][] = [
+const QUESTIONS: [string, string, string?][] = [
   ['Is it free?', 'Yes. OpenWorld HQ is open source under the MIT license. You bring your own Claude, Codex, Gemini or Grok login, an API key or a local model, and pay them as you already do.'],
   ['Do I need GitHub?', 'No. The city starts out filled with famous open-source projects you can walk into. In the installed app, you can connect GitHub to bring your repositories, pull requests, issues and CI into the city.'],
   ['Where do my chats and keys go?', 'They stay on your computer, in a folder of your own. A key is sent only to the service it belongs to, and your GitHub token only talks to GitHub.'],
   ['What does the microphone hear?', 'Speech is turned into words on your computer. A command changes the city and goes nowhere else. Only what you say to the Chairman or into a chat is sent to your model, like anything you type.'],
-  ['Does it run on Windows or Linux?', 'Download the desktop app for Windows x64 or Mac. On Linux or Windows with WSL, run npx openworld-hq in a terminal.'],
+  ['Does it run on Windows or Linux?', 'Download the desktop app for Windows x64 or Mac. On Linux or Windows with WSL, run OpenWorld from source.', guide('quick-start')],
   ['What is the web demo missing?', 'The demo uses scripted replies. You can try sample chats, explore the city and change the weather by voice. Connect your own models in the desktop app or run OpenWorld locally.'],
 ];
 
@@ -176,8 +176,8 @@ export function installLanding(opts: { onStart: (where: CityId | GeoPlace) => vo
 
   <section class="lp-section" id="lp-faq">
     <div class="lp-say"><h2>Questions</h2></div>
-    <div class="lp-faq">${QUESTIONS.map(([q, a]) => `
-      <details><summary>${esc(q)}</summary><p>${esc(a)}</p></details>`).join('')}
+    <div class="lp-faq">${QUESTIONS.map(([q, a, href]) => `
+      <details><summary>${esc(q)}</summary><p>${esc(a)}${href ? ` <a href="${esc(href)}">Quick start guide</a>` : ''}</p></details>`).join('')}
     </div>
     <script type="application/ld+json">${JSON.stringify({ '@context': 'https://schema.org', '@type': 'FAQPage', mainEntity: QUESTIONS.map(([q, a]) => ({ '@type': 'Question', name: q, acceptedAnswer: { '@type': 'Answer', text: a } })) }).replace(/</g, '\\u003c')}</script>
   </section>
