@@ -1,5 +1,5 @@
-// Runs every *.test.ts in server, shared and client. Tests get an empty home folder, so they can never read this
-// computer's real chats, keys or settings, and pass the same way on any computer.
+// Runs every *.test.ts in server, shared and client/src. Tests get an empty home folder and only the settings a program
+// needs to start, so they can never read this computer's real chats, keys or settings, and pass the same way everywhere.
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -13,7 +13,9 @@ if (!files.length) {
 }
 
 const home = mkdtempSync(join(tmpdir(), 'openworld-test-'));
-const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(OPENWORLD_|GITHUB_TOKEN$|GH_TOKEN$|.*_API_KEY$)/.test(name)));
+// A list of what to keep, because names that point at real data (T3CODE_HOME, CODEX_HOME, a token) keep being added.
+const keep = /^(PATH|PATHEXT|SYSTEMROOT|WINDIR|COMSPEC|TMPDIR|TMP|TEMP|LANG|LC_.*|TZ|TERM|CI|FORCE_COLOR|NO_COLOR)$/i;
+const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => keep.test(name)));
 const { status } = spawnSync(process.execPath, ['--import', 'tsx', '--test', '--test-concurrency=4', ...process.argv.slice(2), ...files], {
   stdio: 'inherit',
   env: { ...env, HOME: home, USERPROFILE: home },
