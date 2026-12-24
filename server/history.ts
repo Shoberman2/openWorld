@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import type { Express, Request, Response } from 'express';
 import type { Repo, RepoHistory } from '../shared/types.ts';
 import { PATHS, readJson, writeJson } from './config.ts';
-import { findRepo, ghFetch, ghJson, gql } from './github.ts';
+import { forShown, ghFetch, ghJson, gql } from './github.ts';
 
 const DIR = join(PATHS.cache, 'history');
 mkdirSync(DIR, { recursive: true });
@@ -149,6 +149,6 @@ async function build(repo: Repo): Promise<RepoHistory> {
 
 export function registerHistory(app: Express) {
   app.get('/api/repos/:name/history', (req: Request, res: Response, next) => {
-    findRepo(String(req.params.name)).then((repo) => repoHistory(repo)).then((h) => res.json(h), next);
+    forShown(String(req.params.name), repoHistory).then((h) => res.json(h), next);
   });
 }

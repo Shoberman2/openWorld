@@ -3,11 +3,12 @@ import { showDownloads } from '../download.ts';
 import { DEMO, REPO_URL } from '../demo.ts';
 import type { CityId, GeoPlace, Me, Repo } from '../../../shared/types.ts';
 import { api, track } from '../api.ts';
-import { esc } from '../interact.ts';
+import { esc } from '../esc.ts';
+import { fetched } from '../fetched.ts';
+import { Later } from './later.ts';
 import { CITY_CHOICES, choiceFor, type CityChoice } from './cities.ts';
 import type { TileReq, TileRes } from '../ui/tilemap.worker.ts';
 import { armResume, clearPostcard, loadSession, sessionAgo } from '../session.ts';
-import { openSettings } from '../ui/settings.ts';
 import { onPrefs, prefs } from '../prefs.ts';
 import './landing.css';
 
@@ -45,52 +46,58 @@ const cityOf = (p: GeoPlace) => choiceFor(p)?.name ?? p.name;
 
 const DEMO_URL = 'https://openworld-phi.vercel.app';
 const DOWNLOAD_URL = `${REPO_URL}/releases/latest`;
+// Settings come with the game's code, which is fetched after this page is up. What was asked for when
+// its code could not be fetched is kept over the reload that tries again.
+type LaterId = 'settings' | 'agents';
+const LATER_KEY = 'openworld.open';
 const doc = (path: string) => `${REPO_URL}/blob/main/${path}`;
 const guide = (anchor: string) => `${REPO_URL}#${anchor}`;
 
 /** One idea each: a statement, a line or two, then a picture of the app doing it. */
 const SAYS: { id?: string; title: string; body: string; said?: string[]; img: string; tall?: number; alt: string }[] = [
   {
-    id: 'lp-how', title: 'Every Chat Is An Agent With A Desk',
-    body: 'Start a chat and someone takes a taxi to work. The chat\u2019s title is the name on the map, so you can see who is doing what from across the city.',
-    img: 'agents', alt: 'The city from above. Each working chat is named over the street its agent is on, and the list in the corner shows who is on the way.',
+    id: 'lp-how', title: 'Every Agent Has A Desk',
+    body: 'Work in SSHCode, Claude Code, Codex or Grok Build as you do now, and someone shows up in the city for each session. A speech bubble says which step it is on. A yellow one needs you, in the app it came from.',
+    img: 'agents', alt: 'The city from above. Each working agent has a comic speech bubble with its project and current step, and one in yellow is asking for input.',
   },
   {
-    title: 'One Chairman Runs The Room',
-    body: 'He knows what every other chat is working on. Ask him from the bar at the top, or walk into his boardroom and ask him there.',
+    title: 'Back To The Work In A Click',
+    body: 'Pick an agent, its bubble or the Chairman to see who is working. Then open the thread in SSHCode or Codex, or copy its ID for your terminal.',
     img: 'chairman', alt: 'The Chairman at a wooden desk in a candlelit boardroom lined with books.',
   },
   {
     title: 'Say It And The City Does It',
     body: 'Press Speak and talk. Your voice is turned into words on your computer.',
     said: ['Make it night.', 'Let it snow.', 'Go to Storefront.', 'Visit the Chairman.'],
-    img: 'voice', alt: 'A street corner at night with snow falling, after asking for night and snow aloud.',
+    img: 'voice', alt: 'A lit office on a street at night with snow falling, after asking for night and snow aloud.',
   },
   {
-    title: 'Your Models, Your Keys, Your Machine',
-    body: 'Claude, Codex, Gemini, Grok or a local model, on the login you already pay for. Each agent wears the colors of the model doing the work.',
+    title: 'See Which Model Is Working',
+    body: 'Each agent wears the colors and the mark of the model it runs on. You choose the model in your own app, and OpenWorld needs no AI key.',
     img: 'models', tall: 874, alt: 'Five agents side by side on a street, each in the colors and mark of the model it runs on.',
   },
 ];
 
 /** Asked for real, answered from the README. */
 const QUESTIONS: [string, string, string?][] = [
-  ['Is it free?', 'Yes. OpenWorld HQ is open source under the MIT license. You bring your own Claude, Codex, Gemini or Grok login, an API key or a local model, and pay them as you already do.'],
+  ['Is it free?', 'Yes. OpenWorld HQ is open source under the MIT license. It runs no AI itself, so there is nothing to pay for here. Your own AI apps cost what they already do.'],
   ['Do I need GitHub?', 'No. The city starts out filled with famous open-source projects you can walk into. In the installed app, you can connect GitHub to bring your repositories, pull requests, issues and CI into the city.'],
-  ['Where do my chats and keys go?', 'They stay on your computer, in a folder of your own. A key is sent only to the service it belongs to, and your GitHub token only talks to GitHub.'],
-  ['What does the microphone hear?', 'Speech is turned into words on your computer. A command changes the city and goes nowhere else. Only what you say to the Chairman or into a chat is sent to your model, like anything you type.'],
-  ['Does it run on Windows or Linux?', 'Download the desktop app for Windows x64 or Mac. On Linux or Windows with WSL, run OpenWorld from source.', guide('quick-start')],
-  ['What is the web demo missing?', 'The demo uses scripted replies. You can try sample chats, explore the city and change the weather by voice. Connect your own models in the desktop app or run OpenWorld locally.'],
+  ['Can I chat with agents or give them work here?', 'No. OpenWorld only shows work. You start it, answer it and stop it in your own app or terminal, and OpenWorld takes you back there.'],
+  ['Can I follow my own agents in the download?', 'Not yet. The 1.0.18 downloads for Mac and Windows are an older version without Activity. Run the current source to see your sessions and go back to them.', guide('quick-start')],
+  ['Where do my sessions and keys go?', 'They stay on your computer. The city shows a project, an app and a step, never what was said. OpenWorld uses no AI key: one that an earlier version saved stays in its settings file until you remove it. Your GitHub token only talks to GitHub.'],
+  ['What does the microphone hear?', 'Speech is turned into words on your computer. A command changes the city and goes nowhere else.'],
+  ['Does it run on Windows or Linux?', 'Download the 1.0.18 desktop app for Windows x64 or Mac. On Linux or Windows with WSL, or for the current version, run OpenWorld from source.', guide('quick-start')],
+  ['What is the web demo missing?', 'Your own agents. A web page cannot see your computer, so the agents and their projects are samples. You can follow them, explore the city and change the weather by voice. On a phone you can follow agents on the city map and tap a building to go in, but walking the streets needs a keyboard. The current source shows your real sessions.', guide('quick-start')],
 ];
 
 const FOOT: [string, [string, string][]][] = [
   ['Product', [['Download app', DOWNLOAD_URL], ['Web demo', DEMO_URL], ['Releases', `${REPO_URL}/releases`]]],
-  ['Guides', [['Quick start', guide('quick-start')], ['Connect your AI', guide('connect-your-ai')], ['Talk to the city', guide('talk-to-the-city')], ['Controls', guide('controls')], ['Make it yours', doc('docs/make-it-yours.md')]]],
+  ['Guides', [['Quick start', guide('quick-start')], ['See your agents', guide('see-your-agents')], ['Talk to the city', guide('talk-to-the-city')], ['Controls', guide('controls')], ['Make it yours', doc('docs/make-it-yours.md')]]],
   ['Project', [['GitHub', REPO_URL], ['Issues', `${REPO_URL}/issues`], ['Contributing', doc('CONTRIBUTING.md')], ['Security', doc('SECURITY.md')]]],
   ['Legal', [['License', doc('LICENSE')], ['Third-party notices', doc('NOTICE')], ['Credits', guide('credits')]]],
 ];
 
-export function installLanding(opts: { onStart: (where: CityId | GeoPlace) => void; onInbox?: () => void }) {
+export function installLanding(opts: { onStart: (where: CityId | GeoPlace) => void }) {
   const root = document.getElementById('title')!;
   root.classList.add('landing');
   const theme = () => { root.dataset.theme = prefs.chatTheme === 'dark' ? 'dark' : 'light'; };
@@ -107,12 +114,13 @@ export function installLanding(opts: { onStart: (where: CityId | GeoPlace) => vo
       <a href="#lp-places">Cities</a>
       <a href="#lp-faq">Questions</a>
       <a href="#" id="lp-nav-settings">Settings</a>
-      ${opts.onInbox ? '<a href="#" id="lp-inbox">Agent control</a>' : ''}
     </div>
     ${DEMO ? '' : '<div id="gh-status" class="lp-gh">Connecting to GitHub…</div>'}
     <button type="button" class="lp-pill lp-solid lp-sm" id="lp-nav-go" disabled></button>
     <button type="button" class="lp-pill lp-ghost lp-sm lp-menu" id="lp-menu" aria-expanded="false" aria-controls="lp-links">Menu</button>
   </nav>
+
+  <p id="lp-notice" class="lp-notice hidden" role="alert"><span></span><button type="button" class="lp-pill lp-solid lp-sm">Try again</button></p>
 
   <header class="lp-hero" id="lp-top">
     <picture class="lp-hero-img">
@@ -121,7 +129,7 @@ export function installLanding(opts: { onStart: (where: CityId | GeoPlace) => vo
     </picture>
     <div class="lp-hero-copy">
       <h1>Watch Your AI Team Work</h1>
-      <p class="lp-lede">${DEMO ? 'Watch agents tackle Python, JavaScript and TypeScript tasks in a 3D city.' : 'Every chat is an agent with a desk, in a city you can leave on your screen.'}</p>
+      <p class="lp-lede">${DEMO ? 'Follow sample agents to work in a 3D city.' : 'See which agent is working and which one needs you, in a city you can leave on your screen.'}</p>
       <div class="lp-cta">
         ${DEMO ? '' : '<button type="button" id="lp-resume" class="lp-pill lp-solid hidden" disabled>Continue where you left off</button>'}
         <button type="button" id="play" class="lp-pill lp-solid" disabled><span id="play-label">${DEMO ? 'See a demo' : 'Enter Default City'}</span></button>
@@ -148,7 +156,7 @@ export function installLanding(opts: { onStart: (where: CityId | GeoPlace) => vo
       <b>Finish setting up</b>
       <ul>
         <li id="lp-setup-gh"><span class="lp-tick"></span><span><b>Connect GitHub</b><small>Run <code>gh auth login</code>, or paste a token above.</small></span></li>
-        <li id="lp-setup-agent"><span class="lp-tick"></span><span><b>Add an agent</b><small>Claude Code, Codex, Gemini, Grok or OpenCode, with your own login or API key.</small></span><button type="button" id="lp-setup-open" class="lp-pill lp-ghost lp-sm">Add agent</button></li>
+        <li id="lp-setup-agent"><span class="lp-tick"></span><span><b>Work in your own app</b><small>SSHCode, Claude Code, Codex or Grok Build. Its sessions show up here by themselves.</small></span><button type="button" id="lp-setup-open" class="lp-pill lp-ghost lp-sm">See apps</button></li>
       </ul>
     </div>
   </section>`}
@@ -204,7 +212,33 @@ export function installLanding(opts: { onStart: (where: CityId | GeoPlace) => vo
     e.preventDefault();
     document.querySelector(a.getAttribute('href')!)?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
   }));
-  $('lp-nav-settings').addEventListener('click', (e) => { e.preventDefault(); openSettings(); });
+  const notice = $('lp-notice');
+  const LATER: Record<LaterId, { name: string; load: () => Promise<() => void> }> = {
+    settings: { name: 'Settings', load: async () => { const m = await fetched(() => import('../ui/settings.ts')); return () => { m.openSettings(); }; } },
+    // Re-check when Settings closes, so the card ticks off the step right away.
+    agents: { name: 'Settings', load: async () => { const m = await fetched(() => import('../ui/settings.ts')); return () => { m.openSettings('agents').onClose(() => void connect()); }; } },
+  };
+  // Nothing opens over a city that has been started, either: that cancels what is still on its way.
+  const later = new Later<LaterId>({
+    busy: (busy) => {
+      if (!busy) { root.removeAttribute('aria-busy'); return; }
+      notice.classList.add('hidden');
+      root.setAttribute('aria-busy', 'true');
+    },
+    failed: (what, why) => {
+      console.error(why);
+      // It may have stopped halfway: what is there of it goes, it would cover the way on.
+      document.querySelector<HTMLButtonElement>('#panel-root .panel .close')?.click();
+      // A script or stylesheet that failed once may not be asked for again by this page: a fresh page does.
+      notice.querySelector('span')!.textContent = `${LATER[what].name} did not open. Check your connection.`;
+      notice.classList.remove('hidden');
+      const again = notice.querySelector<HTMLButtonElement>('button')!;
+      again.onclick = () => { try { sessionStorage.setItem(LATER_KEY, what); } catch { /* private mode: it only reloads */ } location.reload(); };
+      again.focus();
+    },
+  });
+  const openLater = (what: LaterId) => later.open(what, LATER[what].load);
+  $('lp-nav-settings').addEventListener('click', (e) => { e.preventDefault(); void openLater('settings'); });
   // On a phone the links live in a sheet under the bar: it closes on a link, on Escape and on the button.
   const nav = root.querySelector<HTMLElement>('.lp-nav')!;
   const menu = $<HTMLButtonElement>('lp-menu');
@@ -222,10 +256,7 @@ export function installLanding(opts: { onStart: (where: CityId | GeoPlace) => vo
       event.preventDefault();
       showDownloads();
     });
-  } else $('lp-setup-open').addEventListener('click', () => {
-    // Re-check when Settings closes, so the card ticks off the step right away.
-    openSettings('agents').onClose(() => void connect());
-  });
+  } else $('lp-setup-open').addEventListener('click', () => { void openLater('agents'); });
   root.addEventListener('scroll', () => nav.classList.toggle('solid', root.scrollTop > 24), { passive: true });
 
   // No GitHub yet is fine: the world works without it, and your repos move in once you connect.
@@ -233,11 +264,11 @@ export function installLanding(opts: { onStart: (where: CityId | GeoPlace) => vo
     if (typeof where !== 'string') store(WORLD_KEY, JSON.stringify(where));
     cards?.stop();
     cards = null;
+    later.cancel();
     opts.onStart(where);
   };
 
   // ---- hero
-  document.getElementById('lp-inbox')?.addEventListener('click', (event) => { event.preventDefault(); opts.onInbox?.(); });
   const first = DEMO ? CITY_CHOICES[0].place : lastStart();
   if (!DEMO) $('play-label').textContent = `Enter ${cityOf(first)}`;
   $('play').addEventListener('click', () => go(first));
@@ -248,11 +279,13 @@ export function installLanding(opts: { onStart: (where: CityId | GeoPlace) => vo
   if (jump) { root.classList.add('jumping'); setTimeout(() => go(jump), 0); }
   // A saved session: continuing is the main button; the start place becomes "Start fresh".
   const saved = DEMO ? null : loadSession();
+  /** Where that was. A project's building is only named once it is known that private projects are not hidden. */
+  const whereLeft = (named: boolean) => { if (saved) $('lp-resume-sub').textContent = `${named || saved.inside?.kind !== 'hq' ? saved.label : 'Inside a project HQ'} · ${sessionAgo(saved)}`; };
   const resume = () => { if (!saved) return; armResume(saved); go(saved.start); };
   if (saved) {
     root.classList.add('resume');
     $('lp-resume').classList.remove('hidden');
-    $('lp-resume-sub').textContent = `${saved.label} · ${sessionAgo(saved)}`;
+    whereLeft(false);
     $('play').classList.replace('lp-solid', 'lp-ghost');
     $('play-label').textContent = `Start fresh in ${cityOf(first)}`;
     root.querySelector('.lp-hero .lp-cta > a')!.remove();
@@ -276,6 +309,11 @@ export function installLanding(opts: { onStart: (where: CityId | GeoPlace) => vo
   });
   cards = paintCityMaps(root);
 
+  // Asked for before a reload that tried again.
+  let kept: string | null = null;
+  try { kept = sessionStorage.getItem(LATER_KEY); sessionStorage.removeItem(LATER_KEY); } catch { /* private mode */ }
+  if (!jump && kept && Object.hasOwn(LATER, kept)) { const what = kept as LaterId; setTimeout(() => void openLater(what), 0); }
+
   // The public build never asks about a GitHub session, even when an old browser save exists.
   if (DEMO) {
     for (const id of ['play', 'lp-nav-go', 'lp-band-go']) $<HTMLButtonElement>(id).disabled = false;
@@ -297,6 +335,7 @@ export function installLanding(opts: { onStart: (where: CityId | GeoPlace) => vo
       return;
     }
     for (const id of ['play', 'lp-resume', 'lp-nav-go', 'lp-band-go']) $<HTMLButtonElement>(id).disabled = false;
+    whereLeft(!me.hidePrivate);
     if (me.demo) {
       // The website: nothing to connect here. Say what the city holds and how to get your own.
       status.innerHTML = '<span class="dot"></span>Web demo';
@@ -306,7 +345,7 @@ export function installLanding(opts: { onStart: (where: CityId | GeoPlace) => vo
       api.showcase().then(({ repos }) => {
         if (!repos.length) return;
         const [a, b, c] = repos.map((r) => r.name);
-        $('lp-showcase').innerHTML = `<b>Walk into famous open-source projects.</b> The city is home to ${repos.length} of them (${[a, b, c].filter(Boolean).map(esc).join(', ')} and more): talk to reception and the people at the desks about their latest work.`;
+        $('lp-showcase').innerHTML = `<b>Walk into famous open-source projects.</b> The city is home to ${repos.length} of them (${[a, b, c].filter(Boolean).map(esc).join(', ')} and more): stop at reception or a desk to read about their latest work.`;
         $('lp-showcase').classList.remove('hidden');
       }).catch(() => {});
       return;
@@ -323,7 +362,7 @@ export function installLanding(opts: { onStart: (where: CityId | GeoPlace) => vo
       $('lp-repos').innerHTML = 'Connect GitHub: run <code>gh auth login</code> in a terminal, or paste a token.';
       form.classList.remove('hidden');
     }
-    // New here: a two-step card until GitHub is connected and at least one coding agent is ready.
+    // New here: a two-step card until GitHub is connected and there is an AI app on this computer.
     const setup = $('lp-setup');
     setup.classList.toggle('hidden', !!(me.connected && me.agentsReady));
     $('lp-setup-gh').classList.toggle('done', me.connected);

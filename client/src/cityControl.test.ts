@@ -2,11 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { WorkClock } from './workClock.ts';
 import { WeatherState } from './weather.ts';
-import { taskBubble } from './city/taskBubble.ts';
+import { speech, taskBubble } from './city/taskBubble.ts';
 import { dimensions, supported } from './earth/build/buildingData.ts';
 import { vectorTile } from './earth/vectorTile.ts';
-import { workspace } from './chat/workspace.ts';
-import type { ChatThreadInfo } from '../../shared/types.ts';
 
 test('a busy city lightens gradually and holds through short queue gaps', () => {
   const clock = new WorkClock();
@@ -17,30 +15,32 @@ test('a busy city lightens gradually and holds through short queue gaps', () => 
   assert.ok(clock.update(19, 0, 18, .1) > 19);
 });
 
-test('pins span projects, recent and working sorts differ, Chairman stays separate', () => {
-  const projects = ['beta','alpha'].map(id => ({ id, name: id, dir: null }));
-  const threads = ['first','second','chair'].map((id,i)=>({id, title:id, projectId:i?'alpha':'beta', status:i?'idle':'running', updatedAt:String(i)} as ChatThreadInfo));
-  const get = (order: 'name'|'working'|'recent') => workspace(projects, threads, 'chair', new Set(threads.map(t=>t.id)), order);
-  assert.deepEqual(get('recent').pinned.map(t=>t.id), ['second','first']);
-  assert.deepEqual(get('working').groups.map(g=>g.project.id), ['beta','alpha']);
-  assert.deepEqual(get('name').groups.map(g=>g.project.id), ['alpha','beta']);
-  assert.equal(get('recent').groups[0].chats.length, 1);
+test('a speech bubble says the project, the step and the app, and never a command', () => {
+  const who = { id: 'sshcode:1', app: 'Claude Code', doing: 'Running TOKEN=hunter2 npm test', mood: 'work' as const, kind: 'claude', color: '#d97757' };
+  const text = (html: string) => html.replace(/<[^>]*>/g, '|').replace(/\|+/g, '|');
+  assert.equal(taskBubble(who), 'I’m running the tests.');
+  assert.equal(text(speech(who, 'Shop')), '|Shop|I’m running the tests.|Claude Code|');
+  assert.equal(text(speech({ ...who, doing: 'Editing cart.ts' }, 'Shop', 2)), '|Shop|+2|I’m editing the files.|Claude Code|');
+  assert.equal(text(speech({ ...who, mood: 'ask' }, 'Shop')), '|Shop|I need your input.|Claude Code|');
+  assert.equal(taskBubble({ mood: 'work', doing: null }), 'I’m working.');
 });
 
-test('past chats are available across projects even when unpinned, including former Chairman chats', () => {
-  const projects = [{ id: 'general', name: 'General', dir: null }];
-  const threads = ['old', 'current', 'other'].map((id, i) => ({
-    id, title: 'Same title', projectId: i === 2 ? 'elsewhere' : 'general', updatedAt: String(i),
-  } as ChatThreadInfo));
-  const view = workspace(projects, threads, 'current', new Set(), 'recent');
-  assert.deepEqual(view.history.map(t => t.id), ['other', 'old']);
-  assert.equal(view.pinned.length, 0);
-  assert.equal(threads[0].id, 'old');
+test('on the way to work a known step is said before the way there', () => {
+  const on = (doing: string | null, mood: 'work' | 'ask' = 'work') => taskBubble({ mood, doing, at: 'Driving to work' });
+  assert.equal(on('Reading the files'), 'I’m reading the files.');
+  assert.equal(on('Editing payroll.csv'), 'I’m editing the files.');
+  for (const none of [null, '', 'Working', 'Asking you: hunter2']) assert.equal(on(none), 'I’m driving to work.', String(none));
+  assert.equal(on('Reading the files', 'ask'), 'I need your input.');
 });
 
-test('map task stays short and only the first sentence is shown', () => {
-  assert.equal(taskBubble('Fix signup. Next step'), 'I’m fixing signup.');
-  assert.ok(taskBubble('long '.repeat(100)).length < 80);
+test('no speech bubble gives away a password, an address or a folder, whatever its mood', () => {
+  for (const project of ['Shop', '/Users/me/Hidden Client', 'TOKEN=hunter2'])
+    for (const doing of ['Running TOKEN=hunter2 npm test', 'Reading /Users/me/Hidden Client/config.ts', 'Reading https://hidden.example.com/file?token=hunter2', 'Asking you: hunter2', 'Reading hidden.example.com', 'Reading hunter@hidden.example.com', 'Editing /srv/password hunter.txt', 'Editing payroll.csv', null])
+      for (const mood of ['work', 'done', 'ask', 'error'] as const) {
+        const said = speech({ id: 'sshcode:1', app: 'Codex', doing, mood, kind: 'openai', color: '#2f9a7c' }, project);
+        assert.doesNotMatch(said, /hunter|hidden|users|token|payroll|git/i, `${project} / ${doing} / ${mood}`);
+        assert.match(said, /task-copy">I(?:’m| )/);
+      }
 });
 
 test('honor measured parts, levels and units and keep equipment off courtyards', () => {

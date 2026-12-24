@@ -19,6 +19,10 @@ export interface NowBarHooks {
   pickCity?(id: string): void;
   /** Any other place: the world map, with the cursor in its search box. */
   anywhere?(): void;
+  /** Who is at work, and the way back to each of them. First on the city's menu. */
+  agents?(): { label: string; note: string; open(): void }[];
+  /** How many agents need you. */
+  waiting?(): number;
   /** The whole city from above: whether that is the view now, and the way back up to it from the street. */
   cityMap?: { on(): boolean; open(): void };
 }
@@ -62,7 +66,7 @@ export function installNowBar(h: NowBarHooks): NowBar {
   el.className = 'ow-now';
   el.innerHTML = `
     <div class="own-bar" role="toolbar" aria-label="City time, weather and settings">
-${h.cities ? '<button type="button" class="own-btn own-city" data-menu="city" aria-haspopup="menu" aria-expanded="false" title="City, time and weather"></button>' : ''}
+${h.cities ? '<button type="button" class="own-btn own-city" data-menu="city" aria-haspopup="menu" aria-expanded="false" title="Agents, cities, time and weather"></button>' : ''}
       ${h.cityMap ? '<button type="button" class="own-btn own-up" data-act="city-map" title="Back up to the whole city from above" hidden>City map</button>' : ''}
       <button type="button" class="own-btn own-time" data-menu="time" aria-haspopup="menu" aria-expanded="false" title="Change the time of day"></button>
       <button type="button" class="own-btn own-wx" data-menu="weather" aria-haspopup="menu" aria-expanded="false" title="Change the weather"></button>
@@ -81,6 +85,7 @@ ${h.cities ? '<button type="button" class="own-btn own-city" data-menu="city" ar
   let open: 'city' | 'time' | 'weather' | null = null;
   const cityName = () => h.cities?.().find((c) => c.here)?.name ?? 'Your city';
   if (cityBtn) cityBtn.textContent = cityName();
+  let fresh = 0;
   const theme = () => { el.dataset.theme = prefs.chatTheme; };
   theme();
   onPrefs(theme);
@@ -121,7 +126,10 @@ ${h.cities ? '<button type="button" class="own-btn own-city" data-menu="city" ar
     if (open === 'city') {
       menu.hidden = false;
       menu.dataset.for = open;
-      menu.innerHTML = '<p class="own-title">Go to</p>' + (h.cities?.() ?? []).map((c) =>
+      const agents = h.agents?.() ?? [];
+      menu.innerHTML = (agents.length ? '<p class="own-title">Your agents</p>' : '') + agents.map((a, i) =>
+        `<button type="button" class="own-row" role="menuitem" data-agents="${i}"><span>${a.label}<small>${a.note}</small></span></button>`).join('')
+        + '<p class="own-title">Go to</p>' + (h.cities?.() ?? []).map((c) =>
         `<button type="button" class="own-row" role="menuitemradio" aria-checked="${c.here}" data-city="${c.id}"><span>${c.name}</span><i></i></button>`).join('')
         + (h.anywhere ? '<button type="button" class="own-row" role="menuitem" data-act="anywhere"><span>Anywhere else<small>Search the whole map</small></span></button>' : '');
       return;
@@ -141,12 +149,13 @@ ${h.cities ? '<button type="button" class="own-btn own-city" data-menu="city" ar
     draw();
   };
   el.addEventListener('click', (ev) => {
-    const hit = (ev.target as HTMLElement).closest<HTMLElement>('[data-menu], [data-act], [data-pick], [data-city]');
+    const hit = (ev.target as HTMLElement).closest<HTMLElement>('[data-menu], [data-act], [data-pick], [data-city], [data-agents]');
     if (!hit) return;
     ev.stopPropagation();
     if (hit.dataset.act === 'settings') { show(null); hit.blur(); h.openSettings(); return; }
     if (hit.dataset.act === 'city-map') { show(null); hit.blur(); h.cityMap?.open(); return; }
     if (hit.dataset.act === 'anywhere') { show(null); h.anywhere?.(); return; }
+    if (hit.dataset.agents) { const pick = h.agents?.()[Number(hit.dataset.agents)]; show(null); pick?.open(); return; }
     if (hit.dataset.city) {
       // The city you are in: nothing to do. Another one: say so at once, the move takes a few seconds.
       const here = h.cities?.().find((c) => c.id === hit.dataset.city)?.here;
@@ -178,6 +187,12 @@ ${h.cities ? '<button type="button" class="own-btn own-city" data-menu="city" ar
       }
       // On the street the way back up to the city map is a button here; from above there is nothing to go up to.
       if (upBtn && h.cityMap && live) { const up = !h.cityMap.on(); if (up !== lastUp) { lastUp = up; upBtn.hidden = !up; } }
+      const waiting = live ? h.waiting?.() ?? 0 : 0;
+      if (cityBtn && waiting !== fresh) {
+        fresh = waiting;
+        cityBtn.querySelector('small')?.remove();
+        if (fresh) cityBtn.insertAdjacentHTML('beforeend', `<small title="${fresh} ${fresh > 1 ? 'need' : 'needs'} you">${fresh}</small>`);
+      }
       const time = dayNight.label();
       if (time !== lastTime) { lastTime = time; timeBtn.textContent = time; timeBtn.title = prefs.clock === 'work' ? 'Following agent activity' : prefs.clock === 'real' ? 'Following your clock' : 'City time'; }
       const wx = dayNight.weather.summary(h.imperial(), dayNight.hour).split(' · ').slice(0, 2).join(' · ');

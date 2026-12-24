@@ -1,5 +1,5 @@
-// Who may talk to this server. It runs coding agents and writes to GitHub with your keys, so only pages
-// served from this machine may use it:
+// Who may talk to this server. It reads your sessions, folders and private repos, so only pages served
+// from this machine may use it:
 // - connections from other machines are refused (the HTTPS/VR server has its own access-key gate),
 // - the Host header must be a local name, so a website can't reach it through DNS rebinding,
 // - a browser's Origin must be local too, so other websites can't post to it or open its socket.

@@ -2,7 +2,9 @@ import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
-import type { CityControlCatalog, CityQuestion, CityTranscriptEntry, SshcodeActivity, SshcodeInboxItem, SshcodeRun } from '../shared/types.ts';
+import { commandStep, toolStep } from '../shared/steps.ts';
+import { isThreadId } from '../shared/work.ts';
+import type { SshcodeActivity, SshcodeRun, SshcodeWaiting } from '../shared/types.ts';
 import { HOME } from './config.ts';
 
 const day = 86_400_000;
@@ -17,8 +19,9 @@ export function readSshcodeEnvironment(path = sshcodeStore()) {
   } catch { return null; }
 }
 
+/** Null for an id that no link can lead to. */
 export function sshcodeThreadUrl(environment: string | null, thread: string) {
-  return environment ? `sshcode://threads/${encodeURIComponent(environment)}/${encodeURIComponent(thread)}` : null;
+  return environment && isThreadId(thread) ? `sshcode://threads/${encodeURIComponent(environment)}/${encodeURIComponent(thread)}` : null;
 }
 
 export async function openSshcodeStore(path = sshcodeStore()) {
@@ -92,6 +95,7 @@ function findScratchCheckout(path: string | null, scratch: string) {
   return null;
 }
 
+/** Everything read for the city, for this server. The city gets cityActivity (activity-feed.ts). */
 export async function readSshcodeActivity(
   path = sshcodeStore(),
   now = Date.now(),
@@ -130,17 +134,13 @@ export async function readSshcodeActivity(
       FROM orchestration_v2_projection_subagents
       WHERE completed_at >= ? OR status IN ('queued','preparing','starting','running','waiting','pending')
     `).all(cutoff) as unknown as Run[];
+    // Who waits, and for which kind of answer. What was asked is not read: it is answered in SSHCode.
     const pending = db.prepare(`
-      SELECT q.runtime_request_id AS id, q.thread_id AS threadId, q.kind, q.created_at AS createdAt,
-        json_extract(i.payload_json, '$.questions') AS questions, json_extract(i.payload_json, '$.prompt') AS prompt,
-        json_extract(i.payload_json, '$.options') AS options
-      FROM orchestration_v2_projection_runtime_requests q
-      LEFT JOIN orchestration_v2_projection_turn_items i ON i.thread_id = q.thread_id AND i.node_id = q.node_id
-        AND i.type IN ('user_input_request','approval_request') AND i.status = 'waiting'
-        AND json_extract(i.payload_json, '$.requestId') = q.runtime_request_id
-      WHERE q.status = 'pending' AND q.resolved_at IS NULL AND q.kind IN ('user_input','command','file_change','file_read','mcp-elicitation')
-      ORDER BY q.created_at DESC LIMIT 100
-    `).all() as unknown as { id: string; threadId: string; kind: string; createdAt: string; questions: string | null; prompt: string | null; options: string | null }[];
+      SELECT runtime_request_id AS id, thread_id AS threadId, kind
+      FROM orchestration_v2_projection_runtime_requests
+      WHERE status = 'pending' AND resolved_at IS NULL AND kind IN ('user_input','command','file_change','file_read','mcp-elicitation')
+      ORDER BY created_at DESC LIMIT 100
+    `).all() as unknown as { id: string; threadId: string; kind: string }[];
     db.exec('COMMIT');
 
     const projects = new Map<string, string>();
@@ -166,6 +166,21 @@ export async function readSshcodeActivity(
       assigned.set(owner.id, id);
       return id;
     };
+    // The latest step of each agent at work, in the run it is on. Only its kind (or the file's name) leaves this function.
+    const stepOf = (() => {
+      try {
+        const last = db.prepare(`SELECT type, json_extract(payload_json, '$.toolName') AS tool, json_extract(payload_json, '$.fileName') AS file,
+          CASE WHEN type IN ('command_execution', 'dynamic_tool') THEN json_extract(payload_json, '$.input') END AS input
+          FROM orchestration_v2_projection_turn_items WHERE run_id = ? ORDER BY ordinal DESC LIMIT 1`);
+        return (runId: string): string | undefined => {
+          const step = last.get(runId) as { type: string; tool: string | null; file: string | null; input: string | null } | undefined;
+          if (step?.type === 'command_execution') return commandStep(step.input ?? '');
+          if (step?.type === 'file_change') return toolStep('Edit', { file_path: step.file });
+          if (step?.type === 'dynamic_tool') { try { return toolStep(step.tool ?? '', JSON.parse(step.input ?? '{}') ?? {}); } catch { return toolStep(step.tool ?? ''); } }
+          return step ? ({ web_search: 'Searching the web', file_search: 'Looking through the files', subagent: 'Briefing a helper', assistant_message: 'Writing an answer' } as Record<string, string>)[step.type] ?? 'Thinking it over' : undefined;
+        };
+      } catch { return () => undefined; }
+    })();
     const childThreads = new Set(children.map((run) => run.childId).filter(Boolean));
     const publicRun = (run: Run, status = run.status): SshcodeRun | null => {
       const thread = threadMap.get(run.threadId);
@@ -175,10 +190,10 @@ export async function readSshcodeActivity(
       const childRun = run.childId ? live.find((child) => child.threadId === run.childId) : null;
       const targetThread = run.childId && threadMap.has(run.childId) ? run.childId : run.threadId;
       const parent = 'childId' in run ? run.threadId : thread.parentId;
-      return { id: run.id, residentId, projectId: projectFor(thread), title: run.title, provider: providerNames[run.provider] ?? run.provider ?? 'Agent',
+      const liveRun = run.finishedAt ? undefined : 'childId' in run ? childRun?.id : run.id;
+      return { id: run.id, residentId, projectId: projectFor(thread), title: run.title, doing: liveRun && stepOf(liveRun), provider: providerNames[run.provider] ?? run.provider ?? 'Agent',
         model: run.model, status, finishedAt: run.finishedAt, startedAt: run.startedAt, threadId: targetThread,
-        href: sshcodeThreadUrl(environment, targetThread), parentResidentId: parent ? residentKey(parent) : undefined,
-        controlRunId: !run.finishedAt ? ('childId' in run ? childRun?.id : run.id) : undefined };
+        href: sshcodeThreadUrl(environment, targetThread), parentResidentId: parent ? residentKey(parent) : undefined };
     };
     const active: SshcodeRun[] = [], recent: SshcodeRun[] = [];
     for (const run of live) {
@@ -197,31 +212,9 @@ export async function readSshcodeActivity(
       if (run.finishedAt) recent.push(entry);
       else if (activeStatuses.has(run.status)) active.push(entry);
     }
-    const inbox: SshcodeInboxItem[] = pending.flatMap((item) => {
-      const thread = threadMap.get(item.threadId);
-      if (!thread) return [];
-      let questions: CityQuestion[] = [];
-      if (item.questions) {
-        try {
-          const raw = JSON.parse(item.questions) as { id: string; question: string; options?: { label: string }[]; allowCustomAnswer?: boolean }[];
-          if (raw.length <= 12 && raw.every((q) => q.question.length <= 4000)) {
-            questions = raw.map((q) => ({ id: q.id, text: q.question, choices: q.options?.map((o) => o.label) ?? [], freeText: q.allowCustomAnswer !== false }));
-          }
-        } catch { /* The original thread still has the request if this older schema cannot display it. */ }
-      }
-      const kind = item.kind === 'user_input' || item.kind === 'mcp-elicitation' ? 'question' : 'approval';
-      const decisions: SshcodeInboxItem['decisions'] = [];
-      if (kind === 'approval' && item.prompt && item.prompt.length <= 12_000) {
-        try {
-          const options = item.options ? JSON.parse(item.options) as { decision: string; warning?: string }[] : null;
-          for (const decision of ['accept', 'decline'] as const) {
-            if (!options || options.some((option) => option.decision === decision && !option.warning)) decisions.push(decision);
-          }
-        } catch { /* Reviews with provider-specific choices remain available in SSHCode. */ }
-      }
-      return [{ id: item.id, threadId: item.threadId, projectId: projectFor(thread), title: thread.title,
-        kind, questions, decisions, prompt: item.prompt?.slice(0, 12_000),
-        createdAt: item.createdAt, href: sshcodeThreadUrl(environment, item.threadId) }];
+    const inbox: SshcodeWaiting[] = pending.flatMap(({ id, threadId, kind }) => {
+      const thread = threadMap.get(threadId);
+      return thread ? [{ id, threadId, projectId: projectFor(thread), kind: kind === 'user_input' || kind === 'mcp-elicitation' ? 'question' : 'approval' }] : [];
     });
     return {
       inbox, projects: Array.from(projects, ([id, name]) => ({ id, name })),
@@ -233,54 +226,12 @@ export async function readSshcodeActivity(
   }
 }
 
-
-export async function sshcodeCatalog(): Promise<CityControlCatalog> {
-  const db = await openSshcodeStore();
-  if (!db) return { projects: [], models: [] };
-  try {
-    const projects = db.prepare('SELECT project_id AS id, title AS name FROM projection_projects WHERE deleted_at IS NULL ORDER BY title').all() as CityControlCatalog['projects'];
-    const models = db.prepare(`
-      SELECT coalesce(r.provider_instance_id, r.provider) AS instanceId,
-        json_extract(r.payload_json, '$.modelSelection.model') AS model
-      FROM orchestration_v2_projection_runs r
-      WHERE json_extract(r.payload_json, '$.modelSelection.model') IS NOT NULL
-      GROUP BY 1, 2 ORDER BY max(r.requested_at) DESC LIMIT 36
-    `).all() as CityControlCatalog['models'];
-    return { projects, models };
-  } finally { db.close(); }
-}
-
-export async function searchSshcodeThreads(query: string): Promise<SshcodeRun[]> {
+/** What Claude Code, Codex and the others call the sessions that SSHCode runs. */
+export async function sshcodeSessionIds(): Promise<string[]> {
   const db = await openSshcodeStore();
   if (!db) return [];
   try {
-    const rows = db.prepare(`
-      SELECT t.thread_id AS id, t.title, t.default_provider AS provider, p.title AS project
-      FROM orchestration_v2_projection_threads t
-      LEFT JOIN projection_projects p ON p.project_id = t.project_id AND p.deleted_at IS NULL
-      WHERE t.archived_at IS NULL AND t.deleted_at IS NULL
-        AND (instr(lower(t.title), lower(?)) > 0 OR instr(lower(p.title), lower(?)) > 0)
-      ORDER BY t.updated_at DESC, t.thread_id LIMIT 31
-    `).all(query, query) as unknown as { id: string; title: string; provider: string; project: string | null }[];
-    const environment = readSshcodeEnvironment();
-    return rows.map(({ id, title, provider, project }) => ({
-      id, title, provider: providerNames[provider] ?? provider, threadId: id, href: sshcodeThreadUrl(environment, id),
-      projectId: project?.toLowerCase() ?? '', residentId: residentKey(id), model: null, status: '', finishedAt: null,
-    }));
-  } finally { db.close(); }
-}
-
-export async function sshcodeTranscript(threadId: string): Promise<CityTranscriptEntry[]> {
-  const db = await openSshcodeStore();
-  if (!db) return [];
-  try {
-    return (db.prepare(`
-      SELECT CASE WHEN type = 'user_message' THEN 'user' ELSE 'assistant' END AS role,
-        substr(json_extract(payload_json, '$.text'), 1, 3500) AS text
-      FROM orchestration_v2_projection_turn_items
-      WHERE thread_id = ? AND type IN ('user_message', 'assistant_message')
-        AND json_extract(payload_json, '$.text') IS NOT NULL
-      ORDER BY ordinal DESC LIMIT 16
-    `).all(threadId) as unknown as CityTranscriptEntry[]).reverse();
+    return (db.prepare("SELECT json_extract(payload_json, '$.nativeThreadRef.nativeId') AS id FROM orchestration_v2_projection_provider_threads").all() as { id: string | null }[])
+      .flatMap(({ id }) => id ? [id] : []);
   } finally { db.close(); }
 }

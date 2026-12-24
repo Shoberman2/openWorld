@@ -1,47 +1,103 @@
-// The briefing: what happened while you were away. One source of data for three places: the
-// apartment desk (a monitor you can read across the room, and a panel when you sit down), the
-// phone's Today app, and a gentle once-a-day prompt.
+// The briefing: what happened while you were away. One source of data for two places: the apartment
+// desk (a monitor you can read across the room, and a panel when you sit down) and a gentle once-a-day
+// prompt. It is for reading: an agent that waits is answered in its own app.
 import type { AgentInfo, Briefing } from '../../../shared/types.ts';
 import { briefing as briefingApi, onLive, track } from '../api.ts';
 import { esc } from '../interact.ts';
-import { openPanel, toast } from './panel.ts';
-import { openReview } from './review.ts';
+import { openPanel, workToast } from './panel.ts';
+import { appName, STANDING } from '../../../shared/work.ts';
+import { headline } from '../../../shared/briefing.ts';
+import type { WorkItem } from '../work/items.ts';
+import { projects } from '../work/projects.ts';
+import { mayShow } from '../work/publicRepos.ts';
 import './briefing.css';
 import { keymap } from '../keymap.ts';
 
 export interface BriefingHooks {
   /** Walk/fly to a repo's building. */
   travelTo(repo: string): void;
-  /** Open the phone on an agent's log (fallback for answering a question). */
+  /** Show a saved run in Activity, with the way back to it. */
   openAgent(id: string): void;
   goHome?(): void;
 }
 
 let current: Briefing | null = null;
 let loading: Promise<Briefing> | null = null;
-const listeners = new Set<(b: Briefing) => void>();
+/** Counts how often what may be in it changed: one that was asked for before that is not shown. */
+let turn = 0;
+const listeners = new Set<(b: Briefing | null) => void>();
+/** The saved runs as the rest of the page knows them by now: whether one still waits, all that wait, and who is told what an answer says of that (and has them read again where it differs). */
+export interface BriefingRuns { waits(a: AgentInfo): boolean; waiting(): AgentInfo[]; heard(told: AgentInfo[]): void }
+let runs: BriefingRuns = { waits: () => true, waiting: () => [], heard() {} };
+/** Who waits, by an answer and by the page: the same agents as everywhere else. */
+function whoWaits(told: AgentInfo[]): AgentInfo[] {
+  const left = told.filter(runs.waits), more = runs.waiting().filter((a) => !told.some((x) => x.id === a.id));
+  return left.length === told.length && !more.length ? told : [...left, ...more].sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+}
+
+/** What of it may be shown, and is still so. Its first line is made again of what is left: hidden, it is never taken from the answer, which can name what is not in the lists. */
+function fit(b: Briefing): Briefing {
+  const { hidden } = projects, left = { since: b.since, finished: hidden ? [] : b.finished, needsInput: hidden ? [] : whoWaits(b.needsInput), failingCi: b.failingCi.filter((f) => mayShow(f.repo)), newPrs: b.newPrs.filter((p) => mayShow(p.repo)) };
+  return hidden || left.needsInput !== b.needsInput ? { ...left, headline: headline(left) } : b;
+}
+function show(b: Briefing) {
+  current = b;
+  for (const fn of listeners) fn(b);
+}
+/** The page learned something of the sessions, or of the saved runs. An agent that went on leaves the briefing that is on show, one that asks again comes into it, and no other is asked for. */
+export function settleBriefing(known = runs) {
+  runs = known;
+  if (!current || projects.hidden) return;
+  const now = fit(current);
+  if (now !== current) show(now);
+}
 
 export function currentBriefing() { return current; }
 
-export function loadBriefing(): Promise<Briefing> {
-  loading ??= briefingApi.get().then((b) => {
-    current = b;
-    for (const fn of listeners) fn(b);
-    return b;
-  }).finally(() => { loading = null; });
-  return loading;
+/** Whoever asked while it could not be read: they get the first one that can. */
+let later: { all: Promise<void>; go(): void } | null = null;
+projects.on(() => {
+  if (projects.hidden && projects.unsure) return;
+  later?.go();
+  later = null;
+});
+function wait(): Promise<Briefing> {
+  if (!later) { let go = () => {}; later = { all: new Promise<void>((ok) => { go = ok; }), go }; }
+  return later.all.then(loadBriefing);
 }
 
-/** Called with fresh data whenever the briefing reloads. */
-export function onBriefing(fn: (b: Briefing) => void) {
+export function loadBriefing(): Promise<Briefing> {
+  // Nobody can say what is hidden (cut off from the server's news, though it may well answer this): it is not asked for.
+  if (projects.hidden && projects.unsure) return wait();
+  if (loading) return loading;
+  const at = turn, asked = briefingApi.get().then((sent): Briefing | Promise<Briefing> => {
+    if (at !== turn) return loadBriefing();
+    const b = fit(sent);
+    show(b);
+    // One that went on, as far as is known here, may have asked again since, and one that waits may have been answered.
+    if (!projects.hidden) runs.heard(sent.needsInput);
+    return b;
+  }).finally(() => { if (loading === asked) loading = null; });
+  return loading = asked;
+}
+/** Private projects were hidden or shown again, or nobody can say. What was read before goes from every place that shows it, now, and it is asked for once more as soon as it may be. */
+export function renewBriefing() {
+  turn++;
+  current = loading = null;
+  for (const fn of listeners) fn(null);
+  if (!(projects.hidden && projects.unsure)) void loadBriefing().catch(() => {});
+}
+
+/** Called with fresh data whenever the briefing reloads, and with none when what was read may not be shown any more. */
+export function onBriefing(fn: (b: Briefing | null) => void) {
   listeners.add(fn);
   return () => listeners.delete(fn);
 }
 
-// Anything that changes the briefing reloads it (debounced; agent events are chatty).
+// Anything that changes the briefing reloads it.
 let reloadTimer = 0;
 onLive((msg) => {
-  if (msg.type !== 'agent:update' && msg.type !== 'pulse:update' && msg.type !== 'schedule:update') return;
+  if (msg.type !== 'pulse:update') return;
   clearTimeout(reloadTimer);
   reloadTimer = window.setTimeout(() => void loadBriefing().catch(() => {}), 1500);
 });
@@ -51,7 +107,7 @@ export function markBriefingSeen() {
 }
 
 /** How many things are waiting on you. */
-export const waiting = (b: Briefing) => b.needsReview.length + b.needsInput.length + b.failingCi.length;
+export const waiting = (b: Briefing) => b.needsInput.length + b.failingCi.length;
 
 function ago(iso: string) {
   const m = (Date.now() - new Date(iso).getTime()) / 60_000;
@@ -65,94 +121,54 @@ function when(iso: string) {
   const d = new Date(iso), now = new Date();
   const t = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   if (d.toDateString() === now.toDateString()) return `today ${t}`;
-  if (d.getTime() - now.getTime() < 2 * 86400_000 && d.getDate() === new Date(now.getTime() + 86400_000).getDate()) return `tomorrow ${t}`;
   return `${d.toLocaleDateString([], { weekday: 'short' })} ${t}`;
 }
 
-const firstLine = (s: string) => s.split('\n')[0].replace(/^\(.*\)$/, '').trim();
-
 function runRow(a: AgentInfo, action: string) {
-  return `<li class="bf-row">
+  return `<li class="bf-row${a.status === 'needs_input' ? ' bf-q' : ''}">
     <span class="bf-dot ${a.status}"></span>
-    <div><b>${esc(a.name)} · ${esc(a.repo)}</b><small>${esc((a.summary || firstLine(a.task)).slice(0, 140))}</small>
-      <em>${a.diffStat ? esc(a.diffStat) : `${a.filesChanged.length} file${a.filesChanged.length === 1 ? '' : 's'}`}${a.endedAt ? ` · ${ago(a.endedAt)}` : ''}${a.scheduleId ? ' · scheduled' : ''}</em></div>
-    ${action}
+    <div><b>${esc(a.name)} · ${esc(a.repo)}</b><small>${esc(appName(a.provider))} · ${a.status === 'needs_input' ? 'Needs you' : a.status === 'error' ? 'Hit a problem' : 'Finished'}</small>
+      <em>${ago(a.endedAt ?? a.startedAt)}</em></div>
+    <button class="bf-btn${action === 'Go to it' ? '' : ' ghost'}" data-agent="${esc(a.id)}">${action}</button>
   </li>`;
 }
 
-/** The briefing as HTML: used by the desk panel and the phone's Today app. */
+/** The briefing as HTML, for the desk panel. */
 export function briefingHtml(b: Briefing) {
-  const reviewIds = new Set(b.needsReview.map((a) => a.id));
-  const inputIds = new Set(b.needsInput.map((a) => a.id));
-  const otherDone = b.finished.filter((a) => !reviewIds.has(a.id) && !inputIds.has(a.id));
   let html = `<p class="bf-headline">${esc(b.headline)}</p><p class="bf-since">Since ${esc(when(b.since))}</p>`;
-  if (b.needsInput.length) {
-    html += `<h5 class="bf-h">Questions for you</h5><ul class="bf-list">${b.needsInput.map((a) => `<li class="bf-row bf-q">
-      <span class="bf-dot needs_input"></span>
-      <div><b>${esc(a.name)} · ${esc(a.repo)}</b><p class="bf-question">${esc(a.question || 'Needs your input to continue.')}</p>
-        <form class="bf-answer" data-answer="${esc(a.id)}"><input data-keep="answer-${esc(a.id)}" placeholder="Answer ${esc(a.name)}…" autocomplete="off" /><button class="bf-btn">Send</button></form></div>
-    </li>`).join('')}</ul>`;
-  }
-  if (b.needsReview.length) {
-    html += `<h5 class="bf-h">Ready for your review</h5><ul class="bf-list">${b.needsReview.map((a) => runRow(a, `<button class="bf-btn" data-review="${esc(a.id)}">Review</button>`)).join('')}</ul>`;
-  }
+  if (b.needsInput.length) html += `<h5 class="bf-h">Waiting for you</h5><ul class="bf-list">${b.needsInput.map((a) => runRow(a, 'Go to it')).join('')}</ul>`;
   if (b.failingCi.length) {
     html += `<h5 class="bf-h">CI is red</h5><ul class="bf-list">${b.failingCi.map((f) => `<li class="bf-row">
       <span class="bf-dot error"></span><div><b>${esc(f.repo)}</b><small>Failing${f.since ? ` since ${esc(ago(f.since))}` : ''}</small></div>
       <button class="bf-btn ghost" data-go="${esc(f.repo)}">Go</button></li>`).join('')}</ul>`;
   }
-  if (otherDone.length) {
-    html += `<h5 class="bf-h">Finished</h5><ul class="bf-list">${otherDone.slice(0, 8).map((a) => runRow(a, `<button class="bf-btn ghost" data-agent="${esc(a.id)}">Log</button>`)).join('')}</ul>`;
-  }
+  if (b.finished.length) html += `<h5 class="bf-h">Finished</h5><ul class="bf-list">${b.finished.slice(0, 8).map((a) => runRow(a, 'Details')).join('')}</ul>`;
   if (b.newPrs.length) {
     html += `<h5 class="bf-h">New pull requests</h5><ul class="bf-list">${b.newPrs.slice(0, 8).map((p) => `<li class="bf-row">
       <span class="bf-dot pr"></span><div><b>${esc(p.repo)} #${p.number}</b><small>${esc(p.title)}</small><em>${esc(p.author)}${p.isAgent ? ' (agent)' : ''} · ${ago(p.createdAt)}</em></div>
       <a class="bf-btn ghost" href="${esc(p.url)}" target="_blank" rel="noopener">Open ↗</a></li>`).join('')}</ul>`;
   }
-  html += `<h5 class="bf-h">Coming up</h5>`;
-  html += b.scheduled.length
-    ? `<ul class="bf-list">${b.scheduled.slice(0, 5).map((s) => `<li class="bf-row"><span class="bf-dot sched"></span><div><b>${esc(s.repo)}</b><small>${esc(firstLine(s.task).slice(0, 110))}</small><em>${esc(when(s.nextRunAt!))} · ${s.cadence}</em></div></li>`).join('')}</ul>`
-    : `<p class="bf-empty">No scheduled work.</p>`;
   return html;
 }
 
 /** Wire up the buttons briefingHtml() draws. */
 export function bindBriefing(el: HTMLElement, hooks: BriefingHooks, after?: () => void) {
-  el.querySelectorAll<HTMLElement>('[data-review]').forEach((b) => b.addEventListener('click', () => { after?.(); openReview(b.dataset.review!); }));
   el.querySelectorAll<HTMLElement>('[data-go]').forEach((b) => b.addEventListener('click', () => { after?.(); hooks.travelTo(b.dataset.go!); }));
   el.querySelectorAll<HTMLElement>('[data-agent]').forEach((b) => b.addEventListener('click', () => { after?.(); hooks.openAgent(b.dataset.agent!); }));
-  el.querySelectorAll<HTMLFormElement>('[data-answer]').forEach((f) => f.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const id = f.dataset.answer!, input = f.querySelector('input')!, text = input.value.trim();
-    if (!text) return;
-    const btn = f.querySelector('button')!;
-    btn.disabled = true;
-    try {
-      const res = await fetch(`/api/agents/${encodeURIComponent(id)}/answer`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text }) });
-      if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error || `${res.status}`);
-      track('briefing_answered', {});
-      f.outerHTML = `<p class="bf-sent">Sent. Back to work.</p>`;
-      void loadBriefing().catch(() => {});
-    } catch (err) {
-      btn.disabled = false;
-      toast(`Couldn't send that: ${esc((err as Error).message)}. Opening the agent.`, 4000);
-      after?.();
-      hooks.openAgent(id);
-    }
-  }));
 }
 
 /** The desk panel: sit down at the apartment desk and read it properly. Marks the briefing seen on close. */
-export function openBriefingPanel(hooks: BriefingHooks, from: 'desk' | 'prompt' | 'phone' = 'desk') {
+export function openBriefingPanel(hooks: BriefingHooks, from: 'desk' | 'prompt' = 'desk') {
   const panel = openPanel({ title: 'Morning briefing', subtitle: 'What happened while you were away', avatar: '☀', color: '#e8a33d', wide: true });
   panel.el.classList.add('briefing-panel');
   track('briefing_opened', { from });
-  const draw = (b: Briefing) => {
+  const draw = (b: Briefing | null) => {
+    if (!b) { panel.body.innerHTML = '<p class="bf-since">Reading the overnight reports…</p>'; return; }
     panel.body.innerHTML = `<div class="bf">${briefingHtml(b)}</div>`;
     bindBriefing(panel.body, hooks, () => panel.close());
   };
-  if (current) draw(current); else panel.body.innerHTML = '<p class="bf-since">Reading the overnight reports…</p>';
-  const off = onBriefing((b) => { if (!panel.body.querySelector('input:focus')) draw(b); });
+  draw(current);
+  const off = onBriefing(draw);
   loadBriefing().catch((e) => { panel.body.innerHTML = `<p class="bf-empty">Couldn't load the briefing: ${esc((e as Error).message)}</p>`; });
   panel.footer.innerHTML = `<button class="bf-btn ghost" data-close>Done</button>`;
   panel.footer.querySelector('[data-close]')!.addEventListener('click', () => panel.close());
@@ -160,6 +176,7 @@ export function openBriefingPanel(hooks: BriefingHooks, from: 'desk' | 'prompt' 
   return panel;
 }
 
+const anything = (b: Briefing) => !!b.finished.length || !!waiting(b) || !!b.newPrs.length;
 const DAY_KEY = 'ow.briefing.promptedDay';
 /**
  * Once a day, when something happened, a gentle nudge: open the briefing here, or go home and read it
@@ -169,11 +186,17 @@ export async function maybePromptBriefing(hooks: BriefingHooks) {
   const today = new Date().toDateString();
   try { if (localStorage.getItem(DAY_KEY) === today) return; } catch { /* storage off: prompt every session */ }
   const b = await loadBriefing().catch(() => null);
-  if (!b || (!b.finished.length && !waiting(b) && !b.newPrs.length)) return;
+  if (!b || !anything(b)) return;
   try { localStorage.setItem(DAY_KEY, today); } catch { /* ignore */ }
-  const el = toast(`<b>Your briefing</b> · ${esc(b.headline)}
+  const el = workToast(`<b>Your briefing</b> · <span class="bf-toast-line">${esc(b.headline)}</span>
     <span class="bf-toast-actions"><button class="bf-btn" data-open>Read it</button>${hooks.goHome ? '<button class="bf-btn ghost" data-home>At home</button>' : ''}</span>`, 14000);
   el.classList.add('bf-toast');
+  // While it is there it says what is so.
+  const off = onBriefing((now) => {
+    if (el.isConnected && now && anything(now)) { const line = el.querySelector('.bf-toast-line'); if (line) line.textContent = now.headline; return; }
+    el.remove();
+    off();
+  });
   el.querySelector('[data-open]')?.addEventListener('click', () => { el.remove(); openBriefingPanel(hooks, 'prompt'); });
   el.querySelector('[data-home]')?.addEventListener('click', () => { el.remove(); hooks.goHome?.(); });
 }
@@ -181,7 +204,7 @@ export async function maybePromptBriefing(hooks: BriefingHooks) {
 // ------------------------------------------------------------------ desk monitor
 
 /** Draw the briefing onto the apartment desk monitor's canvas (1024×600). */
-export function drawBriefingMonitor(x: CanvasRenderingContext2D, b: Briefing | null, clock: string, fallback: AgentInfo[]) {
+export function drawBriefingMonitor(x: CanvasRenderingContext2D, b: Briefing | null, clock: string, fallback: WorkItem[]) {
   const W = 1024, H = 600, F = '-apple-system, system-ui, sans-serif';
   const bg = x.createLinearGradient(0, 0, 0, H);
   bg.addColorStop(0, '#16202b'); bg.addColorStop(1, '#0d1218');
@@ -211,17 +234,17 @@ export function drawBriefingMonitor(x: CanvasRenderingContext2D, b: Briefing | n
   if (!b) {
     x.fillStyle = '#e8e3da'; x.font = `600 34px ${F}`; x.fillText('Your agents', 40, 110);
     x.fillStyle = '#9aa5b3'; x.font = `24px ${F}`;
-    fallback.slice(0, 6).forEach((a, i) => x.fillText(`${a.name} · ${a.repo} · ${a.status}`, 40, 160 + i * 40));
+    fallback.slice(0, 6).forEach((a, i) => x.fillText(`${a.project} · ${a.app} · ${a.step || STANDING[a.standing]}`, 40, 160 + i * 40));
     return;
   }
   x.fillStyle = '#f2ede4'; x.font = `600 36px ${F}`;
   let y = wrap(b.headline, 40, 108, W - 80, 44, 2) + 6;
   const cols: { title: string; color: string; rows: string[] }[] = [
-    { title: `Review · ${b.needsReview.length}`, color: '#3ddc97', rows: b.needsReview.map((a) => `${a.repo}: ${firstLine(a.summary || a.task)}`) },
-    { title: `Questions · ${b.needsInput.length}`, color: '#ffb347', rows: b.needsInput.map((a) => `${a.name}: ${a.question || 'needs input'}`) },
-    { title: `Finished · ${b.finished.length}`, color: '#7fb2ff', rows: b.finished.map((a) => `${a.repo}: ${firstLine(a.summary || a.task)}`) },
+    { title: `Need you · ${b.needsInput.length}`, color: '#ffb347', rows: b.needsInput.map((a) => `${a.repo} · ${appName(a.provider)}`) },
+    { title: `New pull requests · ${b.newPrs.length}`, color: '#3ddc97', rows: b.newPrs.map((p) => `${p.repo} #${p.number}`) },
+    b.failingCi.length ? { title: `CI red · ${b.failingCi.length}`, color: '#ff6b6b', rows: b.failingCi.map((f) => f.repo) }
+      : { title: `Finished · ${b.finished.length}`, color: '#7fb2ff', rows: b.finished.map((a) => `${a.repo} · ${appName(a.provider)}`) },
   ];
-  if (b.failingCi.length) cols[2] = { title: `CI red · ${b.failingCi.length}`, color: '#ff6b6b', rows: b.failingCi.map((f) => f.repo) };
   const cw = (W - 80 - 40) / 3;
   cols.forEach((c, i) => {
     const cx = 40 + i * (cw + 20);
@@ -237,8 +260,6 @@ export function drawBriefingMonitor(x: CanvasRenderingContext2D, b: Briefing | n
     });
   });
   y += 330;
-  const next = b.scheduled[0];
-  x.fillStyle = '#8a95a3'; x.font = `22px ${F}`;
-  x.fillText(next ? `Next scheduled: ${next.repo} · ${when(next.nextRunAt!)}` : 'No scheduled work', 40, Math.min(y + 10, H - 30));
+  x.font = `22px ${F}`;
   x.fillStyle = '#e8a33d'; x.textAlign = 'right'; x.fillText(`Press ${keymap.label('interact')} at the desk to read it`, W - 40, Math.min(y + 10, H - 30)); x.textAlign = 'left';
 }

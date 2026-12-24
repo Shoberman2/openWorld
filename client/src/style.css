@@ -15,7 +15,8 @@
 
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--text); font-family: Inter, system-ui, sans-serif; }
-#game { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
+/* touch-action: a finger on the city moves the city. Left to the browser it would scroll or zoom the page instead. */
+#game { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; touch-action: none; }
 /* The pixel look draws one screen pixel per point: scaled up to a sharp display, its blocks keep hard edges. */
 body.look-pixel #game { image-rendering: pixelated; }
 .hidden { display: none !important; }
@@ -68,7 +69,6 @@ h2 { margin: 28px 0 12px; font-size: 15px; text-transform: uppercase; letter-spa
 .controls-hint { color: var(--muted); font-size: 13px; margin-top: 16px; }
 .controls-hint b { color: var(--accent); }
 
-.loading-inner { text-align: center; color: var(--muted); }
 .spinner { width: 46px; height: 46px; margin: 0 auto 16px; border-radius: 50%; border: 3px solid var(--line); border-top-color: var(--accent); animation: spin 0.9s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
@@ -84,6 +84,10 @@ h2 { margin: 28px 0 12px; font-size: 15px; text-transform: uppercase; letter-spa
 .prompt { position: absolute; left: 50%; bottom: 14%; transform: translateX(-50%); padding: 10px 16px; border-radius: 12px; background: var(--glass-strong); border: 1px solid var(--line); font-weight: 600; font-size: 15px; white-space: nowrap; max-width: calc(100vw - 32px); overflow: hidden; text-overflow: ellipsis; }
 .prompt kbd { display: inline-grid; place-items: center; min-width: 26px; height: 26px; margin-right: 10px; border-radius: 7px; background: var(--accent); color: #111; font-family: var(--mono); font-weight: 700; }
 .prompt small { color: var(--muted); font-weight: 500; margin-left: 8px; }
+@media (pointer: coarse) {
+  .prompt { pointer-events: auto; cursor: pointer; padding-block: 13px; }
+  .prompt kbd { display: none; }
+}
 #crosshair { position: absolute; left: 50%; top: 50%; width: 4px; height: 4px; margin: -2px; border-radius: 50%; background: rgba(255,255,255,.6); }
 #click-to-look { position: absolute; left: 50%; top: 58%; transform: translateX(-50%); color: var(--muted); font-size: 13px; background: var(--glass); padding: 6px 10px; border-radius: 8px; }
 #toasts { position: absolute; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 8px; align-items: flex-end; }
@@ -140,7 +144,6 @@ textarea { resize: vertical; min-height: 90px; }
 .diff { font-family: var(--mono); font-size: 11.5px; line-height: 1.5; white-space: pre; overflow-x: auto; background: rgba(0,0,0,.35); border-radius: 10px; padding: 10px; }
 .diff .add { color: #7ee2a8; }
 .diff .del { color: #ff8f9a; }
-.diff .hunk { color: #8ab4ff; }
 .list-item { display: block; width: 100%; text-align: left; padding: 10px 12px; margin-bottom: 6px; border-radius: 10px; border: 1px solid var(--line); background: rgba(255,255,255,.04); color: var(--text); }
 .list-item:hover { background: rgba(255,255,255,.08); }
 .list-item small { display: block; color: var(--muted); margin-top: 2px; }
@@ -149,7 +152,8 @@ textarea { resize: vertical; min-height: 90px; }
 @media (max-width: 640px) {
   #minimap { width: 120px; height: 120px; }
   /* Keep "E Enter …" left of the minimap column (minimap, Teleport) instead of across it. */
-  .prompt { left: 16px; right: 148px; bottom: 64px; transform: none; max-width: none; }
+  .prompt { left: 16px; right: 148px; bottom: 64px; transform: none; max-width: none; white-space: normal; }
+  .prompt small { display: block; margin-left: 0; }
   .panel { left: 8px; right: 8px; top: 8px; bottom: 8px; width: auto; }
 }
 
@@ -162,11 +166,11 @@ textarea { resize: vertical; min-height: 90px; }
 .hint, .muted { color: var(--muted); font-size: 12.5px; }
 .err { margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: rgba(255,93,108,.12); color: var(--bad); font-size: 13px; }
 .worker-meta { margin-bottom: 12px; font-size: 13px; color: var(--muted); }
+.worker-says { margin: 0 0 14px; font-size: 15px; line-height: 1.5; white-space: pre-line; overflow-wrap: anywhere; }
 .worker-meta .who-line { color: var(--text); font-weight: 600; margin-bottom: 6px; }
-.worker-meta a, .pr-link a { color: var(--accent-2); text-decoration: none; }
+.worker-meta a { color: var(--accent-2); text-decoration: none; }
 .worker-meta details summary { cursor: pointer; color: var(--muted); }
 .worker-meta ul.files { margin: 6px 0 0; padding-left: 18px; font-family: var(--mono); font-size: 11.5px; max-height: 160px; overflow-y: auto; }
-.task-line { font-size: 13.5px; margin-bottom: 10px; line-height: 1.45; }
 .tabs { display: flex; gap: 6px; margin-bottom: 10px; position: sticky; top: -14px; padding: 4px 0; background: var(--glass-strong); z-index: 1; }
 .tab { padding: 6px 12px; border-radius: 8px; border: 1px solid var(--line); background: transparent; color: var(--muted); font-weight: 600; font-size: 13px; }
 .tab.on { background: rgba(255,255,255,.1); color: var(--text); }
@@ -183,7 +187,7 @@ textarea { resize: vertical; min-height: 90px; }
 .pt-live.hidden { display: none; }
 
 .ow-info, #hud-location, #hud-time { transition: opacity .25s; }
-/* The chat bar and the city map say who is working. */
+/* Activity and the city map say who is working. */
 #hud-agents { display: none !important; }
 
 .pv-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 10px 14px; scrollbar-width: none; }
@@ -202,13 +206,8 @@ textarea { resize: vertical; min-height: 90px; }
 .pbtn.armed { background: #ff9f0a; color: #111; }
 .hr-row .ar-av { width: 30px; height: 30px; border-radius: 10px; font-size: 11px; }
 
-/* hire */
-.hire { display: flex; flex-direction: column; gap: 10px; padding-top: 12px; }
-.hire .maps-search { padding: 0; }
-.hire .hire-go { flex: none; padding: 12px; font-size: 15px; }
 
 /* messages */
-.msgs { display: flex; flex-direction: column; gap: 4px; }
 .msg-empty { text-align: center; color: #9aa3b2; padding: 34px 18px; }
 .msg-empty b { display: block; color: #fff; font-size: 16px; margin-bottom: 6px; }
 .msg-empty p { font-size: 13px; line-height: 1.45; margin: 0; }
@@ -245,7 +244,6 @@ em.chip.error { background: rgba(255,93,108,.18); color: var(--bad); }
 .lead-row.unread b { color: #fff; }
 .lead-row.unread p { color: #d4d9e3; }
 .lead-av.big { width: 64px; height: 64px; font-size: 20px; margin: 0 auto 8px; }
-.bubble.delegated { align-self: flex-start; background: rgba(122,61,255,.16); border: 1px solid rgba(196,139,255,.3); border-bottom-left-radius: 6px; font-size: 13.5px; }
 .msg-sys.handoff { border: 0; background: rgba(122,61,255,.14); color: #d9c2ff; border-radius: 999px; padding: 4px 10px; font-size: 11.5px; }
 
 /* agents */

@@ -1,7 +1,7 @@
 {
   "name": "openworld-hq",
   "version": "1.0.0",
-  "description": "Your GitHub as an open world: walk the real planet, every repo is a building, and AI coding agents (Claude, ChatGPT/Codex, Gemini or any model) work inside.",
+  "description": "Your GitHub as an open world: walk the real planet, every repo is a building, and the AI sessions open on your computer (SSHCode, Claude Code, Codex, Grok Build) show up as agents at work inside.",
   "scripts": {
     "dev": "concurrently -k -n server,client \"tsx watch --env-file-if-exists=.env server/index.ts\" \"vite --config client/vite.config.ts\"",
     "server": "tsx --env-file-if-exists=.env server/index.ts",

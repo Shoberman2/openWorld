@@ -11,6 +11,7 @@ import { prefs, onPrefs } from './prefs.ts';
 import { Clouds, SkyDome, SkylineRing, artSky, makeStars } from './sky.ts';
 import { WeatherState, Precipitation, Lightning, Aurora } from './weather.ts';
 import { AtmospherePass } from './atmosphere.ts';
+import { WholeFrames } from './wholeFrames.ts';
 
 export type QualityTier = 'ultra' | 'high' | 'low';
 
@@ -121,6 +122,13 @@ const POST_SHARE = 1.3;
 const SCALES = [1, 0.8, 0.67];
 const TAA_Q = new URLSearchParams(location.search).get('taa');
 
+/** After `n` more frames, or a second in a hidden tab, which draws none. */
+const framesDrawn = (n: number) => new Promise<void>((done) => {
+  const late = setTimeout(done, 1000);
+  const next = (left: number) => requestAnimationFrame(() => { if (left > 1) next(left - 1); else { clearTimeout(late); done(); } });
+  next(n);
+});
+
 export class Engine {
   renderer: THREE.WebGLRenderer;
   camera: THREE.PerspectiveCamera;
@@ -208,6 +216,11 @@ export class Engine {
     this.resize();
 
     window.addEventListener('resize', () => this.resize());
+    canvas.addEventListener('webglcontextlost', () => { this.frames.reset(); this.queries.length = 0; this.renderPass.timer = null; });
+    canvas.addEventListener('webglcontextrestored', () => {
+      this.gpuTimer = this.renderer.getContext().getExtension('EXT_disjoint_timer_query_webgl2');
+      this.upscaler.reset();
+    });
   }
 
   /** Switch between the toy city, the realistic picture, the animated look and the pixel look, live. */
@@ -227,6 +240,73 @@ export class Engine {
   }
   get pixelLook() { return pixelLook; }
   get look() { return look; }
+
+  private frames = new WholeFrames();
+  /** Whole frames in a row: 0 while the picture is lost, and after a frame that could not be drawn. */
+  get drawn() { return this.frames.count; }
+  get lost() { return this.renderer.getContext().isContextLost(); }
+
+  /**
+   * Get the shaders of the scene ready before its first frame, behind the loading screen. Left to the first frame they
+   * compile one after another and the page stands still for seconds. Here the browser is asked for all of them at once
+   * (it compiles them side by side, off the page's own thread), then each is drawn with for the first time, a few to a
+   * frame, so the loading screen keeps moving. Only a head start: whatever goes wrong in it, or is not done after about
+   * `limit` ms, the first frames do by themselves.
+   */
+  async warm(limit = 20_000) {
+    try { await this.headStart(limit); } catch (e) { console.warn('The shaders were not ready ahead of time', e); }
+  }
+  private async headStart(limit: number) {
+    const r = this.renderer, scene = this.scene, until = performance.now() + limit;
+    // A shader is made for the target it draws into: the scene's own, and the post chain's, not the page.
+    const into = <T>(target: THREE.WebGLRenderTarget, draw: () => T): T => {
+      const was = r.getRenderTarget();
+      r.setRenderTarget(target);
+      try { return draw(); } finally { r.setRenderTarget(was); }
+    };
+    const post = new THREE.Scene(), plane = new THREE.PlaneGeometry(2, 2);
+    for (const pass of this.composer.passes) if (pass.enabled) for (const m of Object.values(pass)) if (m instanceof THREE.ShaderMaterial) post.add(new THREE.Mesh(plane, m));
+    // Each on its own: one that is refused says nothing about the other.
+    const compile = async (what: THREE.Scene, target: THREE.WebGLRenderTarget) => { await into(target, () => r.compileAsync(what, this.camera)); };
+    const ready = Promise.allSettled([compile(scene, this.sceneRT), compile(post, this.composer.renderTarget1)]);
+    await Promise.race([ready, new Promise((done) => setTimeout(done, limit))]);
+    plane.dispose();
+
+    // One thing to draw for every shader, and the lights, on a layer of their own.
+    const LAYER = 30, camera = this.camera.clone(), first = new Map<unknown, THREE.Object3D>(), lights: THREE.Object3D[] = [];
+    camera.layers.set(LAYER);
+    scene.traverseVisible((o) => {
+      if ((o as THREE.Light).isLight) { lights.push(o); return; }
+      const drawn = o as THREE.Mesh;
+      for (const m of drawn.material ? [drawn.material].flat() : []) {
+        const program = (r.properties.get(m) as { currentProgram?: unknown }).currentProgram;
+        if (program && !first.has(program)) first.set(program, o);
+      }
+    });
+    const shadows = r.shadowMap.autoUpdate;
+    for (const l of lights) l.layers.enable(LAYER);
+    try {
+      const queue = [...new Set(first.values())];
+      while (queue.length && !this.lost && performance.now() < until) {
+        const some = queue.splice(0, 3), culled = some.map((o) => o.frustumCulled);
+        for (const o of some) { o.layers.enable(LAYER); o.frustumCulled = false; }
+        try { into(this.sceneRT, () => r.render(scene, camera)); } finally {
+          some.forEach((o, i) => { o.layers.disable(LAYER); o.frustumCulled = culled[i]; });
+        }
+        // The first draw made the shadow map (a shader that reads one can't be drawn with until it exists): once is enough.
+        r.shadowMap.autoUpdate = false;
+        await framesDrawn(1);
+      }
+    } finally {
+      r.shadowMap.autoUpdate = shadows;
+      for (const l of lights) l.layers.disable(LAYER);
+    }
+  }
+
+  /** The city is really on the screen: whole frames of what is there now have been drawn (see wholeFrames.ts). */
+  settled(limit = 3000) {
+    return this.frames.settled({ next: () => framesDrawn(1), lost: () => this.lost, hidden: () => document.hidden, programs: () => this.renderer.info.programs?.length ?? 0 }, limit);
+  }
 
   setScene(scene: THREE.Scene) {
     this.scene = scene;
@@ -294,6 +374,11 @@ export class Engine {
   private ceilingUntil = 0;
   maxPixelRatio = 0;
   render() {
+    // Nothing can be drawn until the browser gives the picture back.
+    if (this.lost) this.lastFrame = 0;
+    this.frames.draw(() => this.lost, () => this.draw());
+  }
+  private draw() {
     // In VR the headset sets the resolution and post-processing doesn't run per eye: draw straight out.
     if (this.renderer.xr.isPresenting) { lights.enabled = false; this.renderer.render(this.scene, this.camera); return; }
     const now = performance.now();

@@ -1,5 +1,5 @@
-/* The map screen (M): the whole Earth under one bar. The same glass as the chat and the bar in the top left corner,
-   white by default and dark when the chat is. Buttons are words, and none of them is a pill: a solid one for the
+/* The map screen (M): the whole Earth under one bar. The same glass as Activity and the bar in the top left corner,
+   white by default and dark when the panels are. Buttons are words, and none of them is a pill: a solid one for the
    one thing to do with a picked spot, quiet ones for the rest. */
 .ow-wmap {
   --m-bg: #ffffff;
@@ -34,7 +34,7 @@
   -webkit-backdrop-filter: blur(26px) saturate(1.6); backdrop-filter: blur(26px) saturate(1.6);
 }
 
-/* ---- the bar: the way back to the chat, the search, what to list, map or satellite, and the way out ---- */
+/* ---- the bar: the way to Activity, the search, what to list, map or satellite, and the way out ---- */
 .ow-wm-bar {
   position: absolute; left: 50%; top: 16px; transform: translateX(-50%); display: flex; align-items: center; gap: 4px;
   max-width: calc(100vw - 32px); padding: 6px; border-radius: 18px;
@@ -42,7 +42,7 @@
 .ow-wm-bar > button { height: 40px; padding: 0 14px; border: 0; border-radius: 12px; background: none; color: var(--m-ink-2); font-weight: 500; white-space: nowrap; }
 .ow-wm-bar > button:hover { background: var(--m-dim); color: var(--m-ink); }
 .ow-wm-bar > button.on { background: var(--m-dim-2); color: var(--m-ink); font-weight: 600; }
-.ow-wm-bar > .ow-wm-chat { color: var(--m-ink); font-weight: 600; }
+.ow-wm-bar > .ow-wm-activity { color: var(--m-ink); font-weight: 600; }
 .ow-wm-bar form { display: flex; flex: 0 1 270px; min-width: 0; }
 .ow-wm-bar input {
   width: 270px; min-width: 0; height: 40px; padding: 0 14px; border: 0; border-radius: 12px; background: var(--m-dim); color: var(--m-ink);

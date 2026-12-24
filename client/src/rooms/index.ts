@@ -13,7 +13,7 @@ import { botAccent, makeBot, type Bot } from '../city/bot.ts';
 export interface RoomOccupant { id: string; name: string; seed: number; action: () => void; /** What they're working on, shown over their head. */ task?: string; /** The color of the model family they run on. */ accent?: number; /** At the desk with nothing to do until you write back. */ waiting?: boolean;
   /** Nothing asked of them and nothing new to read: they look up at whoever walks in. */ resting?: boolean;
   /** In a spoken conversation with you right now. */ talking?: boolean; listening?: boolean;
-  /** What walking up to them offers, in place of "Open this chat". */ label?: string;
+  /** What walking up to them offers, in place of "See this work". */ label?: string;
   /** Whose room it is: a little larger than the rest. */ lead?: boolean }
 interface OccupantSlot { position: THREE.Vector3; yaw: number }
 interface RoomFloor { group: THREE.Group; inter: RoomInteraction[]; slots: OccupantSlot[] }
@@ -65,6 +65,10 @@ export interface GenericInterior {
   /** The agents shown on this floor and where they are, for name tags. */
   occupantSpots?(): { id: string; position: THREE.Vector3 }[];
   onExit: ((how: 'door' | 'window' | 'roof', floor: number) => void) | null;
+  /** Call it something else from now on, everywhere it is named. The room stays as it is. */
+  rename?(name: string): void;
+  /** What may be shown changed: draw again what is written on a screen in here. */
+  redraw?(): void;
 }
 
 export function guessKind(info: { height: number; area: number; country?: string; landuse?: string; name?: string }): Kind {
@@ -313,12 +317,12 @@ export function buildGenericInterior(info: BuildingInfo): GenericInterior {
         npc.root.position.y += .61;
       }
       scene.add(npc.root);
-      // A chat goes by its subject, so the prompt offers the chat and says what it is about.
+      // The prompt offers the work and says who is on it.
       const state = occupants.kind === 'sleeping' ? 'Sleeping' : occupants.kind === 'meeting' ? 'Project meetup' : '';
       const about = person.label ? state || person.task || 'At work' : [person.name, state].filter(Boolean).join(' · ');
       people.set(person.id, { npc, waiting: () => !!occupants.list().find((o) => o.id === person.id)?.waiting, inter: {
         id: `room-agent:${person.id}`, position: slot.position, radius: 3.2, weight: 0.55,
-        label: person.label ?? 'Open this chat', sub: about || 'At work', action: person.action,
+        label: person.label ?? 'See this work', sub: about || 'At work', action: person.action,
       } });
     }
     api.onInteractionsChanged?.();
@@ -1002,10 +1006,12 @@ export function buildGenericInterior(info: BuildingInfo): GenericInterior {
     views.show(f);
     aimSun();
     api.floor = f;
-    api.title = `${info.name ?? KIND_NAME[kind]}${floors > 1 ? ` · ${f === 0 ? 'ground floor' : `floor ${f + 1}`}` : ''}`;
+    api.title = titled(f);
     if (info.occupants) syncOccupants();
     api.onInteractionsChanged?.();
   }
+
+  function titled(f: number) { return `${info.name ?? KIND_NAME[kind]}${floors > 1 ? ` · ${f === 0 ? 'ground floor' : `floor ${f + 1}`}` : ''}`; }
 
   // ---- Walking: floors, and the stair ramps between them ----
   const rampY = (k: number, x: number, z: number) => {
@@ -1036,9 +1042,11 @@ export function buildGenericInterior(info: BuildingInfo): GenericInterior {
 
   // ---- The lift: every floor, and the roof ----
   let lift: Lift | null = null;
+  const lobby = () => (store && store !== 'hotel' ? `Ground floor · ${info.name ?? 'the store'}` : 'Ground floor · lobby');
+  let stops: LiftStop[] = [];
   if (liftBase) {
-    const stops: LiftStop[] = Array.from({ length: floors }, (_, f) => ({
-      y: f * H, label: f === 0 ? 'G' : String(f + 1), title: f === 0 ? (store && store !== 'hotel' ? `Ground floor · ${info.name ?? 'the store'}` : 'Ground floor · lobby') : store === 'hotel' ? `Floor ${f + 1} · guest rooms` : `Floor ${f + 1}`,
+    stops = Array.from({ length: floors }, (_, f) => ({
+      y: f * H, label: f === 0 ? 'G' : String(f + 1), title: f === 0 ? lobby() : store === 'hotel' ? `Floor ${f + 1} · guest rooms` : `Floor ${f + 1}`,
     }));
     if (roofStop(floors)) stops.push({ y: floors * H, label: 'R', title: 'Roof terrace · step outside on top' });
     const vc = liftBase.v0 + 0.2 + LIFT_D / 2;
@@ -1062,6 +1070,14 @@ export function buildGenericInterior(info: BuildingInfo): GenericInterior {
   const api: GenericInterior = {
     scene, world, spawn, spawnFacing: Math.atan2(din.x, din.z), floor: 0, floors, kind, title: '',
     onExit: null, onInteractionsChanged: null,
+    rename(name) {
+      if (info.name === name) return;
+      info.name = name;
+      api.title = titled(cur);
+      for (const { inter } of floorsLoaded.values()) for (const at of inter) if (at.id === 'room:door') at.sub = name;
+      if (stops.length) stops[0].title = lobby();
+      api.onInteractionsChanged?.();
+    },
     update(dt, p) {
       lift?.update(dt, p);
       aimSun();

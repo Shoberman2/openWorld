@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="256 186 520 666">
+<style>.l{fill:#1b1b18}.r{fill:#45433d}.t{fill:#dcdbd6}@media (prefers-color-scheme:dark){.l{fill:#8c8a84}.r{fill:#b4b2ac}.t{fill:#f2f2ef}}</style>
+<path class="l" d="M272 268l132 66v372l-132-66z"/><path class="r" d="M404 334l132-66v372l-132 66z"/><path class="t" d="M404 202l132 66-132 66-132-66z"/>
+<circle cx="404" cy="268" r="30" fill="#fff"/><circle cx="404" cy="268" r="20" fill="#1f9d5b"/>
+<path class="l" d="M536 386l112 56v216l-112-56z"/><path class="r" d="M648 442l112-56v214l-112 58z"/><path class="t" d="M648 330l112 56-112 56-112-56z"/>
+<path class="l" d="M426 644l126 63v128l-126-63z"/><path class="r" d="M552 707l126-63v128l-126 63z"/><path class="t" d="M552 581l126 63-126 63-126-63z"/>
+</svg>

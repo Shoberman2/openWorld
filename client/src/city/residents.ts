@@ -1,5 +1,6 @@
+import { appName, shownName } from '../../../shared/work.ts';
 import { prefs } from '../prefs.ts';
-import { taskBubble } from './taskBubble.ts';
+import { bubbleClass, speech, type Mood } from './taskBubble.ts';
 import * as THREE from 'three';
 import type { AgentApartment, EarthApi } from '../earth/index.ts';
 import type { Way } from '../earth/net.ts';
@@ -19,13 +20,20 @@ export interface CityWork {
   id: string;
   name: string;
   provider: string;
+  /** What it is, in safe words: the app and the project, never what was asked of it. */
   title: string;
+  /** The step it is on, in plain words. */
+  doing?: string | null;
   state: 'prompted' | 'running' | 'waiting' | 'idle';
   site: Site;
+  /** The app it works in, by name. */
+  app?: string;
   /** Active assignment is visible, including while the character is still commuting. */
   model?: string | null;
   assignmentId?: string;
   parentId?: string;
+  /** What its speech bubble is about, when the state alone does not say (null: it has nothing to say). */
+  says?: Mood | null;
   /** The last turn ended in an error: they walk home with their head down. */
   failed?: boolean;
 }
@@ -166,6 +174,11 @@ export class CityResidents {
       meetup: r.meeting?.venue,
       home: r.home, site: r.work.site, position: r.position, heading: r.heading,
     }));
+  }
+
+  /** Take someone out of the city at once: who they are may no longer be shown. */
+  forget(which: (id: string) => boolean) {
+    for (const [id, resident] of [...this.residents]) if (which(id)) this.remove(id, resident);
   }
 
   sync(work: CityWork[]) {
@@ -727,7 +740,7 @@ export class CityResidents {
     const origin = a.work.site.approach.clone();
     const handoff = this.delegatedWork(a, b);
     const venues: Meetup[] = kind === 'office'
-      ? [{ kind, name: `${a.work.site.repo.name} meeting room`, position: origin, handoff, project: a.work.site.repo.name }]
+      ? [{ kind, name: `${shownName(a.work.site.repo)} meeting room`, position: origin, handoff, project: a.work.site.repo.name }]
       : this.earth.meetupSpots(origin, 240).filter((place) => place.kind === kind)
         .map((place) => ({ ...place, kind, handoff }));
     for (const venue of venues.slice(0, 8)) {
@@ -1101,14 +1114,16 @@ export class CityResidents {
         // From above, someone on the way to work or back is named even with a tower in the way: their tag is how you follow them.
         const going = overhead && (r.destination === 'work' || r.destination === 'home' || r.phase === 'Getting a prompt');
         const tint = `#${r.accent.toString(16).padStart(6, '0')}`;
-        const bubble = overhead && prefs.taskBubbles && (r.work.state === 'running' || r.work.state === 'prompted' || (r.work.state === 'waiting' && !r.work.failed && r.phase === 'Waiting for input'));
-        const sentence = bubble ? `<span class="task-copy">${esc(taskBubble(r.work.title, r.work.state === 'waiting'))}</span>` : '';
+        const mood = !prefs.taskBubbles ? null : r.work.says !== undefined ? r.work.says : r.work.state === 'waiting' ? 'ask' : r.work.state === 'idle' ? null : 'work';
         const movement = r.phase === 'Meeting' && r.meeting ? r.meeting.venue.handoff ? 'Delegation meetup' : r.meeting.venue.name : r.phase;
-        const phase = bubble ? movement === 'Getting a prompt' ? 'Starting' : movement.replace(' to work', '').replace('Waiting for a taxi', 'Taxi') : movement;
-        this.labels.set(key, this.labelPosition, `<i class="bot-chip" data-agent="${esc(r.work.id)}" data-kind="${botFamily(r.accent)}" style="--bot:${tint}"></i><b>${esc(bubble ? r.work.site.repo.name : r.work.name)}</b><small>${esc(phase)}</small>${sentence}<i class="bot-pin" style="background:${tint}"></i>`,
-          { cls: bubble ? 'agent resident-label task-bubble' : 'agent resident-label', maxDist: overhead ? Math.max(380, reach * 2.2) : 36, rank: bubble ? 10 : overhead ? (going ? 3 : 2) : 0, always: going || bubble });
+        // Out on the street too they say what they are working on, or where they are going while that is not known. At the desk the building's bubble has the step (main.ts).
+        const said = mood ? speech({ id: r.work.id, app: r.work.app ?? appName(r.work.provider), doing: r.work.doing, at: movement === 'Getting a prompt' ? 'Getting ready' : movement, mood, kind: botFamily(r.accent), color: tint }, r.work.site.repo.name)
+          : `<i class="bot-chip" data-agent="${esc(r.work.id)}" data-kind="${botFamily(r.accent)}" style="--bot:${tint}"></i><b>${esc(r.work.name)}</b><small>${esc(movement)}</small><i class="bot-pin" style="background:${tint}"></i>`;
+        // From above, whoever speaks is heard from anywhere on the map.
+        this.labels.set(key, this.labelPosition, said,
+          { cls: `agent resident-label${mood ? ` ${bubbleClass(mood)}` : ''}`, maxDist: overhead ? mood ? 1e6 : Math.max(380, reach * 2.2) : 36, rank: mood ? 10 : overhead ? (going ? 3 : 2) : 0, always: overhead && (going || !!mood) });
         if (!overhead && !inCar) this.interactions.add({
-          id: key, position: r.position, radius: 3.8, label: 'Open this chat', sub: `${r.work.name} · ${r.phase}`, action: () => this.inspect(id),
+          id: key, position: r.position, radius: 3.8, label: 'See this work', sub: `${r.work.name} · ${r.phase}`, action: () => this.inspect(id),
         });
         else this.interactions.remove(key);
       } else {

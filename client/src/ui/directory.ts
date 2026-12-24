@@ -50,7 +50,7 @@ export function openDirectory(sites: Site[], agentsByRepo: Map<string, number>, 
         <div style="display:flex;gap:6px;margin-top:8px">
           <button class="btn" data-a="wp">Set waypoint</button>
           <button class="btn primary" data-a="go">Fast travel</button>
-          ${activity ? '<button class="btn" data-a="activity">SSHCode activity</button>' : ''}
+          ${activity ? '<button class="btn" data-a="activity">Agent activity</button>' : ''}
         </div>`;
       row.querySelector('[data-a=activity]')?.addEventListener('click', () => { panel.close(); activity?.(); });
       row.querySelector('[data-a=wp]')!.addEventListener('click', () => { actions.waypoint(s); panel.close(); });

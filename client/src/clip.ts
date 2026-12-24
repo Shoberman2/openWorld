@@ -16,7 +16,9 @@ import { esc } from './interact.ts';
 import type { Site } from './place.ts';
 import { Cinema, filmTarget, makeShot, type FilmPart, type FilmWorld, type ShotKind } from './cinema.ts';
 import { HistoryReplay, replaySeconds, type ReplayOverlay } from './history.ts';
-import { toast } from './ui/panel.ts';
+import { toast, workToast } from './ui/panel.ts';
+import { projects } from './work/projects.ts';
+import { mayShowClip, onPublicRepos, publicSince } from './work/publicRepos.ts';
 import './ui/clip.css';
 
 export type ClipAspect = '16:9' | '9:16';
@@ -53,6 +55,8 @@ export interface ClipStudio {
   /** Watch a building's history without recording. */
   replay(repo?: string): void;
   close(): void;
+  /** Buildings were taken out of the city or came back. */
+  recheck(): void;
 }
 
 /** How the phone (and anything else without a handle on the game) reaches the studio. */
@@ -65,6 +69,14 @@ const KINDS: { id: ShotKind; label: string; blurb: string }[] = [
   { id: 'history', label: 'History', blurb: 'The building goes up commit by commit. About 16 seconds.' },
 ];
 const num = (n: number) => n.toLocaleString('en-US');
+
+/** How long a clip waits for the server's word of its repo, before the first frame and before it is saved. */
+const PATIENCE = 4000;
+/** An answer in time. None, a late one and one that went wrong are the same: nothing is known then. */
+const inTime = <T>(asked: Promise<T>) => new Promise<T | null>((ok) => {
+  const late = setTimeout(() => ok(null), PATIENCE);
+  asked.then(ok, () => ok(null)).finally(() => clearTimeout(late));
+});
 
 /** "1,204 commits · 38 PRs" */
 export function statLine(r: Repo) {
@@ -207,43 +219,99 @@ export function installClipStudio(d: StudioDeps): ClipStudio {
   hint.className = 'ow-clip-hint hidden';
   document.body.append(el, rec, hint);
 
-  const state = { repo: '', kind: 'orbit' as ShotKind, aspect: '16:9' as ClipAspect, hideName: false };
+  /** `repo`, `id`: the building that was chosen, by its repo. A name alone can go to another one. */
+  const state = { repo: '', id: '', kind: 'orbit' as ShotKind, aspect: '16:9' as ClipAspect, hideName: false };
   let sheet: 'closed' | 'setup' | 'working' | 'result' = 'closed';
-  let status = '';
+  /** What the sheet says while a film is made ready: asked for each time it is drawn, as a name in it may be hidden meanwhile. */
+  let status = () => '';
   let filming = false;
   let recorder: Recorder | null = null;
   let replay: HistoryReplay | null = null;
-  let result: { blob: Blob; url: string; saved: ClipInfo | null; error: string; kind: ShotKind; aspect: ClipAspect; seconds: number; name: string } | null = null;
+  /**
+   * The clip that was just made. `repo`, `repoId`: what it was saved as being of (no id: of a repo that was not public all
+   * the while, or nobody can say of which, and that stays so). `url`: where the page plays it from, while it may.
+   * `since`: publicSince of its repo when it was filmed, for as long as the server has not answered what it saved.
+   * `held`: by that answer it may not be seen now, and there was no other list of the repos since. `checking`: the server
+   * has not said yet whether its repo was public all the while. What this page heard of that can be late.
+   */
+  let result: { blob: Blob; repo: string; repoId: string; since: number; checking: boolean; held: boolean; url: string; saved: ClipInfo | null; error: string; kind: ShotKind; aspect: ClipAspect; seconds: number; name: string } | null = null;
   let hidePrivateMode = false;
   const mime = pickMime();
 
   const siteOf = (name: string) => d.sites().find((s) => s.repo.name === name);
-  const nearest = () => {
+  const nearest = (sites = d.sites()) => {
     const p = d.player();
     let best: Site | undefined, bd = Infinity;
-    for (const s of d.sites()) { const k = Math.hypot(s.door.x - p.x, s.door.z - p.z); if (k < bd) { bd = k; best = s; } }
+    for (const s of sites) { const k = Math.hypot(s.door.x - p.x, s.door.z - p.z); if (k < bd) { bd = k; best = s; } }
     return best;
   };
+  /** The buildings that a clip can be recorded of now. While private repos are hidden: the ones of repos that are known to be public, whatever else is still in the city. */
+  const choices = () => d.sites().filter((s) => mayShowClip(s.repo));
+  /** The one that was chosen, for as long as it is one of those. No other one takes its place by itself. */
+  const chosen = (sites = choices()) => sites.find(({ repo }) => repo.name === state.repo && (repo.id ?? '') === state.id);
+  function choose(site?: Site) { state.repo = site?.repo.name ?? ''; state.id = site?.repo.id ?? ''; state.hideName = false; }
+  /** Which ones the sheet has, as it was last drawn. */
+  let offered = '';
+  const listOf = (sites: Site[]) => JSON.stringify(sites.map(({ repo }) => [repo.name, repo.id]));
+
+  /** The clip that was made may not be seen now: private repos are hidden, and it is not known to be of a public one. */
+  const masked = () => {
+    if (!result || !projects.hidden) return false;
+    const repo = { id: result.repoId, name: result.repo };
+    // Until it is known what was saved: a repo that was not public for a moment may have been saved as unknown.
+    return result.checking || result.held || !mayShowClip(repo) || (!result.saved && !result.error && publicSince(repo) !== result.since);
+  };
+  /** Whether it was, when the sheet was last drawn. */
+  let covered = false;
+  /** The clip plays nowhere any more, also not in a window of its own, and its address leads nowhere. */
+  function unload() {
+    const video = el.querySelector('video');
+    if (video) { video.pause(); video.removeAttribute('src'); video.load(); }
+    if (result?.url) { URL.revokeObjectURL(result.url); result.url = ''; }
+  }
+  /** What is said of where the clip is kept. The folder, and what went wrong with it, can have a private name in them. */
+  function keptNote() {
+    const { saved, error } = result!;
+    if (saved) return saved.path && !projects.hidden ? `Saved to <code>${esc(saved.path)}</code>` : 'Saved on this computer.';
+    return error ? `Couldn't keep a copy on this computer${projects.hidden ? '' : ` (${esc(error)})`}. Download it instead.` : 'Saving…';
+  }
+  /**
+   * Hidden or shown again, here or in another window, or the server has another list of your repos: the open sheet follows
+   * at once. (Other news does not start the clip over.)
+   */
+  function follow() {
+    if (sheet === 'working' || masked() !== covered || (sheet === 'setup' && listOf(choices()) !== offered)) { draw(); return; }
+    const note = sheet === 'result' && !covered ? el.querySelector('[data-kept]') : null;
+    if (note) note.innerHTML = keptNote();
+  }
+  projects.on(follow);
+  onPublicRepos(() => { if (result) result.held = false; follow(); });
 
   // ---- the sheet ----
   function draw() {
+    covered = masked();
+    if (covered) unload();
     el.classList.toggle('hidden', sheet === 'closed' || filming);
     document.body.classList.toggle('clip-sheet', sheet !== 'closed' && !filming);
     if (sheet === 'closed') { el.innerHTML = ''; return; }
-    const site = siteOf(state.repo), r = site?.repo;
     const seg = (name: string, opts: { id: string; label: string }[], on: string) =>
       `<div class="ow-clip-seg" role="radiogroup" data-seg="${name}">${opts.map((o) => `<button role="radio" aria-checked="${o.id === on}" data-v="${esc(o.id)}">${esc(o.label)}</button>`).join('')}</div>`;
     const head = (title: string) => `<div class="ow-clip-head"><h4>${title}</h4><button class="ow-clip-x" data-close title="Close (Esc)" aria-label="Close">✕</button></div>`;
-    if (sheet === 'result' && result) {
+    if (sheet === 'result' && result && covered) {
+      el.innerHTML = `${head('Your Clip')}<p class="ow-clip-note">${result.saved ? 'Saved on this computer.' : result.error ? "Couldn't keep a copy on this computer. Leave this open to download it later." : 'Saving…'}
+        ${projects.unsure || result.checking ? 'OpenWorld is checking whether it may be shown.' : 'It is not shown while private projects are hidden.'}</p>`;
+    } else if (sheet === 'result' && result) {
+      result.url ||= URL.createObjectURL(result.blob);
       const tall = result.aspect === '9:16';
       el.innerHTML = `${head('Your Clip')}
         <video class="ow-clip-video${tall ? ' tall' : ''}" src="${result.url}" controls loop muted autoplay playsinline></video>
-        <p class="ow-clip-note">${result.saved ? `Saved to <code>${esc(result.saved.path)}</code>` : result.error ? `Couldn't keep a copy on this computer (${esc(result.error)}). Download it instead.` : 'Saving…'}</p>
+        <p class="ow-clip-note" data-kept>${keptNote()}</p>
         <div class="ow-clip-acts"><button class="ow-clip-btn" data-download>Download</button><button class="ow-clip-btn ghost" data-again>Record another</button></div>`;
     } else if (sheet === 'working') {
-      el.innerHTML = `${head('Record A Clip')}<p class="ow-clip-note">${esc(status)}</p>`;
+      el.innerHTML = `${head('Record A Clip')}<p class="ow-clip-note">${esc(status())}</p>`;
     } else {
-      const kind = KINDS.find((k) => k.id === state.kind)!;
+      const kind = KINDS.find((k) => k.id === state.kind)!, list = choices(), r = chosen(list)?.repo;
+      offered = listOf(list);
       const priv = r?.isPrivate
         ? `<div class="ow-clip-private"><p>This clip shows a private repo's name.</p>${hidePrivateMode
           ? '<p class="ow-clip-note">Hide private repos is on, so the name stays out of it.</p>'
@@ -251,17 +319,18 @@ export function installClipStudio(d: StudioDeps): ClipStudio {
           ${state.hideName || hidePrivateMode ? '<p class="ow-clip-note">The caption says "A private project", and the sign and logo come off the building while it films.</p>' : ''}</div>`
         : '';
       el.innerHTML = `${head('Record A Clip')}
-        <label class="ow-clip-label" for="ow-clip-repo">Building</label>
-        <select id="ow-clip-repo" class="ow-clip-select">${d.sites().map((s) => `<option value="${esc(s.repo.name)}"${s.repo.name === state.repo ? ' selected' : ''}>${esc(s.repo.name)}</option>`).join('')}</select>
+        ${list.length ? `<label class="ow-clip-label" for="ow-clip-repo">Building</label>
+        <select id="ow-clip-repo" class="ow-clip-select">${r ? '' : '<option value="" selected disabled>Choose a building</option>'}${list.map((s) => `<option value="${esc(s.repo.name)}"${s.repo === r ? ' selected' : ''}>${esc(s.repo.name)}</option>`).join('')}</select>`
+          : `<p class="ow-clip-note">${projects.unsure ? 'OpenWorld is checking which projects may be shown.' : projects.hidden ? 'None of these projects is known to be public, so there is nothing to record while private projects are hidden.' : 'There is no building to record.'}</p>`}
         <span class="ow-clip-label">Shot</span>${seg('kind', KINDS, state.kind)}
         <p class="ow-clip-note">${esc(kind.blurb)}</p>
         <span class="ow-clip-label">Shape</span>${seg('aspect', [{ id: '16:9', label: 'Wide 16:9' }, { id: '9:16', label: 'Tall 9:16' }], state.aspect)}
         ${priv}
         ${mime ? '' : '<p class="ow-clip-note">This browser can\'t record video. You can still watch the film.</p>'}
-        <div class="ow-clip-acts"><button class="ow-clip-btn" data-record ${mime && r ? '' : 'disabled'}>Record clip</button>${state.kind === 'history' ? '<button class="ow-clip-btn ghost" data-watch>Just watch</button>' : ''}</div>`;
+        <div class="ow-clip-acts"><button class="ow-clip-btn" data-record ${mime && r ? '' : 'disabled'}>Record clip</button>${state.kind === 'history' ? `<button class="ow-clip-btn ghost" data-watch${r ? '' : ' disabled'}>Just watch</button>` : ''}</div>`;
     }
     el.querySelector('[data-close]')?.addEventListener('click', () => close());
-    el.querySelector<HTMLSelectElement>('#ow-clip-repo')?.addEventListener('change', (e) => { state.repo = (e.target as HTMLSelectElement).value; state.hideName = false; draw(); });
+    el.querySelector<HTMLSelectElement>('#ow-clip-repo')?.addEventListener('change', (e) => { const { value } = e.target as HTMLSelectElement; choose(choices().find((s) => s.repo.name === value)); draw(); });
     el.querySelectorAll<HTMLElement>('[data-seg]').forEach((s) => s.querySelectorAll<HTMLButtonElement>('button').forEach((b) => b.addEventListener('click', () => {
       const v = b.dataset.v!;
       if (s.dataset.seg === 'kind') state.kind = v as ShotKind;
@@ -271,9 +340,9 @@ export function installClipStudio(d: StudioDeps): ClipStudio {
     })));
     el.querySelector('[data-record]')?.addEventListener('click', () => void film(true));
     el.querySelector('[data-watch]')?.addEventListener('click', () => void film(false));
-    el.querySelector('[data-again]')?.addEventListener('click', () => { dropResult(); sheet = 'setup'; draw(); });
+    el.querySelector('[data-again]')?.addEventListener('click', () => { dropResult(); setup(); });
     el.querySelector('[data-download]')?.addEventListener('click', () => {
-      if (!result) return;
+      if (!result || masked()) return;
       const a = document.createElement('a');
       a.href = result.url;
       a.download = `openworld-${result.name}-${result.kind}.${result.blob.type.includes('mp4') ? 'mp4' : 'webm'}`;
@@ -282,7 +351,7 @@ export function installClipStudio(d: StudioDeps): ClipStudio {
     });
   }
   function dropResult() {
-    if (result) URL.revokeObjectURL(result.url);
+    unload();
     result = null;
   }
   let job = 0;
@@ -298,11 +367,13 @@ export function installClipStudio(d: StudioDeps): ClipStudio {
     if (filming) return;
     if (d.engine.renderer.xr.isPresenting) { toast('Clips are recorded from the desktop view. Leave VR first.'); return; }
     if (!d.sites().length) { toast(DEMO ? 'Record clips of your projects in the installed app.' : 'Connect GitHub first: clips are films of your own buildings.'); return; }
-    const site = (repo && siteOf(repo)) || (!repo && d.sitesHere() ? nearest() : undefined) || d.sites()[0];
+    // (One that was asked for and may not be shown now is not replaced by another: the sheet has none chosen then.)
+    const list = choices(), site = (repo && siteOf(repo)) || (!repo && d.sitesHere() ? nearest(list) : undefined) || list[0];
+    // One that is still being made ready gives way.
+    job++;
     dropResult();
-    state.repo = site.repo.name;
+    choose(site);
     if (kind) state.kind = kind;
-    state.hideName = false;
     sheet = 'setup';
     d.input.free();
     draw();
@@ -310,31 +381,53 @@ export function installClipStudio(d: StudioDeps): ClipStudio {
     api.me().then((me) => { hidePrivateMode = !!me.hidePrivate; if (sheet === 'setup') draw(); }).catch(() => {});
   }
 
+  /** Back to the choices from a clip. Where the building of that one is gone, the nearest one is chosen, for all to see. */
+  function setup() {
+    sheet = 'setup';
+    if (!chosen()) choose(nearest(choices()));
+    draw();
+  }
+
   // ---- filming ----
   async function film(record: boolean, only?: { repo: string }) {
     if (filming || sheet === 'working') return;
-    const site = siteOf(only?.repo ?? state.repo);
-    if (!site) return;
+    // (Asked again here: the sheet may be from before it was hidden.)
+    const site = only ? siteOf(only.repo) : chosen();
+    if (!site) { if (!only) draw(); return; }
     const kind: ShotKind = only ? 'history' : state.kind, aspect = state.aspect, repo = site.repo;
     const hide = repo.isPrivate && (state.hideName || hidePrivateMode);
-    const wait = (text: string) => { status = text; sheet = 'working'; draw(); };
+    // By the server's newest word, not by what the building was put up with.
+    const since = publicSince(repo);
+    const wait = (text: () => string) => { status = text; sheet = 'working'; draw(); };
     const mine = ++job;
+    // From here on the server follows the repo itself. (It is not asked about one that is not public here, or not to be named.)
+    const asked = record && since && !hide ? inTime(api.beginTake({ repo: repo.name, repoId: repo.id ?? '' })) : null;
     try {
       // Be at the building: the detailed city streams in around the player.
       const p = d.player();
       if (d.indoors() || !d.sitesHere() || Math.hypot(site.door.x - p.x, site.door.z - p.z) > 260) {
-        wait(`Going to ${repo.name}…`);
+        wait(() => (mayShowClip(repo) ? `Going to ${repo.name}…` : 'Going to the building…'));
         await d.travelTo(site);
         await new Promise((r) => setTimeout(r, 1200));
+        // Closed on the way, and there may be another one by now: this one says and does nothing more.
+        if (mine !== job) return;
         if (d.indoors() || !d.sitesHere()) throw new Error('could not get to the building');
       }
       let history: RepoHistory | null = null;
       if (kind === 'history') {
-        wait('Reading the history from GitHub…');
+        wait(() => 'Reading the history from GitHub…');
         history = await api.history(repo.name);
       }
       // Closed while we were getting ready: never mind.
       if (mine !== job) return;
+      // Not a frame before the server has the repo in view, or cannot say.
+      let take = '';
+      if (asked) {
+        wait(() => 'Getting ready…');
+        const begun = await asked;
+        if (mine !== job) return;
+        if (typeof begun?.take === 'string') ({ take } = begun);
+      }
       const parts = d.film.parts(repo.name);
       const target = filmTarget(site, parts);
       const frameAspect = record ? (aspect === '9:16' ? 9 / 16 : Math.min(16 / 9, d.engine.camera.aspect)) : d.engine.camera.aspect;
@@ -387,22 +480,53 @@ export function installClipStudio(d: StudioDeps): ClipStudio {
         if (!finished && record) toast('Recording stopped. Nothing was saved.', 3000);
         return;
       }
-      const name = hide ? 'project' : repo.name.replace(/[^\w.-]/g, '_');
-      result = { blob, url: URL.createObjectURL(blob), saved: null, error: '', kind, aspect, seconds, name };
+      // (Hidden while it was filmed: the file is not named after it.)
+      const unnamed = hide || !siteOf(repo.name);
+      const name = unnamed ? 'project' : repo.name.replace(/[^\w.-]/g, '_'), of = unnamed ? '' : repo.name;
+      // Which repo it is, whoever has its name later: only of one that was public from the first step to the last frame. That
+      // is so when nothing else was heard here, and the server, which hears of it first, says so as well.
+      if (unnamed || !since || publicSince(repo) !== since) take = '';
+      const kept: NonNullable<typeof result> = { blob, repo: of, repoId: take && repo.id ? repo.id : '', since, checking: !!take, held: false, url: '', saved: null, error: '', kind, aspect, seconds, name };
+      result = kept;
       sheet = 'result';
       draw();
-      const kept = result;
-      api.saveClip(blob, { repo: hide ? '' : repo.name, kind, aspect, seconds }).then(
-        (saved) => { kept.saved = saved; track('clip_saved', { kind, aspect, seconds, bytes: blob.size, type: blob.type.split(';')[0] }); },
-        (e: Error) => { kept.error = e.message; },
+      if (take) {
+        const was = await inTime(api.endTake(take));
+        kept.checking = false;
+        if (was?.public !== true) { kept.repoId = ''; take = ''; }
+        // (One that plays already is not started over.)
+        if (result === kept && sheet === 'result' && (covered || masked())) draw();
+      }
+      const hidden = projects.ifHidden();
+      api.saveClip(blob, { repo: of, repoId: kept.repoId, take, kind, aspect, seconds }).then(
+        (answer) => {
+          const saved: ClipInfo = { ...answer };
+          // What it was saved as counts from here on: with the server it is of no known repo for good, or only not to be seen now.
+          // (No proper answer does not say as what.)
+          if (saved.unclassified || typeof saved.name !== 'string') kept.repoId = '';
+          kept.held = !!saved.hidden;
+          kept.saved = saved;
+          track('clip_saved', { kind, aspect, seconds, bytes: blob.size, type: blob.type.split(';')[0] });
+          if (saved.hidden) hidden();
+        },
+        (e: Error) => {
+          // Nobody says what it was saved as, if it was.
+          if (publicSince({ id: kept.repoId, name: of }) !== since) kept.repoId = '';
+          kept.error = e.message;
+        },
       ).finally(() => { if (result === kept && sheet === 'result') draw(); });
     } catch (e) {
+      // It was closed meanwhile, or gave way: what went wrong with it does not matter to the sheet that is open now.
+      if (mine !== job) return;
       filming = false;
       document.body.classList.remove('cinema-mode');
       rec.classList.add('hidden');
-      toast(`Couldn't make the clip: ${esc((e as Error).message)}`);
-      sheet = only ? 'closed' : 'setup';
-      draw();
+      // While private projects are hidden: what went wrong may name one, or a folder, and so does the list of buildings for as
+      // long as this one is in there.
+      const may = mayShowClip(repo);
+      if (projects.hidden) toast("Couldn't make the clip."); else workToast(`Couldn't make the clip: ${esc((e as Error).message)}`);
+      sheet = only || (!may && siteOf(repo.name)) ? 'closed' : 'setup';
+      if (may || sheet === 'closed') draw(); else setup();
     }
   }
 
@@ -452,6 +576,10 @@ export function installClipStudio(d: StudioDeps): ClipStudio {
       void film(false, { repo: site.repo.name });
     },
     close,
+    recheck() {
+      // A film that plays goes on to its end. The list of buildings is drawn again without the ones that are gone.
+      if (sheet === 'setup' && !filming) draw();
+    },
   };
   clipEntry.studio = studio;
   return studio;

@@ -55,6 +55,9 @@ export class CityTimeline {
     for (const id of this.phaseByResident.keys()) if (!ids.has(id)) this.phaseByResident.delete(id);
   }
 
+  /** Forget the last few minutes: who was in them may no longer be shown. */
+  clear() { this.frames = []; this.events = []; this.phaseByResident.clear(); }
+
   sample(at: number): ResidentInfo[] {
     if (!this.frames.length) return [];
     let lo = 0, hi = this.frames.length;

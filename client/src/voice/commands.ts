@@ -1,6 +1,5 @@
-// What a spoken sentence means to the city. It knows the names it is handed (your projects, your chats) and
-// nothing else, so it can be tested without a city. A sentence it has no rule for is not a command: that one
-// goes to the Chairman as it was said.
+// What a spoken sentence means to the city. It knows the names it is handed (your projects, your agents) and
+// nothing else, so it can be tested without a city. A sentence it has no rule for is not a command.
 
 export type Intent =
   | { do: 'view'; to: 'map' | 'street' }
@@ -10,14 +9,15 @@ export type Intent =
   | { do: 'outside' }
   | { do: 'time'; to: 'real' | 'morning' | 'midday' | 'evening' | 'night' }
   | { do: 'weather'; to: 'live' | 'clear' | 'cloudy' | 'rain' | 'storm' | 'snow' | 'fog' | 'dust' }
-  | { do: 'open'; what: 'settings' | 'chat' | 'inbox' | 'directory' | 'agents' | 'world' }
+  | { do: 'open'; what: 'settings' | 'activity' | 'directory' | 'agents' | 'world' }
   | { do: 'close' }
   | { do: 'look'; to: 'toy' | 'smooth' | 'animated' | 'pixel' }
   | { do: 'theme'; to: 'light' | 'dark' }
   | { do: 'sound'; to: 'mute' | 'unmute' | 'up' | 'down' }
   | { do: 'ride'; to: 'foot' | 'skate' | 'bike' | 'jeep' | 'plane' | 'kayak' | 'boat' | 'shuttle' }
-  | { do: 'watch'; chat: string }
-  | { do: 'ask'; project: string | null; text: string }
+  | { do: 'watch'; agent: string }
+  /** Words for an agent: they are not sent, the city shows the work they are about (null: all of it). */
+  | { do: 'ask'; project: string | null }
   | { do: 'quiet' }
   | { do: 'deaf' }
   | { do: 'help' };
@@ -25,7 +25,7 @@ export type Intent =
 export interface Known {
   /** Project names, as their buildings are called. */
   projects: string[];
-  chats: { id: string; title: string }[];
+  agents: { id: string; title: string }[];
   /** The name the Chairman was given, when he has one: he answers to it as he does to his title. */
   chair?: string;
 }
@@ -150,11 +150,11 @@ const RULES: Rule[] = [
 
   // Windows.
   [/^(?:open|show|go to)?\s*(?:me )?(?:the )?(?:settings|preferences|options)$/, () => ({ do: 'open', what: 'settings' })],
-  [/^(?:open|show)\s+(?:me )?(?:the |my )?(?:chat window|chats|chat|conversations|conversation)$/, () => ({ do: 'open', what: 'chat' })],
-  [/^(?:(?:open|show|check)\s+)?(?:me )?(?:the |my )?inbox$/, () => ({ do: 'open', what: 'inbox' })],
+  [/^(?:open|show)\s+(?:me )?(?:the |my )?(?:activity|work|sessions|session list|chat window|chats|chat|conversations|conversation)$/, () => ({ do: 'open', what: 'activity' })],
+  [/^(?:(?:open|show|check)\s+)?(?:me )?(?:the |my )?inbox$/, () => ({ do: 'open', what: 'activity' })],
   [/^(?:open|show)\s+(?:me )?(?:the |my )?(?:directory|project list|list of projects|projects)$/, () => ({ do: 'open', what: 'directory' })],
   [/^(?:open|show|list)\s+(?:me )?(?:the |my |all the |all my |all )?(?:agents|residents|team|crew|bots|workforce)$/, () => ({ do: 'open', what: 'agents' })],
-  [/^(?:close|hide|dismiss)(?: (?:it|that|this|everything|the (?:window|panel|chat|settings|inbox|directory|map|menu)))?$/, () => ({ do: 'close' })],
+  [/^(?:close|hide|dismiss)(?: (?:it|that|this|everything|the (?:window|panel|activity|chat|settings|inbox|directory|map|menu)))?$/, () => ({ do: 'close' })],
 
   // How it looks and sounds.
   [new RegExp(`^(?:switch to|use|make it|set (?:the )?look to|change (?:the )?look to|go)?\\s*(?:the )?(${any(LOOK)})(?: look| mode| style| view| graphics| city)?$`), (m) => ({ do: 'look', to: LOOK[m[1]] })],
@@ -187,14 +187,14 @@ export function understand(said: string, known: Known): Understood {
 
   // "Ask the Chairman …" is for him, whatever follows.
   const toChair = text.match(/^(?:ask|tell)\s+(?:the\s+)?chairman\b[,:]?\s+(?:to\s+)?(\S.*)$/i);
-  if (toChair) return { intent: { do: 'ask', project: null, text: capital(toChair[1].trim()) }, addressed: true, text: capital(toChair[1].trim()) };
+  if (toChair) return { intent: { do: 'ask', project: null }, addressed: true, text: capital(toChair[1].trim()) };
 
-  // "Ask Storefront to …", "In Storefront, …": a new chat in that project, in your words.
+  // "Ask Storefront to …", "In Storefront, …": about the work in that project.
   const toProject = text.match(/^(?:ask|tell|have|get)\s+(?:the\s+)?(.+?)\s+(?:(?:project|team|agents?|building)\s+)?to\s+(.+)$/i)
     ?? text.match(/^(?:(?:start |open |create )?(?:a )?new chat (?:in|for|on)|in)\s+(?:the\s+)?(.+?)(?:\s+project)?\s*[,:]\s*(.+)$/i);
   if (toProject) {
     const project = nameOf(toProject[1], known.projects, (p) => p);
-    if (project) return done({ do: 'ask', project, text: capital(toProject[2].trim()) });
+    if (project) return done({ do: 'ask', project });
   }
 
   let p = plain(text);
@@ -205,11 +205,11 @@ export function understand(said: string, known: Known): Understood {
     if (m) { const intent = make(m); if (intent) return done(intent); }
   }
 
-  // Names: a chat to stand next to, a project to go to.
+  // Names: an agent to follow, a project to go to.
   const watch = p.match(/^(?:watch|follow|check on|look at|find)\s+(?:the )?(.+?)(?: chat| agent)?$/);
   if (watch) {
-    const chat = nameOf(watch[1], known.chats, (c) => c.title);
-    if (chat) return done({ do: 'watch', chat: chat.id });
+    const agent = nameOf(watch[1], known.agents, (c) => c.title);
+    if (agent) return done({ do: 'watch', agent: agent.id });
     const project = nameOf(watch[1], known.projects, (n) => n);
     if (project) return done({ do: 'go', project, inside: false });
   }
@@ -222,8 +222,8 @@ export function understand(said: string, known: Known): Understood {
   if (go) {
     const project = nameOf(go[1], known.projects, (n) => n);
     if (project) return done({ do: 'go', project, inside: false });
-    const chat = nameOf(go[1], known.chats, (c) => c.title);
-    if (chat) return done({ do: 'watch', chat: chat.id });
+    const agent = nameOf(go[1], known.agents, (c) => c.title);
+    if (agent) return done({ do: 'watch', agent: agent.id });
   }
   return done(null);
 }

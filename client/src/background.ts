@@ -1,5 +1,5 @@
 // OpenWorld is made to stay open while you work on something else. While it is not the window in front,
-// the tab's title says what is going on (replies waiting, then who is at work) and a reply that lands can
+// the tab's title says what is going on (who needs you, then who is at work), and an agent that finishes or stops to ask can
 // raise a desktop notification (a choice, in Settings). main.ts also draws the city at a lower frame rate then.
 import { prefs, setPref } from './prefs.ts';
 
@@ -10,12 +10,12 @@ export function away() {
   return document.hidden || !document.hasFocus();
 }
 
-/** What the tab says: replies waiting first, then how many are at work. Nothing going on: the plain name. */
-export function setTabTitle(working: number, replies: number, from: string | null) {
+/** What the tab says: how many need you first, then how many are at work. Nothing going on: the plain name. */
+export function setTabTitle(working: number, waiting: number) {
   const parts: string[] = [];
-  if (replies) parts.push(replies === 1 && from ? `Reply: ${from}` : `${replies} new replies`);
+  if (waiting) parts.push(waiting === 1 ? '1 needs you' : `${waiting} need you`);
   if (working) parts.push(`${working} working`);
-  const next = parts.length ? `${replies ? `(${replies}) ` : ''}${parts.join(' · ')} · OpenWorld` : TITLE;
+  const next = parts.length ? `${waiting ? `(${waiting}) ` : ''}${parts.join(' · ')} · OpenWorld` : TITLE;
   if (document.title !== next) document.title = next;
 }
 
@@ -37,11 +37,17 @@ export async function setNotify(on: boolean): Promise<string | null> {
   return null;
 }
 
+const notes = new Set<Notification>();
+/** Take back what was raised: private projects are hidden now, and a notification names one. */
+export function closeNotes() { for (const note of notes) note.close(); notes.clear(); }
+
 /** A desktop notification, only while OpenWorld is in the background. Clicking it brings the window forward. */
 export function notify(title: string, body: string, tag: string, onOpen: () => void) {
   if (!prefs.notify || !away() || !canNotify() || Notification.permission !== 'granted') return false;
   try {
     const note = new Notification(title, { body, tag });
+    notes.add(note);
+    note.onclose = () => { notes.delete(note); };
     note.onclick = () => { window.focus(); note.close(); onOpen(); };
     return true;
   } catch {

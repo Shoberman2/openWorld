@@ -4,14 +4,14 @@ OpenWorld is MIT licensed and built to be changed. This page is the short way in
 
 ## Run It With Scripted Agents
 
-You need no AI key to work on the city. Scripted chat replies make agents commute and work like real ones:
+You need no AI key to work on the city. The web demo plays sample agents that commute and work like real ones:
 
 ```bash
 npm install
-OPENWORLD_FAKE_CHAT=1 npm run dev     # http://localhost:5317
+npm run demo     # http://localhost:4400
 ```
 
-Send any message from the chat bar and an agent walks out of its apartment and heads for the project's building. Put `slow 60` in the message to keep it at the desk for about a minute, long enough to watch the commute and the office lights. Add `OPENWORLD_HOME=/tmp/ow-play` to keep your experiments out of your real `~/.openworld`.
+Choose **Follow an agent** and one walks out of its apartment and heads for its project's building. The samples, their steps and how long they work are in `client/src/work/demoFeed.ts`. To see your own sessions, run `npm run dev`. Add `OPENWORLD_HOME=/tmp/ow-play` to keep your experiments out of your real `~/.openworld`.
 
 A few URL switches help while you work:
 
@@ -40,7 +40,7 @@ Nothing here is a stable API. It is there so you can find out how a part behaves
 
 ## Draw A Character
 
-Every agent is a small character built in code, in `client/src/city/bot.ts`: one smooth body with a face drawn on it, the mark of the company whose model it runs on the belly and the back, and an antenna light that says what the work is doing. Each company's models share one character. `botAccent(provider, model)` picks the family's map color, `botFamily(color)` names the family (`claude`, `openai`, `gemini`, `grok`, `local`, `other`), and the `SUIT` table gives each family its body, limbs, hands, feet and eyes. The marks and their tile colors live in `client/src/city/brand.ts` (`BRANDS`), which also draws the small app icons on tags and in the chat.
+Every agent is a small character built in code, in `client/src/city/bot.ts`: one smooth body with a face drawn on it, the mark of the company whose model it runs on the belly and the back, and an antenna light that says what the work is doing. Each company's models share one character. `botAccent(provider, model)` picks the family's map color, `botFamily(color)` names the family (`claude`, `openai`, `gemini`, `grok`, `local`, `other`), and the `SUIT` table gives each family its body, limbs, hands, feet and eyes. The marks and their tile colors live in `client/src/city/brand.ts` (`BRANDS`), which also draws the small app icons on tags and in Activity.
 
 To add a family, give it a color in `botAccent`, a row in `SUIT` and an entry in `BRANDS`. A company's mark may be used for one thing only: to say whose model an agent runs on. Use the company's own drawing unchanged, in its own colors, and say where it came from in the pull request.
 
@@ -73,19 +73,19 @@ To add one:
 
 1. In `client/src/post/pixel.ts`, write your look as a function in the fragment shader next to `toy()`, add a uniform that turns it on, and teach the `mode` setter your look's name.
 2. Add the name to `Look` and `passMode` in `client/src/engine.ts`, and to `look` in `client/src/prefs.ts`.
-3. Give it a button and a line of description in the Look row of `client/src/ui/settings.ts`, and a label in `LOOKS` in `client/src/chat/dock.ts` (the chat window's Customize page).
+3. Give it a button and a line of description in the Look row of `client/src/ui/settings.ts`.
 
 Tune it live before you write anything down: the uniforms are on `__ow.engine.pixel.uniforms`, so `uBlur`, `uVibe`, `uCel` and `uInk` can be changed from the console while the city runs. The toy look's blur follows the map camera through `focus()` in the same file.
 
-## Change The Chat Window
+## Change Activity
 
-The chat bar and window are plain TypeScript and CSS, no framework: `client/src/chat/dock.ts` and `dock.css`. The window's colors are tokens at the top of `dock.css` (`--c-bg`, `--c-ink`, `--glass`, `--blur`), with the dark set and the three see-through levels right under them. Change a token and the whole window follows.
+The Activity window is plain TypeScript and CSS, no framework: `client/src/work/panel.ts` and `work.css`. Its colors are tokens at the top of `work.css`, with the dark set right under them. What may be said about a session, and which links lead back to one, is in `shared/work.ts`. Keep both lists closed: a new app gets a link only when it is known to open exactly that session.
 
 ## Good First Changes
 
 - A new starting city, with a landmark or two.
 - A look of your own: night neon, blueprint, paper cutout.
 - A new store interior in `client/src/rooms/stores.ts`.
-- A chat provider adapter in `server/providers/`.
+- A provider adapter in `server/providers/`.
 
 Open a pull request with a screenshot. Art must be your own or under a license that allows sharing. Real brand logos stay out, except an AI company's mark on its own agents (see the ground rules in [CONTRIBUTING.md](../CONTRIBUTING.md)).

@@ -3,7 +3,8 @@
 // apartment — living room, bedroom, kitchen, a desk whose monitor shows your morning briefing — and the
 // windows show the real city, captured live from that height with a cube camera.
 import * as THREE from 'three';
-import type { AgentInfo, Briefing } from '../../shared/types.ts';
+import type { Briefing } from '../../shared/types.ts';
+import type { WorkItem } from './work/items.ts';
 import { drawBriefingMonitor } from './ui/briefing.ts';
 import type { EarthApi } from './earth/index.ts';
 import type { BuildingHit, Chunk } from './earth/chunks.ts';
@@ -228,8 +229,8 @@ export interface HomeOpts {
   floor: number;
   /** The tower's north face at ground level: where the windows are, and which way they look. */
   view: { x: number; z: number; y: number; out: THREE.Vector3 };
-  agents(): AgentInfo[];
-  openAgents(): void;
+  /** Who is at work, for the desk monitor until the briefing loads. */
+  work(): WorkItem[];
   /** The morning briefing, for the desk monitor (null until it loads). */
   briefing(): Briefing | null;
   /** Sit down at the desk: the briefing panel. */
@@ -627,7 +628,7 @@ export function buildHomeInterior(o: HomeOpts): GenericInterior & { refreshView(
   function drawMonitor() {
     const h = Math.floor(o.dayNight.hour), m = Math.floor((o.dayNight.hour - h) * 60);
     const clock = `${((h + 11) % 12) + 1}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'} · Central Park South`;
-    drawBriefingMonitor(monC.getContext('2d')!, o.briefing(), clock, o.agents());
+    drawBriefingMonitor(monC.getContext('2d')!, o.briefing(), clock, o.work());
     monT.needsUpdate = true;
   }
   drawMonitor();
@@ -648,7 +649,7 @@ export function buildHomeInterior(o: HomeOpts): GenericInterior & { refreshView(
     { id: 'home:door', position: new THREE.Vector3(doorX, 0, z1 - 0.9), radius: 1.6, label: 'Take the lift down', sub: 'Out to Central Park South', action: () => api.onExit?.('door', 0) },
     { id: 'home:sofa', position: new THREE.Vector3(sofaX, 0, sofaZ - 0.9), radius: 1.6, label: 'Sit on the sofa', sub: 'Watch the park (time-lapse)', action: () => sitAt(new THREE.Vector3(sofaX, 0.47, sofaZ - 0.1), Math.PI, null) },
     { id: 'home:bed', position: new THREE.Vector3(bed.x + 1.5, 0, bed.z), radius: 1.6, label: 'Go to sleep', sub: 'Until morning', action: () => sitAt(new THREE.Vector3(bed.x + 0.6, 0.62, bed.z), Math.PI / 2, 7.5) },
-    { id: 'home:desk', position: new THREE.Vector3(desk.x, 0, desk.z - 1.3), radius: 1.5, label: 'Read your briefing', sub: 'What your agents did while you were away', action: () => o.openBriefing() },
+    { id: 'home:desk', position: new THREE.Vector3(desk.x, 0, desk.z - 1.3), radius: 1.5, label: 'Read your briefing', sub: 'Pull requests, builds and agents while you were away', action: () => o.openBriefing() },
     { id: 'home:window', position: new THREE.Vector3(5.2, 0, z0 + 0.9), radius: 1.4, label: 'Open the window', sub: `Jump out from floor ${o.floor} (thrusters ready)`, action: () => api.onExit?.('window', o.floor) },
   ];
 
@@ -672,6 +673,7 @@ export function buildHomeInterior(o: HomeOpts): GenericInterior & { refreshView(
     onExit: null, onInteractionsChanged: null,
     interactions: () => inter,
     refreshView,
+    redraw: drawMonitor,
     update(dt, p) {
       playerRef = p;
       // The game only runs the clock outdoors; at home it keeps going (the sofa and bed time-lapse), centered on the apartment.

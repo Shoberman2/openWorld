@@ -2,27 +2,53 @@
 // kept fresh from the server's pulse feed. The city and the interiors draw from it.
 import type { RepoPulse } from '../../shared/types.ts';
 import { onLive, pulse as pulseApi } from './api.ts';
+import { projects } from './work/projects.ts';
+import { mayShow } from './work/publicRepos.ts';
 
 type Listener = (next: RepoPulse, prev: RepoPulse | undefined) => void;
+
+/** Without what is counted of this computer's own runs. */
+const withoutRuns = (p: RepoPulse): RepoPulse => ({ ...p, activeAgents: 0, needsYou: p.openPrs.filter((pr) => pr.isAgent).length });
 
 class PulseStore {
   private map = new Map<string, RepoPulse>();
   private listeners = new Set<Listener>();
   private started = false;
+  /** Counts how often what is known went out of date at once: a list asked for before that is not taken in. */
+  private turn = 0;
 
   /** Load once and follow the live feed. Safe to call more than once. */
   start() {
     if (this.started) return;
     this.started = true;
     onLive((msg) => { if (msg.type === 'pulse:update') this.set(msg.pulse); });
-    pulseApi.all().then((list) => list.forEach((p) => this.set(p))).catch(() => {});
+    this.load();
+  }
+  /** Ask for all of it again. Not while nobody can say what is hidden: it is asked for when that is known. */
+  load() {
+    if (projects.hidden && projects.unsure) return;
+    // One that was asked for in another turn has too much in it, or too little.
+    const { turn } = this, asked = projects.turn;
+    pulseApi.all().then((list) => { if (turn === this.turn && asked === projects.turn) list.forEach((p) => this.set(p)); }).catch(() => {});
+  }
+  /** Private repos were hidden, or may have been: what is not in `shown` goes now, and so does what is counted of this computer's own runs. */
+  forget(shown: (repo: string) => boolean) {
+    this.turn++;
+    for (const p of this.all()) {
+      const next = withoutRuns(p);
+      if (shown(p.repo)) this.map.set(p.repo, next); else this.map.delete(p.repo);
+      // (Whoever draws one asks for it here, and finds what is left of it.)
+      for (const fn of this.listeners) fn(next, undefined);
+    }
   }
 
   get(repo: string) { return this.map.get(repo); }
   all() { return [...this.map.values()]; }
 
-  set(p: RepoPulse) {
-    const prev = this.map.get(p.repo);
+  /** Everything that comes in goes through here. News of a repo that may not be shown now is not kept for later either: it is asked for again then. */
+  set(sent: RepoPulse) {
+    if (!mayShow(sent.repo)) return;
+    const prev = this.map.get(sent.repo), p = projects.hidden ? withoutRuns(sent) : sent;
     this.map.set(p.repo, p);
     for (const fn of this.listeners) fn(p, prev);
   }

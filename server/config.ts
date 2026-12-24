@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync, existsSync, appendFileSync, chm
 import { commandLine } from './windows.ts';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { execFile, spawn, type SpawnOptions } from 'node:child_process';
+import { execFile } from 'node:child_process';
 
 export const HOME = process.env.OPENWORLD_HOME || join(homedir(), '.openworld');
 export const PATHS = {
@@ -16,13 +16,11 @@ export const PATHS = {
   agents: join(HOME, 'agents.json'),
 };
 
-// Private to you: it holds your agents' work, chats and (in config.json) keys.
+// Private to you: it holds what earlier versions saved (agent runs, chats) and, in config.json, keys.
 mkdirSync(PATHS.home, { recursive: true, mode: 0o700 });
 for (const dir of [PATHS.cache, PATHS.logos, PATHS.workspaces, PATHS.boardroom]) {
   mkdirSync(dir, { recursive: true });
 }
-
-export const MODEL = process.env.OPENWORLD_MODEL || 'sonnet';
 
 export interface Config {
   token?: string;
@@ -109,9 +107,4 @@ export async function hasClaude(): Promise<boolean> {
     claudeAvailable = false;
   }
   return claudeAvailable;
-}
-
-export function spawnProc(cmd: string, args: string[], opts: SpawnOptions) {
-  const line = commandLine(cmd, args);
-  return spawn(line.bin, line.args, { ...opts, windowsHide: true, env: { ...process.env, ...(opts.env || {}) } });
 }

@@ -1,4 +1,4 @@
-// The team relay: a tiny WebSocket server that passes presence and chat between the local servers of
+// The team relay: a tiny WebSocket server that passes presence between the local servers of
 // people on the same team. It never sees a GitHub token, an AI key, an agent or a file: only the few
 // message kinds in protocol.ts, each clipped before it is passed on. A team is a room keyed by a long
 // random code; without the code you get nothing. Runs standalone (`npm run team-relay`, see
@@ -6,7 +6,7 @@
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import { WebSocketServer, WebSocket } from 'ws';
 import {
-  Bucket, LIMITS, PROTOCOL, cleanInfo, cleanName, cleanPing, cleanPose, roomKey, text, validCode, validId,
+  Bucket, LIMITS, PROTOCOL, cleanInfo, cleanName, cleanPing, cleanPose, roomKey, validCode, validId,
   type FromRelay, type WireInfo, type WirePose,
 } from './protocol.ts';
 
@@ -38,7 +38,7 @@ interface Peer {
   pose?: WirePose;
   info?: WireInfo;
   last: number;
-  all: Bucket; poses: Bucket; infos: Bucket; chats: Bucket; emotes: Bucket; pings: Bucket;
+  all: Bucket; poses: Bucket; infos: Bucket; emotes: Bucket; pings: Bucket;
   strikes: number;
 }
 
@@ -94,7 +94,7 @@ export function startRelay(opts: RelayOptions): Promise<Relay> {
     perIp.set(ip, (perIp.get(ip) ?? 0) + 1);
     const p: Peer = {
       ws, ip, id: '', name: '', room: null, last: Date.now(), strikes: 0,
-      all: new Bucket(40, 80), poses: new Bucket(15, 30), infos: new Bucket(1, 6), chats: new Bucket(0.5, 5), emotes: new Bucket(0.5, 4), pings: new Bucket(0.1, 3),
+      all: new Bucket(40, 80), poses: new Bucket(15, 30), infos: new Bucket(1, 6), emotes: new Bucket(0.5, 4), pings: new Bucket(0.1, 3),
     };
     peers.add(p);
     // The code has to come first, and soon.
@@ -154,12 +154,6 @@ export function startRelay(opts: RelayOptions): Promise<Relay> {
           if (!info) return;
           p.info = info; p.name = info.name;
           others(p, { t: 'info', id: p.id, i: info });
-          return;
-        }
-        case 'chat': {
-          if (!p.chats.take()) return;
-          const body = text(m.text, LIMITS.chat);
-          if (body) others(p, { t: 'chat', id: p.id, name: p.name, text: body, ts: Date.now() }, true);
           return;
         }
         case 'emote':

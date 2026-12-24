@@ -1,5 +1,7 @@
 // The streaming Earth: start anywhere, walk or fly anywhere, the world loads around you from
 // OpenMapTiles vector tiles, terrain tiles and satellite imagery. Your projects live at home.
+import { DEMO } from '../demo.ts';
+import { isDefaultCity } from '../../../shared/defaultCity.ts';
 import * as THREE from 'three';
 import type { GeoPlace, Repo } from '../../../shared/types.ts';
 import { Colliders } from '../player.ts';
@@ -12,6 +14,7 @@ import { Chunks, type BuildingHit } from './chunks.ts';
 import { LandmarkLayer } from './landmarks/index.ts';
 import { FarTerrain } from './far.ts';
 import { EarthTraffic, EarthPedestrians, EarthShips } from './traffic.ts';
+import { ProjectSites } from './projectSites.ts';
 import { buildEarthRepo, chooseEarthSites, type EarthSite, type HostFp } from './sites.ts';
 import { updateWater } from './style.ts';
 import { OceanWaves } from './ocean.ts';
@@ -48,7 +51,9 @@ export interface EarthApi {
   teleport(lat: number, lon: number, say?: (m: string) => void): Promise<THREE.Vector3>;
   heightAt(x: number, z: number): number;
   /** Give newly seen projects a free building near home without moving existing projects. */
-  addProjectSites(repos: Repo[]): Promise<EarthSite[]>;
+  addProjectSites(repos: Repo[], wanted?: (repo: Repo) => boolean): Promise<EarthSite[]>;
+  /** Take their names, signs and doors off the buildings again. `keep`: only for now, so that each comes back where it was. */
+  removeProjectSites(names: Set<string>, keep?: boolean): void;
   roadNetwork(): RoadNet;
   /** The cars on the road: what the agents' own cars and taxis give way to, and are given way by. */
   traffic: EarthTraffic;
@@ -106,7 +111,7 @@ export async function buildEarthPlace(place: GeoPlace, repos: Repo[], say: (m: s
   const home: LatLon = { lat: place.lat, lon: place.lon };
   let country = place.countryCode || '';
   let frame = new GeoFrame(home.lat, home.lon);
-  say(`Finding ${place.name} on the map…`);
+  if (!isDefaultCity(place)) say(`Finding ${place.name} on the map…`);
   let e0 = await pool.elev(frame.mx0, frame.my0).catch(() => 0);
   const colliders = new Colliders(32);
   const root = new THREE.Group();
@@ -130,10 +135,15 @@ export async function buildEarthPlace(place: GeoPlace, repos: Repo[], say: (m: s
     return h ?? lastGround;
   };
 
-  say(`Streaming ${place.name} from OpenStreetMap…`);
+  // The Default City is made here, not taken from a map.
+  const bringing = isDefaultCity(place) ? `Building ${place.name}` : `Streaming ${place.name} from OpenStreetMap`;
+  say(`${bringing}…`);
   const t0 = performance.now();
   chunks.keepCpu = true;
-  await chunks.loadAround(0, 0, HOME_R, (d, t) => say(`Streaming ${place.name}: map tiles ${d}/${t}…`));
+  await chunks.loadAround(0, 0, HOME_R, (d, t) => say(`${bringing}: ${d} of ${t}…`));
+  // Not one piece of the city arrived. A visitor to the web demo gets a way to try again, not an empty field.
+  // (In the app Activity still works over it, and the map keeps trying.)
+  if (DEMO && !chunks.chunks.size) throw new Error('The map did not answer.');
   chunks.updateMask(frame.tileAt(14, 0, 0));
   console.info(`[earth] home tiles in ${Math.round(performance.now() - t0)} ms`);
 
@@ -185,7 +195,8 @@ export async function buildEarthPlace(place: GeoPlace, repos: Repo[], say: (m: s
   chunks.keepCpu = false;
   let apartmentHosts: EarthSite[] = [];
   const sitesGroup = new THREE.Group();
-  for (const g of await Promise.all(sites.map((s: EarthSite) => buildEarthRepo(s)))) sitesGroup.add(g);
+  const siteGroups = await Promise.all(sites.map((s: EarthSite) => buildEarthRepo(s)));
+  for (const g of siteGroups) sitesGroup.add(g);
   sitesGroup.traverse((obj) => { obj.matrixAutoUpdate = false; obj.updateMatrix(); });
   root.add(sitesGroup);
 
@@ -431,27 +442,24 @@ export async function buildEarthPlace(place: GeoPlace, repos: Repo[], say: (m: s
   let atHome = true;
   /** While dropping in somewhere, don't stream around the player's old (now meaningless) position. */
   let teleporting = false;
+  const projectSites: ProjectSites<Repo, EarthSite, THREE.Group> = new ProjectSites<Repo, EarthSite, THREE.Group>(sites, {
+    choose(repos) {
+      collect();
+      const edges = [...chunks.net.drive, ...chunks.net.walk.filter((edge) => !edge.drive)];
+      return chooseEarthSites(repos, fps, edges, solid, wet, heightAt, HOME_R * 2.4, [...sites, ...projectSites.reserved, ...apartmentHosts]).sites;
+    },
+    build: buildEarthRepo,
+    here: () => (atHome ? frame : null),
+    show(group) { group.traverse((object) => { object.matrixAutoUpdate = false; object.updateMatrix(); }); sitesGroup.add(group); },
+    hide(group) { group.removeFromParent(); },
+  });
+  sites.forEach((site, i) => projectSites.adopt(site, siteGroups[i]));
   const earth: EarthApi = {
     frame, e0, home, atHome, country,
     onRebase: null,
     heightAt,
-    async addProjectSites(newRepos) {
-      if (!atHome || !newRepos.length) return [];
-      const origin = frame;
-      const available = newRepos.filter((repo) => !sites.some((site) => site.repo.name === repo.name));
-      if (!available.length) return [];
-      collect();
-      const edges = [...chunks.net.drive, ...chunks.net.walk.filter((edge) => !edge.drive)];
-      const additions = chooseEarthSites(available, fps, edges, solid, wet, heightAt, HOME_R * 2.4, [...sites, ...apartmentHosts]).sites;
-      const buildings = await Promise.all(additions.map(buildEarthRepo));
-      if (origin !== frame || !atHome) return [];
-      for (const group of buildings) {
-        group.traverse((object) => { object.matrixAutoUpdate = false; object.updateMatrix(); });
-        sitesGroup.add(group);
-      }
-      sites.push(...additions);
-      return additions;
-    },
+    addProjectSites: (newRepos, wanted) => projectSites.add(newRepos, wanted),
+    removeProjectSites: (names, keep) => projectSites.remove(names, keep),
     roadNetwork: () => chunks.net,
     traffic,
     apartmentSites() {

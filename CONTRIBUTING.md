@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for helping build OpenWorld. Bug reports, places that look wrong, new interiors, landmark models and provider adapters are all welcome.
+Thanks for helping build OpenWorld. Bug reports, places that look wrong, new interiors, landmark models and ways back to more apps are all welcome.
 
 ## Getting set up
 
@@ -11,7 +11,7 @@ cp .env.example .env   # optional
 npm run dev            # http://localhost:5317 (API on :4317)
 ```
 
-You don't need any AI key to work on the world itself: without one, the people in the buildings read from a script. To exercise agent runs without spending anything, start the server with `OPENWORLD_FAKE_AGENTS=1 OPENWORLD_DRY_PR=1`. `OPENWORLD_FAKE_CHAT=1` does the same for the chat bar: replies are scripted, and the agents still commute and work in the city.
+You need no AI key and no AI app to work on the world. `npm run demo` plays sample agents that commute and work in the city.
 
 ## Before you open a pull request
 
@@ -22,13 +22,14 @@ You don't need any AI key to work on the world itself: without one, the people i
 
 ## Ground rules
 
-- **Keys never reach the browser and never get logged.** Anything that touches `~/.openworld/config.json`, `server/providers/` or agent runs gets extra review.
+- **OpenWorld only shows work.** It starts, answers, approves and stops nothing, and has no chat. Work goes on in the app it was started in.
+- **Keys never reach the browser and never get logged.** Anything that touches `~/.openworld/config.json`, `server/providers/` or the reading of other apps' sessions gets extra review.
 - **Original art only.** Models, textures and characters must be your own work or under a license that allows redistribution (CC0, CC BY, MIT…). Say where they come from in the pull request. No logos or trademarks of real brands, with one exception: an agent wears the mark of the AI company whose model it runs on, unchanged and in the company's own colors, only to show whose model is working.
 - **Respect the map data licenses.** Map data is © OpenStreetMap contributors and must stay attributed.
 - **Be kind.** Assume good intent, review the code, not the person.
 
 ## Where things live
 
-See "How it's built" in [README.md](README.md). Good first areas: a new starting city or a new look for the city (both walked through in [docs/make-it-yours.md](docs/make-it-yours.md)), store interiors (`client/src/rooms/stores.ts`), landmarks (`client/src/earth/landmarks/`), and chat provider adapters (`server/providers/`).
+See "How it's built" in [README.md](README.md). Good first areas: a new starting city or a new look for the city (both walked through in [docs/make-it-yours.md](docs/make-it-yours.md)), store interiors (`client/src/rooms/stores.ts`), landmarks (`client/src/earth/landmarks/`), and the sessions of more apps (`server/local-sessions.ts`).
 
 By contributing you agree that your contributions are licensed under the MIT License in [LICENSE](LICENSE).

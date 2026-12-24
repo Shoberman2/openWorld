@@ -13,7 +13,7 @@ export interface Prefs {
   volume: number;
   /** Sound is off until it is turned on in Settings (the only place it can be): `muted` starts true. */
   muted: boolean;
-  /** The chat in the corner opens white; dark is a choice. */
+  /** The panels open white; dark is a choice. (Named after the chat that was once here, so that what you picked stays.) */
   chatTheme: 'light' | 'dark';
   /**
    * How the world is drawn. 'toy' is a bright model city, sharp where you look and soft around it; 'smooth'
@@ -23,7 +23,7 @@ export interface Prefs {
   look: 'toy' | 'smooth' | 'animated' | 'pixel';
   /** What a city opens on: the map of the whole city with your projects, or the street where you stand. */
   startView: 'map' | 'street';
-  /** A desktop notification when a reply lands while OpenWorld is in the background. Off until asked for. */
+  /** A desktop notification when an agent finishes or needs you while OpenWorld is in the background. Off until asked for. */
   notify: boolean;
   /** Follow work, the city's clock (a day in 24 minutes, starting from the time at the place), or the real time on your computer. */
   clock: 'work' | 'city' | 'real';

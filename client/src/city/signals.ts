@@ -9,7 +9,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import type { AgentInfo, RepoPulse } from '../../../shared/types.ts';
 import type { Site } from '../place.ts';
 import { esc } from '../interact.ts';
-import { toast } from '../ui/panel.ts';
+import { workToast } from '../ui/panel.ts';
 import { pulse, pulseSummary } from '../pulse.ts';
 import { officeLit, officesVersion } from './worklight.ts';
 
@@ -20,7 +20,7 @@ const CI_COLOR = {
   none: new THREE.Color(0, 0, 0),
 };
 
-const live = (a: AgentInfo) => a.status === 'preparing' || a.status === 'running' || a.status === 'needs_input';
+const live = (a: AgentInfo) => a.status === 'needs_input';
 
 function inRing(p: number[], x: number, z: number) {
   let inside = false;
@@ -176,6 +176,8 @@ interface SiteFx {
   stale: boolean | null;
   near: boolean;
   firstSight: boolean;
+  /** Its building was taken out of the city: what stands on the roof goes with it. */
+  gone?: boolean;
 }
 
 interface Spark { p: THREE.Vector3; v: THREE.Vector3; c: THREE.Color; life: number; max: number }
@@ -185,7 +187,8 @@ export interface CityPulseOptions {
   sites: Site[];
   scene: THREE.Scene;
   camera: THREE.Camera;
-  agents: () => Map<string, AgentInfo>;
+  /** The saved runs of earlier versions. */
+  agents: () => AgentInfo[];
   otherAgents?: () => Map<string, number>;
   /** Projects are only in the world at home (the HQs stay behind when you fly far away). */
   visible: () => boolean;
@@ -227,13 +230,15 @@ export function installCityPulse(o: CityPulseOptions) {
   const masts = new THREE.InstancedMesh(mastGeo, new THREE.MeshStandardMaterial({ color: 0x3a3e45, roughness: 0.5, metalness: 0.8 }), N);
   const lamps = new THREE.InstancedMesh(new THREE.SphereGeometry(0.45, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }), N);
   const haloPos = new Float32Array(N * 3), haloCol = new Float32Array(N * 3), haloSize = new Float32Array(N);
-  const m4 = new THREE.Matrix4();
+  const m4 = new THREE.Matrix4(), nowhere = new THREE.Matrix4().makeScale(0, 0, 0);
+  const standBeacon = (f: SiteFx) => {
+    const t = f.site.top;
+    masts.setMatrixAt(f.i, f.gone ? nowhere : m4.makeTranslation(t.x, t.y, t.z));
+    lamps.setMatrixAt(f.i, f.gone ? nowhere : m4.makeTranslation(t.x, t.y + 3.2, t.z));
+  };
   for (const f of fx) {
     const t = f.site.top;
-    m4.makeTranslation(t.x, t.y, t.z);
-    masts.setMatrixAt(f.i, m4);
-    m4.makeTranslation(t.x, t.y + 3.2, t.z);
-    lamps.setMatrixAt(f.i, m4);
+    standBeacon(f);
     lamps.setColorAt(f.i, CI_COLOR.none);
     haloPos.set([t.x, t.y + 3.2, t.z], f.i * 3);
     haloSize[f.i] = f.site.repo.tier === 'landmark' ? 16 : f.site.repo.tier === 'tower' ? 12 : 8;
@@ -467,14 +472,14 @@ export function installCityPulse(o: CityPulseOptions) {
   const byRepo = new Map(fx.map((f) => [f.site.repo.name, f]));
   const ciOf = new Map<string, RepoPulse['ci']>();
   let otherAgents = o.otherAgents?.();
-  const liveCount = (repo: string) => { let n = otherAgents?.get(repo) ?? 0; for (const a of o.agents().values()) if (a.repo === repo && live(a)) n++; return n; };
+  const liveCount = (repo: string) => { let n = otherAgents?.get(repo) ?? 0; for (const a of o.agents()) if (a.repo === repo && live(a)) n++; return n; };
   function apply(f: SiteFx) {
     const p = pulse.get(f.site.repo.name);
     const ci = p?.ci ?? 'none';
     ciOf.set(f.site.repo.name, ci);
     setBands(f, Math.max(p?.activeAgents ?? 0, liveCount(f.site.repo.name)));
     setStale(f, !!p?.stale);
-    cranes[f.i].want = cranes[f.i].ok && (p?.openPrs.length ?? 0) > 0;
+    cranes[f.i].want = !f.gone && cranes[f.i].ok && (p?.openPrs.length ?? 0) > 0;
   }
   pulse.onChange((next, prev) => {
     const f = byRepo.get(next.repo);
@@ -515,7 +520,7 @@ export function installCityPulse(o: CityPulseOptions) {
     if (!parts.length) return true;
     const ci = ciOf.get(f.site.repo.name);
     const dot = ci === 'failing' ? '<span style="color:#ff6b6b">●</span> ' : ci === 'passing' ? '<span style="color:#3ddc97">●</span> ' : '';
-    toast(`${dot}<b>${esc(f.site.repo.name)}</b> · ${parts.map(esc).join(' · ')}`, 6000);
+    workToast(`${dot}<b>${esc(f.site.repo.name)}</b> · ${parts.map(esc).join(' · ')}`, 6000);
     return true;
   }
 
@@ -539,7 +544,7 @@ export function installCityPulse(o: CityPulseOptions) {
       sparkMat.uniforms.scale.value = px;
       // Beacons: failing pulses fast, running breathes, passing holds steady.
       for (const f of fx) {
-        const ci = ciOf.get(f.site.repo.name) ?? 'none';
+        const ci = f.gone ? 'none' : ciOf.get(f.site.repo.name) ?? 'none';
         const k = ci === 'failing' ? 0.35 + 0.65 * Math.max(0, Math.sin(clock * 5 + f.i)) : ci === 'pending' ? 0.6 + 0.4 * Math.sin(clock * 2 + f.i) : 1;
         col.copy(CI_COLOR[ci]).multiplyScalar(k);
         lamps.setColorAt(f.i, ci === 'none' ? col.setRGB(0.08, 0.08, 0.09) : col);
@@ -555,8 +560,16 @@ export function installCityPulse(o: CityPulseOptions) {
       if (feedT < 0) {
         feedT = 0.5;
         otherAgents = o.otherAgents?.();
+        for (const f of fx) {
+          const gone = !o.sites.includes(f.site);
+          if (gone === !!f.gone) continue;
+          f.gone = gone;
+          standBeacon(f);
+          masts.instanceMatrix.needsUpdate = lamps.instanceMatrix.needsUpdate = true;
+          apply(f);
+        }
         let s = officesVersion() + JSON.stringify([...(otherAgents ?? [])]);
-        for (const a of o.agents().values()) if (live(a)) s += a.id;
+        for (const a of o.agents()) if (live(a)) s += a.id;
         if (s !== agentsSig) { agentsSig = s; fx.forEach(apply); }
         walkBy(player, agl);
         // A release in the last day goes up once when you first come close.

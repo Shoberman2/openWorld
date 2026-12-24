@@ -1,13 +1,13 @@
 // Settings first: a saved quality choice must reach the URL before the engine reads it.
 import './prefs.ts';
 import { prefs, setPref } from './prefs.ts';
-import { notify, setTabTitle } from './background.ts';
+import { closeNotes, notify, setTabTitle } from './background.ts';
 import * as THREE from 'three';
-import { inject } from '@vercel/analytics';
 import type { AgentInfo, CityId, GeoPlace, Repo, SshcodeActivity, SshcodeRun } from '../../shared/types.ts';
-import { api, connectLive, onLive, track } from './api.ts';
-import { DEMO, getOpenWorld } from './demo.ts';
+import { api, connectLive, track } from './api.ts';
+import { DEMO } from './demo.ts';
 import { Engine, DayNight, quality } from './engine.ts';
+import { WHOLE } from './wholeFrames.ts';
 import { makeCityView } from './rooms/cityView.ts';
 import { Input } from './input.ts';
 import { loadCharacters, setNpcFocus } from './characters.ts';
@@ -28,9 +28,8 @@ import { EarthMinimap, type MapMarker } from './ui/earthMinimap.ts';
 import { openWorldMap, worldMapOpen, FAMOUS_PLACES } from './ui/worldmap.ts';
 import { installHud, lookLabels, type Hud } from './ui/hud.ts';
 import { openDirectory } from './ui/directory.ts';
-import { bindPanelInput, closePanel, openPanel, panelOpen, toast } from './ui/panel.ts';
+import { bindPanelInput, closePanel, dropWorkToasts, panelOpen, toast, workToast } from './ui/panel.ts';
 import { buildInterior, type Interior } from './interior.ts';
-import { installRing } from './ui/ring.ts';
 import { PhotoMode } from './ui/photo.ts';
 import { installClipStudio } from './clip.ts';
 import type { VehicleId } from './vehicles/index.ts';
@@ -38,9 +37,10 @@ import { buildGenericInterior, guessKind, type BuildingInfo, type GenericInterio
 import { updateEntrances } from './city/entrance.ts';
 import type { BuildingHit } from './earth/chunks.ts';
 import type { GameCtx } from './ctx.ts';
-import { installLanding } from './landing/index.ts';
-import { installXR, apiPhoneSource, xrSettings } from './xr/index.ts';
-import { currentBriefing, maybePromptBriefing, openBriefingPanel, waiting, type BriefingHooks } from './ui/briefing.ts';
+import { Arrival } from './arrival.ts';
+import { loading } from './loading.ts';
+import { installXR, xrSettings } from './xr/index.ts';
+import { currentBriefing, maybePromptBriefing, openBriefingPanel, renewBriefing, settleBriefing, waiting, type BriefingHooks } from './ui/briefing.ts';
 import { saveSession, takeResume, type SavedSession } from './session.ts';
 import { installCityPulse, towerParts } from './city/signals.ts';
 import { officeLevel, setOffices, setWorking, showOffices, updateWorkLight, workLight } from './city/worklight.ts';
@@ -48,27 +48,35 @@ import { pulse } from './pulse.ts';
 import { CityResidents, type CityWork, type ResidentInfo } from './city/residents.ts';
 import { botAccent, botFamily, makeBot } from './city/bot.ts';
 import { markHtml, projectColor, projectInitials } from './city/marks.ts';
-import { ProjectBoard, type BoardMember, type BoardProject, type BoardTone } from './city/board.ts';
 import { CityOverlook, TILT_DENSE, type CityBounds, type MapSpot } from './city/overlook.ts';
 import { DEFAULT_CITY_EDGE, isDefaultCity } from '../../shared/defaultCity.ts';
 import { CITY_CHOICES, choiceFor } from './landing/cities.ts';
 import { jumpToCity } from './landing/index.ts';
 import { CityRewind, CityTimeline } from './city/timeline.ts';
-import { attentionCount, openCityInbox, type InboxSource } from './city/inbox.ts';
 import { hashStr } from './city/layout.ts';
-import { activityRepo, fetchSshcodeActivity, openProjectActivity, projectKey, ProjectArrivals } from './city/activity.ts';
-import { openReview } from './ui/review.ts';
+import { openWithKey } from './work/openKey.ts';
+import { Newest } from './city/newest.ts';
+import { placeWanted } from './earth/projectSites.ts';
+import { activityRepo, fetchFreshActivity, fetchSshcodeActivity, projectKey, ProjectArrivals } from './city/activity.ts';
 import { installSettings, openSettings, toggleSettings } from './ui/settings.ts';
-import { taskBubble } from './city/taskBubble.ts';
+import { bubbleClass, speech, taskBubble, type Mood, type Speaker } from './city/taskBubble.ts';
 import { installNowBar } from './ui/nowBar.ts';
 import { keymap } from './keymap.ts';
+import { pickedAgent } from './ui/agentPick.ts';
 import { installTeam } from './team/index.ts';
 import { loadShowcase, visitWord } from './showcase.ts';
-import { installChatDock, masterThreadId, type BarTarget, type ChatDock } from './chat/dock.ts';
-import { chairName, givenChairName, TheChair } from './chat/chairName.ts';
+import { chairName, givenChairName, theChair, TheChair } from './work/chairName.ts';
+import { installWork, type WorkPanel } from './work/panel.ts';
+import type { WorkItem } from './work/items.ts';
+import { cityWork } from './work/cityWork.ts';
+import { SavedRuns } from './work/savedRuns.ts';
+import { demoFeed, SAMPLES, sampleOf } from './work/demoFeed.ts';
+import { projects } from './work/projects.ts';
+import { knowRepos } from './work/publicRepos.ts';
+import { closedStep } from '../../shared/steps.ts';
+import { appName, projectLabel, shownName, STANDING, standing, workKey } from '../../shared/work.ts';
 import { installBrandChips } from './city/brand.ts';
-import { chat, type ChatMessage, type ChatThreadInfo } from './chat/store.ts';
-import { ChatCity, buildingName, chatRepo, threadOf } from './chat/city.ts';
+import { Offices, buildingName, officeRepo } from './work/offices.ts';
 import { buildBoardroom } from './rooms/boardroom.ts';
 import { Voice, type Outcome } from './voice/index.ts';
 import { speakButton } from './voice/button.ts';
@@ -76,35 +84,14 @@ import type { Intent } from './voice/commands.ts';
 
 /** A real city's district on the map: this far (meters) each way from where you started. */
 const DISTRICT = 900;
+/** A phone or a tablet: no keys to name. */
+const TOUCH = matchMedia('(pointer: coarse)').matches;
 /** How far out to sea (meters) you can go from Default City's shore. */
 const OFFSHORE = 220;
 
-inject();
 installBrandChips();
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
-
-// ------------------------------------------------------------------ landing page
-installLanding({
-  onInbox: DEMO ? undefined : () => {
-    let feed: SshcodeActivity | null = null;
-    let pending = false;
-    const refresh = async () => {
-      if (pending) return;
-      pending = true;
-      try { feed = await fetchSshcodeActivity(); } catch { /* A running SSHCode feed becomes visible on the next read. */ }
-      finally { pending = false; }
-    };
-    const panel = openCityInbox(() => ({ ssh: feed, native: [], openNative() {}, refresh }));
-    const clock = setInterval(refresh, 2600);
-    panel.onClose(() => clearInterval(clock));
-    void refresh();
-  },
-  onStart: (where) => start(where).catch((e) => {
-    console.error(e);
-    $('loading-text').textContent = `Something went wrong: ${(e as Error).message}`;
-  }),
-});
 
 // ------------------------------------------------------------------ the game
 const VEHICLES: { key: string; id: VehicleId; label: string; icon: string }[] = [
@@ -116,37 +103,43 @@ const VEHICLES: { key: string; id: VehicleId; label: string; icon: string }[] = 
 
 // One world per page: a second start (a double click, a script) would run two game loops on one canvas.
 let started = false;
-async function start(where: CityId | GeoPlace) {
+export async function start(where: CityId | GeoPlace) {
   if (started) return;
   started = true;
   closePanel();
-  $('title').classList.add('hidden');
-  $('loading').classList.remove('hidden');
-  const say = (m: string) => ($('loading-text').textContent = m);
+  const say = loading.say;
   const real = typeof where !== 'string';
-  track('session_start', real ? { city: 'world', place: where.label || where.name } : { city: where });
 
-  say('Reading your GitHub…');
+  say(DEMO ? 'Finding the projects…' : 'Reading your GitHub…');
   // Without GitHub the city still loads, just with no repo buildings (they move in once you connect).
   const [repos, agents, , showcase, initialActivity] = await Promise.all([
     api.repos().catch(() => [] as Repo[]), api.agents().catch(() => [] as AgentInfo[]), loadCharacters(say), loadShowcase(),
     fetchSshcodeActivity().catch(() => null),
-    chat.start(),
+    projects.start(),
   ]);
-  let activity = initialActivity;
+  let activity = projects.hidden ? null : initialActivity;
+  knowRepos(repos);
+  /** Your private repos that left the city when they were hidden. They come back, to where they were, once they may be shown. */
+  const putAway = new Set<string>();
   const localProjects = (feed: SshcodeActivity | null) => (feed?.projects ?? [])
-    .filter((project) => !repos.some((repo) => repo.name === projectKey(project, repos)))
+    .filter((project) => !repos.some((repo) => repo.name === projectKey(project, repos)) && !putAway.has(project.name))
     .map(activityRepo);
   // Famous public projects to visit: on their own without GitHub, or next to yours when switched on in
-  // Settings. `repos` stays your own (the phone, HQ and agents only know those); only the city gets both.
+  // Settings. `repos` stays your own (the phone only knows those); only the city gets both.
   // The classic cities place by score alone, so there the showcase only fills an otherwise empty city.
   const local = localProjects(activity);
-  // Chat projects work in the building that carries their name; the ones with no repo get a building of their own.
-  const chatOnly = (known: string[]) => chat.projects.filter((p) => !known.includes(buildingName(p, known))).map(chatRepo);
-  const owners = [...repos, ...local, ...chatOnly([...repos, ...local].map((r) => r.name))];
+  // A project you added has the building that carries its name; the ones with no repo get a building of their own.
+  const ownOffices = (known: string[]) => projects.list.filter((p) => !known.includes(buildingName(p, known))).map(officeRepo);
+  const owners = [...repos, ...local, ...ownOffices([...repos, ...local].map((r) => r.name))];
   const guests = showcase.repos.filter((g) => !owners.some((r) => r.name.toLowerCase() === g.name.toLowerCase()));
   const worldRepos = guests.length && (real || !repos.length) ? [...owners, ...guests] : owners;
   const engine = new Engine($('game') as HTMLCanvasElement);
+  // A lost picture: the browser may give it back, and early on the city can be drawn again. Once its shapes have gone to
+  // the graphics card they are not kept here as well, so then only opening it again helps. Frames say which it is.
+  let missing: ReturnType<typeof setTimeout> | undefined;
+  const lookIn = (ms: number) => { clearTimeout(missing); missing = setTimeout(() => { if (engine.drawn < WHOLE) loading.lost(); }, ms); };
+  $('game').addEventListener('webglcontextlost', () => lookIn(4000));
+  $('game').addEventListener('webglcontextrestored', () => lookIn(1500));
   const input = new Input($('game') as HTMLCanvasElement);
   bindPanelInput((on) => input.setEnabled(on));
 
@@ -187,7 +180,7 @@ async function start(where: CityId | GeoPlace) {
   const cityList = () => { const at = earth ? choiceFor(earth.home)?.id : null; return CITY_CHOICES.map((c) => ({ id: c.id, name: c.name, line: c.line, here: c.id === at })); };
   /**
    * Move the whole city somewhere else: your buildings, your agents and you. One world lives on a page, so the
-   * page starts again in the new place (the chats keep working: they run in the server, not here). The weather
+   * page starts again in the new place (the agents keep working: they run in their own apps, not here). The weather
    * goes back to the real weather there, unless a manual override was pinned in Settings.
    */
   const switchCity = (to: GeoPlace) => {
@@ -199,16 +192,17 @@ async function start(where: CityId | GeoPlace) {
   // Top left: the time in the city, the weather, and the way into Settings.
   const nowBar = earth ? installNowBar({
     dayNight, imperial,
-    working: () => {
-      let total = chat.working.length + (activity?.active.length ?? 0);
-      for (const a of ctx.agents.values()) if (a.status === 'running' || a.status === 'preparing') total++;
-      return total;
-    },
+    working: () => activity?.active.length ?? 0,
     openSettings: () => toggleSettings(), track,
     cities: () => cityList(),
     pickCity: (id) => { const c = CITY_CHOICES.find((x) => x.id === id); if (c) switchCity(c.place); },
     anywhere: () => openMap(false, { search0: true }),
     cityMap: { on: () => !!overlook?.active, open: () => { void toggleCityView(); } },
+    waiting: () => attention(),
+    agents: () => {
+      const n = workingNow(), ask = attention();
+      return work ? [{ label: DEMO ? 'Sample activity' : 'Activity', note: ask ? `${ask} ${ask > 1 ? 'need' : 'needs'} you` : n ? `${n} working` : TOUCH ? 'Who is at work' : `Press ${keymap.label('chat')}`, open: () => work!.summon() }] : [];
+    },
   }) : null;
   // Windows look out at the real city: interiors capture it into a cube map from inside the building.
   const cityView = makeCityView({
@@ -220,11 +214,12 @@ async function start(where: CityId | GeoPlace) {
   const ctx: GameCtx = {
     engine, input, player, interactions, labels, dayNight, repos, cityView,
     agents: new Map(agents.map((a) => [a.id, a])),
-    residentOffice: (name) => (residents?.snapshot ?? []).filter((r) => (r.id.startsWith('sshcode:') || r.id.startsWith('chat:'))
-      && r.site.repo.name === name && (r.phase === 'At work' || r.phase === 'Waiting for input')).map((r) => ({
-        id: r.id, name: r.name, title: r.title, waiting: r.phase === 'Waiting for input', seed: hashStr(r.id), accent: botAccent(r.provider, r.model), open: () => inspectResident(r.id),
-        status: r.id.startsWith('chat:') ? (r.state === 'running' ? r.title : 'At the desk, in case you write back') : undefined,
+    residentOffice: (name) => (residents?.snapshot ?? []).filter((r) => r.site.repo.name === name && (r.phase === 'At work' || r.phase === 'Waiting for input')).map((r) => ({
+        id: r.id, name: r.name, title: r.title, waiting: r.phase === 'Waiting for input', seed: hashStr(r.id), accent: botAccent(r.provider, r.model), open: () => openAgent(r.id),
+        status: r.phase === 'Waiting for input' ? STANDING.ask : closedStep(runOf(r.id)?.doing) || STANDING.work,
       })),
+    masked: () => projects.hidden,
+    openWork: (building) => { closePanel(); work?.open({ building }); },
     enterBuilding: (r) => enterBuilding(r),
     exitBuilding: (how) => exitBuilding(how),
   };
@@ -234,7 +229,7 @@ async function start(where: CityId | GeoPlace) {
   const arrivals = new ProjectArrivals(place.world, labels);
   const timeline = new CityTimeline();
   const rewind = earth && !DEMO ? new CityRewind(labels) : null;
-  const residents = earth ? new CityResidents(earth, place.world, labels, interactions, inspectResident, (home) => {
+  const residents = earth ? new CityResidents(earth, place.world, labels, interactions, openAgent, (home) => {
     void enterAgentApartment(home);
   }) : null;
   // The city as a map: wherever there is a real map under it, with or without agents living in it.
@@ -243,7 +238,7 @@ async function start(where: CityId | GeoPlace) {
     walk: (resident) => {
       if (!residents?.startWalk(resident.id)) toast(`No clear walk is available for <b>${esc(resident.name)}</b> right now.`);
     },
-    details: (resident) => inspectResident(resident.id),
+    details: (resident) => openAgent(resident.id),
     meetup: (resident, kind) => {
       if (!residents?.planMeetup(resident.id, kind)) toast('No coworker or reachable meetup spot is available for this project right now.');
     },
@@ -252,279 +247,80 @@ async function start(where: CityId | GeoPlace) {
       const s = spot.site;
       if (s) {
         const n = agentsByRepo().get(s.repo.name) ?? 0;
-        return { title: s.repo.name, mark: markHtml(s.repo),
-          sub: chatCity?.doorWords(s) ?? (n ? `${n} agent${n > 1 ? 's' : ''} working` : s.repo.showcase ? visitWord(s.repo) : tierWord(s.repo)) };
+        return { title: shownName(s.repo), mark: markHtml(s.repo),
+          sub: offices.doorWords(s) ?? (n ? `${n} agent${n > 1 ? 's' : ''} working` : s.repo.showcase ? visitWord(s.repo) : tierWord(s.repo)) };
       }
       const area = earth.area(spot.point.x, spot.point.z);
       const street = place.locationName(spot.point.x, spot.point.z);
       return { title: street || area.place || place.title, sub: [street ? area.place : '', area.sub].filter(Boolean).join(', ') || place.title };
     },
     dropIn: (spot) => { void dropIn(spot); },
-    // Your own project buildings open in the chat window (its list of projects, or the open chat), not in a card over the map.
-    claim: (site) => {
-      if (!board || !dock) return false;
-      const own = chatCity?.isWorkplace(site) ?? false;
-      if (dock.isOpen) {
-        const project = own ? chatCity?.projectOf(site) : null;
-        if (project) dock.openProject(project.id);
-        return !!project;
-      }
-      boardTick = 0;
-      // Picked on the map itself: the bar is aimed at its project (at the Chairman, for his building), cursor in the box.
-      // Two folders on this computer carry its name: the bar asks which, by path, and sends nothing on a guess.
-      // The folders on this computer are looked up on the first such pick; when they are in, `found` (below) aims the bar.
-      if (!fromList) {
-        dock.reveal();
-        const to = siteTarget(site);
-        if (to) dock.aim(to, { focus: true });
-        else if (!site.repo.showcase && !chatCity?.isWorkplace(site) && !dock.pickFolder(site.repo.name) && dock.findFolders()) awaited = site.repo.name;
-      }
-      return true;
-    },
+    // An agent, or its speech bubble: what it is working on opens beside the map.
+    picked: (id) => openAgent(id),
+    acts: (spot) => (spot.site ? buildingActs(spot.site) : []),
   }, !!residents) : null;
-  // The chat window shows the people picked on the map: the residents panel waits until asked for (Residents, in the chat).
+  // Activity shows the people picked on the map: the residents panel waits until asked for (Residents, in there).
   if (overlook && residents) overlook.autoRoster = false;
-  // The projects in the chat window: on the map, under the chat bar, what is going on in each project, who is on it and what each is doing.
-  // It goes into the window once the chat is set up (below); until then it waits in this holder.
-  const boardHost = document.createElement('div');
-  boardHost.className = 'city-board-host';
-  /** The map is being moved from the list or the bar, not by a pick on the map itself. */
-  let fromList = false;
-  /** The building picked while the folders on this computer were still being looked up: it may turn out to have one. */
-  let awaited: string | null = null;
-  /** Show a building on the map as the one picked (none: put the pick away), without the bar being aimed again by it. */
-  const showOnMap = (site: Site | null) => {
-    if (!overlook) return;
-    fromList = true;
-    try { if (site) overlook.showSite(site); else overlook.clearPick(); } finally { fromList = false; }
-    boardTick = 0;
-  };
-  /** The same name whatever its capitals and dashes. */
-  const plainName = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, '');
-  const siteNamedLike = (name: string) => siteByRepo.get(name) ?? [...siteByRepo.values()].find((x) => plainName(x.repo.name) === plainName(name)) ?? null;
-  /** Who the bar talks to for a building: the Chairman for his, its project, or the folder on this computer that carries its name. */
-  const siteTarget = (site: Site): BarTarget | null => {
-    if (!chatCity || !dock) return null;
-    if (chatCity.isHeadquarters(site)) return { kind: 'chair' };
-    const own = chatCity.projectOf(site);
-    if (own) return { kind: 'project', id: own.id };
-    const folder = site.repo.showcase ? null : dock.folderNamed(site.repo.name);
-    return folder ? { kind: 'folder', dir: folder.dir, name: site.repo.name } : null;
-  };
-  /** Who the bar talks to for a line of the list. */
-  const lineTarget = (line: BoardProject | null | undefined): BarTarget | null => (!line?.aim ? null
-    : line.aim.startsWith('p:') ? { kind: 'project', id: line.aim.slice(2) } : { kind: 'folder', dir: line.aim.slice(2), name: line.name });
-  /** The building a line of the bar stands for ("p:<project>", "f:<folder>"), when it has one of its own here. */
-  const lineSite = (line: string): Site | null => {
-    if (!chatCity || !dock || !sitesHere()) return null;
-    if (line.startsWith('p:')) { const site = chatCity.site(line.slice(2)); return site && chatCity.projectOf(site)?.id === line.slice(2) ? site : null; }
-    const to = dock.target;
-    return line.startsWith('f:') && to.kind === 'folder' ? siteNamedLike(to.name) : null;
-  };
-  const board: ProjectBoard | null = overlook && residents ? new ProjectBoard(boardHost, {
-    open: (key, closed) => {
-      const line = board?.lines.find((p) => p.key === (key ?? closed)) ?? null;
-      showOnMap(key ? siteByRepo.get(key) ?? null : null);
-      // The line picked is who the bar talks to from now on. Put away, the bar goes back to the Chairman.
-      const to = lineTarget(line);
-      if (key) { if (to) dock?.aim(to, { focus: true }); }
-      else if (line?.aim && dock?.line === line.aim) dock.aim({ kind: 'chair' }, { focus: true });
-    },
-    follow: (id) => {
-      overlook.watch(id);
-      boardTick = 0;
-      // One of your chats: what it last said opens under its line, and the bar answers it.
-      if (id.startsWith('chat:')) dock?.aim({ kind: 'thread', id: id.slice(5) });
-    },
-    read: (thread) => { dock?.aim({ kind: 'thread', id: thread }, { toggle: true, focus: true }); boardTick = 0; },
-    member: (id, action) => {
-      if (id === MASTER) { if (action === 'meet') void visitMaster(); else dock?.openMaster(); return; }
-      const r = residents.snapshot.find((x) => x.id === id);
-      if (action === 'chat') { if (id.startsWith('chat:')) dock?.open(id.slice(5)); }
-      else if (action === 'meet') { if (r) void meetResident(r); }
-      else inspectResident(id);
-    },
-    project: (key, action) => {
-      const line = board?.lines.find((p) => p.key === key) ?? null;
-      const s = siteByRepo.get(key);
-      const project = line?.aim?.startsWith('p:') ? chat.projects.find((p) => p.id === line.aim!.slice(2)) ?? null : null;
-      // A new chat is started from the bar: it is aimed at the project, whatever waits there. Every chat it has is in the window.
-      if (action === 'chat') { const to = lineTarget(line); if (to) dock?.aim(to, { fresh: true, focus: true }); boardTick = 0; }
-      else if (action === 'all') { if (project) dock?.openProject(project.id); }
-      else if (action === 'drop') { if (s) void dropIn({ point: s.top.clone(), site: s }); }
-      else if (project && project.id !== 'general') {
-        void chat.finishProject(project.id, action === 'finish').then(() => { tagNews = ''; boardTick = 0; }, (e: Error) => toast(esc(e.message)));
-      }
-    },
-    point: (key) => { labels.hot = key ? `b:${key}` : null; },
-  }) : null;
+  /** What can be done with a building's project, on the card over it. The first is what you most likely came for. */
+  function buildingActs(site: Site): { label: string; run(): void }[] {
+    const acts: { label: string; run(): void }[] = [];
+    const own = offices.projectOf(site), here = itemsIn(site.repo.name);
+    // One piece of work opens as itself. Several are listed, to choose from.
+    if (here.length) acts.push({ label: here.length === 1 ? 'See the work' : `Choose work (${here.length})`, run: () => work?.open({ building: site.repo.name }) });
+    if (offices.isHeadquarters(site)) acts.push({ label: 'Who is working', run: () => work?.open() }, { label: `Visit ${theChair()}`, run: () => { void visitMaster(); } });
+    // A label on the building, and nothing else: who is at work in it goes on, and stays on the list.
+    if (own && own.id !== 'general') acts.push({ label: own.finishedAt ? 'Reopen project' : 'Finish project', run: () => { void projects.finish(own.id, !own.finishedAt).then(() => { tagNews = ''; }, (e: Error) => toast(esc(e.message))); } });
+    return acts;
+  }
+  const knownFrom = projects.turn;
+  const saved = new SavedRuns(ctx.agents, { hidden: () => projects.hidden, ask: api.agents });
+  /** Read them again. `still`: whether what that was asked for is still there. */
+  const readSaved = async (still?: () => boolean) => { const counts = await saved.read(still); if (counts) followSaved(); return counts; };
+  /** The sessions or the saved runs changed: what one says of the other, and both of the briefing. */
+  function followSaved() {
+    saved.catchUp(() => activity, savedChanged);
+    settleWaiting();
+  }
+  const savedChanged = () => { settleWaiting(); syncResidents(); };
+  /** How many saved runs waited when the numbers at the buildings were last asked for. */
+  let waited = -1;
+  function settleWaiting() {
+    settleBriefing(briefed);
+    const now = waitingRuns().length;
+    if (waited >= 0 && now !== waited) pulse.load();
+    waited = now;
+  }
+  /** Everything at work in the city, and lately: the sessions of the apps on this computer, and the runs that Agent Lab left in earlier versions. */
+  const { savedRuns, waitingRuns, itemsIn, findWork, attention, workingNow, runOf, agentOf, asks: stillAsks, waits, pick } = cityWork({ feed: () => activity, saved: () => ctx.agents.values(), hidden: () => projects.hidden, buildingOf: activityBuilding });
+  const briefed = { waits, waiting: waitingRuns, heard: (told: AgentInfo[]) => saved.heard(told, () => activity, savedChanged) };
+  /** An agent, or its speech bubble, was picked: what it is on, and the way to the original. */
+  function openAgent(id: string) {
+    if (id === MASTER) { work?.open(); return; }
+    const item = pick(id);
+    closePanel();
+    work?.open({ agent: item?.id ?? id });
+  }
   const cssColor = (n: number) => `#${n.toString(16).padStart(6, '0')}`;
   /** The Chairman in lists and rooms: he has no body on the street, so he goes by this id rather than a resident's. */
   const MASTER = 'master';
-  /** The color of the Chairman's bot: the model his chat runs on, or the one a new chat would get. */
-  const masterAccent = () => {
-    const t = chatCity?.masterThread();
-    if (t) return chatAccent(t.id);
-    const model = chat.model(null);
-    return botAccent(model?.group ?? '', `${model?.label ?? ''} ${model?.id ?? ''}`);
-  };
-  /** The color of the bot that works a chat (which says whose model it runs on). */
-  const chatAccent = (id: string) => {
-    const body = residents?.snapshot.find((r) => r.id === `chat:${id}`);
-    const t = chat.thread(id), model = t ? chat.model(t.model) : null;
-    return body ? botAccent(body.provider, body.model) : botAccent(model?.group ?? '', `${model?.label ?? ''} ${t?.model ?? ''}`);
-  };
-  /** Where the panels over the map are on screen (the chat, the list of projects, the residents, the small map): tags keep out from under them. */
+  /** The color of the Chairman's bot: that of the AI app picked in an earlier setup, else of the first one here. */
+  const masterAccent = () => botAccent(pickedAgent() ?? 'claude');
+  const accentOf = (item: WorkItem) => botAccent(item.run?.provider ?? ctx.agents.get(item.native ?? '')?.provider ?? '', item.run?.model);
+  /** Where the panels over the map are on screen (Activity, the residents, the small map): tags keep out from under them. */
   function panelBoxes() {
     const boxes: { x0: number; x1: number; y0: number; y1: number }[] = [];
-    for (const el of document.querySelectorAll<HTMLElement>('.ow-chat, .city-board, .city-view-roster, .ow-minimap, .ow-now')) {
+    for (const el of document.querySelectorAll<HTMLElement>('.ow-work, .city-view-roster, .city-map-card, .ow-minimap, .ow-now')) {
       const r = el.getBoundingClientRect();
       if (r.width && r.height && getComputedStyle(el).visibility !== 'hidden') boxes.push({ x0: r.left - 6, x1: r.right + 6, y0: r.top - 6, y1: r.bottom + 6 });
     }
     return boxes;
   }
-  /** When a chat last moved, in a word or two, for the end of its line. */
-  const agoWords = (iso: string | null) => {
-    const sec = iso ? Math.max(0, (Date.now() - Date.parse(iso)) / 1000) : NaN;
-    if (!Number.isFinite(sec)) return 'Asleep';
-    return sec < 50 ? 'Just now' : sec < 3600 ? `${Math.max(1, Math.round(sec / 60))} min ago` : sec < 86400 ? `${Math.round(sec / 3600)} h ago` : `${Math.round(sec / 86400)} d ago`;
-  };
-  const waits = (t: ChatThreadInfo) => t.unread && t.status !== 'running';
-  /** A chat whose agent is not on duty, as a line under its project: what it was asked, and whether it answered. */
-  const chatRow = (t: ChatThreadInfo): BoardMember => {
-    const accent = chatAccent(t.id);
-    const [doing, tone]: [string, BoardTone] = t.status === 'running' ? [t.lastAction || 'Working', 'work'] : t.status === 'error' ? ['Hit a problem', 'error'] : t.unread ? ['Replied', 'wait'] : [agoWords(t.finishedAt ?? t.updatedAt), 'rest'];
-    return { id: `chat:${t.id}`, name: t.title, doing, tone, accent: cssColor(accent), kind: botFamily(accent), thread: t.id, idle: true };
-  };
-  /** A project's chats that are not listed yet: the ones that wait for you, then the latest, until the project shows four. */
-  const moreChats = (projectId: string, have: BoardMember[]) => {
-    const listed = new Set(have.map((m) => m.thread));
-    const rest = chat.threads.filter((t) => t.projectId === projectId && t.id !== masterThreadId() && !listed.has(t.id))
-      .sort((a, b) => Number(waits(b)) - Number(waits(a)) || Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
-    let room = 4 - have.filter((m) => m.thread && m.id !== MASTER).length;
-    const out: BoardMember[] = [];
-    for (const t of rest) {
-      if (out.length >= 6 || (room <= 0 && !waits(t) && t.status !== 'running')) break;
-      out.push(chatRow(t));
-      room--;
-    }
-    return out;
-  };
-  const device = /Windows/.test(navigator.userAgent) ? 'PC' : 'Mac';
-  const localLabel = `On this ${device}`;
-  const localHelp = `A folder on this ${device}. Its first message makes it a project.`;
-  /** How many of a project's chats have answered and wait to be read. */
-  const repliesIn = (projectId: string) => chat.threads.filter((t) => t.projectId === projectId && t.id !== masterThreadId() && waits(t) && t.status !== 'error').length;
-  /**
-   * The lines of the list under the chat bar. `aimLine`: the line the bar talks to ("p:<project>", "f:<folder>"),
-   * which is listed whatever goes on in it.
-   */
-  function boardProjects(aimLine: string | null = null): BoardProject[] | null {
-    if (!residents) return null;
-    const roster = residents.snapshot;
-    const counts = agentsByRepo();
-    const followed = overlook?.selected ? roster.find((r) => r.id === overlook.selected) ?? null : null;
-    const busy: BoardProject[] = [], quiet: BoardProject[] = [], done: BoardProject[] = [];
-    for (const s of sitesHere() ? place.sites : []) {
-      const works = !!chatCity?.isWorkplace(s);
-      const members: BoardMember[] = [];
-      if (works) for (const c of chatCity!.crew(s, 8)) {
-        // The Chairman is listed whatever he is doing: he is always at his desk, with his chat and the way in.
-        if (c.master) { members.push({ id: MASTER, name: c.name, doing: c.doing, tone: c.tone, accent: cssColor(masterAccent()), kind: botFamily(masterAccent()), thread: c.id || null, visit: 'Stand before his desk' }); continue; }
-        if (c.tone === 'rest') continue;
-        const body = roster.find((r) => r.id === `chat:${c.id}`);
-        const out = body && !['At work', 'Waiting for input', 'Sleeping'].includes(body.phase);
-        members.push({ id: `chat:${c.id}`, name: c.name, doing: c.tone === 'way' && out ? body.phase : c.doing, tone: c.tone, accent: cssColor(botAccent(body?.provider ?? '', body?.model)), kind: botFamily(botAccent(body?.provider ?? '', body?.model)), thread: c.id });
-      }
-      // Agents started elsewhere (coding runs) who have a body in the city and are on this project now.
-      for (const r of roster) {
-        if (r.site !== s || r.id.startsWith('chat:') || r.phase === 'Sleeping' || r.phase === 'Walking around' || r.phase.endsWith(' home')) continue;
-        const inside = r.phase === 'At work' || r.phase === 'Waiting for input';
-        const tone: BoardTone = r.phase === 'Waiting for input' || r.state === 'waiting' ? 'wait' : inside ? 'work' : 'way';
-        members.push({ id: r.id, name: r.name, doing: tone === 'wait' ? 'Waiting for you' : inside ? r.title || 'Working' : r.phase, tone, accent: cssColor(botAccent(r.provider, r.model)), kind: botFamily(botAccent(r.provider, r.model)), thread: null });
-      }
-      // The one you follow is listed under its project whatever it is doing, with what you can do with it.
-      if (followed && followed.site === s) {
-        let m = members.find((x) => x.id === followed.id);
-        if (!m) {
-          m = { id: followed.id, name: followed.name, doing: followed.phase, tone: 'rest', accent: cssColor(botAccent(followed.provider, followed.model)), kind: botFamily(botAccent(followed.provider, followed.model)), thread: followed.id.startsWith('chat:') ? followed.id.slice(5) : null };
-          members.push(m);
-        }
-        m.meet = followed.indoors ? 'Enter meeting room' : 'Meet at street level';
-      }
-      const hq = works && chatCity!.isHeadquarters(s);
-      // The Chairman at work is said on his own line, over the list: he is not counted among those working in his building.
-      const n = Math.max(0, (counts.get(s.repo.name) ?? 0) - (hq && chatCity!.masterThread()?.status === 'running' ? 1 : 0));
-      const own = works ? chatCity!.projectOf(s) : null;
-      // A building that carries the name of a folder on this computer can be talked to, though it is not a project yet.
-      // When several folders carry its name, it is the one picked by hand in the bar.
-      const barTo = dock?.target;
-      const folder = own || hq || s.repo.showcase ? null
-        : barTo?.kind === 'folder' && plainName(barTo.name) === plainName(s.repo.name) ? barTo.dir : dock?.folderNamed(s.repo.name)?.dir ?? null;
-      const aim = own ? `p:${own.id}` : folder ? `f:${folder}` : undefined;
-      const replies = own ? repliesIn(own.id) : 0;
-      if (!members.length && !works && !n && !(aim && aim === aimLine)) continue;
-      // The Chairman has his own line over the list: his building is listed for the others in it, never for him alone.
-      const crew = hq ? members.filter((m) => m.id !== MASTER) : members;
-      const progress = works && !hq ? chatCity!.progress(s) : null;
-      const lead = crew.find((m) => m.tone === 'work') ?? crew[0];
-      const over = works && !members.length && !n && !!chatCity!.finished(s);
-      let tone: BoardTone = progress?.tone ?? (n ? 'work' : lead?.tone ?? 'rest');
-      // The line's right end: the same news in a word or two, so the list reads down like a table.
-      const hands = Math.max(n, crew.filter((m) => m.tone === 'work').length);
-      let brief = tone === 'error' ? 'Hit a problem'
-        : tone === 'work' ? (hands > 1 ? `${hands} working` : lead?.thread && lead.tone === 'work' ? lead.doing : 'Working')
-        : tone === 'wait' ? (lead?.doing === 'At the desk' || lead?.doing === 'Finished' ? lead.doing : 'Waiting for you')
-        : tone === 'way' ? 'On the way'
-        : over ? 'Finished' : hq ? 'The Chairman is in' : folder ? localLabel : 'Nobody in';
-      // An answer that waits to be read comes first, and keeps the project listed after its agent has gone home.
-      if (replies && tone !== 'error') { tone = 'wait'; brief = replies > 1 ? `${replies} replied` : 'Replied'; }
-      const rows = own ? [...members, ...moreChats(own.id, members)] : members;
-      (members.length || replies ? busy : over ? done : quiet).push({
-        key: s.repo.name, name: s.repo.name, mark: markHtml(s.repo), members: rows, finished: over, brief,
-        chat: !!aim, aim, finish: own && own.id !== 'general' ? (own.finishedAt ? 'reopen' : 'finish') : undefined,
-        words: replies ? brief : progress?.words ?? (n ? `${n} working` : lead ? `${lead.name}: ${lead.doing}` : over ? 'Finished' : hq ? 'The Chairman is in' : folder ? localHelp : 'Nobody in'),
-        tone,
-      });
-    }
-    const byName = (a: BoardProject, b: BoardProject) => a.name.localeCompare(b.name);
-    const all = [...busy.sort(byName), ...quiet.sort(byName), ...done.sort(byName)];
-    // A building picked on the map that is not one of your projects opens in the window all the same: what it is, and the way in.
-    const picked = overlook?.pickedSite;
-    if (picked && !all.some((p) => p.key === picked.repo.name)) {
-      const words = picked.repo.showcase ? visitWord(picked.repo) : tierWord(picked.repo);
-      all.push({ key: picked.repo.name, name: picked.repo.name, mark: markHtml(picked.repo), members: [], brief: words, words, tone: 'rest', place: true });
-    }
-    // Projects with no building of their own here (it is still going up, or the map is of another place): the ones
-    // with work or an answer in them, and the one the bar talks to.
-    const sited = new Set(all.map((p) => p.aim));
-    for (const p of chat.projects) {
-      const aim = `p:${p.id}`;
-      if (sited.has(aim)) continue;
-      const mine = chat.threads.filter((t) => t.projectId === p.id && t.id !== masterThreadId());
-      const working = mine.filter((t) => t.status === 'running'), replies = repliesIn(p.id), failed = mine.some((t) => waits(t) && t.status === 'error');
-      if (aim !== aimLine && (p.missing || p.finishedAt || (!working.length && !replies && !failed))) continue;
-      const tone: BoardTone = failed ? 'error' : replies ? 'wait' : working.length ? 'work' : 'rest';
-      const brief = failed ? 'Hit a problem' : replies ? (replies > 1 ? `${replies} replied` : 'Replied') : working.length > 1 ? `${working.length} working` : working.length ? working[0].lastAction || 'Working' : mine.length ? 'Nobody in' : 'No chats yet';
-      all.push({
-        key: aim, name: p.name, mark: markHtml(chatRepo(p)), members: moreChats(p.id, []), brief, words: brief, tone, chat: true, aim, nowhere: true,
-        finished: !!p.finishedAt && !working.length, finish: p.id !== 'general' ? (p.finishedAt ? 'reopen' : 'finish') : undefined,
-      });
-    }
-    // The folder the bar talks to, when no building carries its name: its first message makes it a project.
-    const to = dock?.target;
-    if (aimLine?.startsWith('f:') && to?.kind === 'folder' && !sited.has(aimLine)) {
-      all.push({ key: aimLine, name: to.name, mark: markHtml(siteNamedLike(to.name)?.repo ?? chatRepo({ id: '', name: to.name, dir: to.dir })), members: [], brief: localLabel, words: localHelp, tone: 'rest', chat: true, aim: aimLine, nowhere: true });
-    }
-    return all;
-  }
   let streetFirstPerson = false;
+  /** Activity (made further down, once everything it reaches is there). */
+  let work: WorkPanel | null = null;
   cityScene.add(arrivals.group);
   if (residents) cityScene.add(residents.group);
   if (rewind) cityScene.add(rewind.group);
-  function readCityInbox(): InboxSource {
-    return { ssh: activity, native: ctx.agents.values(), openNative: (id) => openReview(id), refresh: () => { void refreshSshcode(); } };
-  }
   const activityKeys = new Map<string, string>();
   let activityCounts = new Map<string, number>();
   const indexActivity = () => {
@@ -543,18 +339,12 @@ async function start(where: CityId | GeoPlace) {
     return siteByRepo.get('Open Work')?.repo.name;
   }
   indexActivity();
-  const nativeWork = (repo: string) => { let n = 0; for (const a of ctx.agents.values()) if (a.repo === repo && (a.status === 'running' || a.status === 'preparing' || a.status === 'needs_input')) n++; return n; };
-  // Chats in the city: who is on duty where, which windows are lit and which doors are locked.
-  const chatCity = new ChatCity({
-    scene: cityScene, sites: () => siteByRepo, residents: () => residents?.snapshot ?? null, night: () => dayNight.night, master: masterThreadId,
-    otherWork: (site) => (activityCounts.get(site.repo.name) ?? 0) + nativeWork(site.repo.name),
+  const nativeWork = (repo: string) => waitingRuns().filter((a) => a.repo === repo).length;
+  // The buildings of your own projects: which windows are lit and which doors are locked.
+  const offices = new Offices({
+    scene: cityScene, sites: () => siteByRepo, night: () => dayNight.night, work: (site) => (activityCounts.get(site.repo.name) ?? 0) + nativeWork(site.repo.name),
   });
-  const agentsByRepo = () => {
-    const m = new Map(activityCounts);
-    for (const a of ctx.agents.values()) if (a.status === 'running' || a.status === 'preparing') m.set(a.repo, (m.get(a.repo) ?? 0) + 1);
-    for (const [name, n] of chatCity?.counts() ?? []) m.set(name, (m.get(name) ?? 0) + n);
-    return m;
-  };
+  const agentsByRepo = () => new Map(activityCounts);
   const sitesHere = () => !earth || earth.atHome;
   const LABEL_DIST = { landmark: 1400, tower: 800, midrise: 320, small: 160 } as const;
   function addCityInteractions() {
@@ -563,61 +353,84 @@ async function start(where: CityId | GeoPlace) {
     for (const s of place.sites) interactions.add(doorOf(s));
     refreshCityLabels();
   }
+  /** How far from the door its prompt still shows. */
+  const doorReach = (s: Site) => s.repo.tier === 'landmark' ? 6 : 4.5;
   /** The prompt at a project's door. A workplace nobody is in is locked: you have the key. */
   function doorOf(s: Site) {
-    const words = chatCity?.doorWords(s) ?? null;
+    const words = offices.doorWords(s);
     return {
-      id: `door:${s.repo.name}`, position: s.approach, radius: s.repo.tier === 'landmark' ? 6 : 4.5,
-      label: `${chatCity?.locked(s) ? 'Unlock' : s.repo.sshcodeProject ? 'View activity at' : s.repo.showcase ? 'Visit' : 'Enter'} ${s.repo.name}`,
+      id: `door:${s.repo.name}`, position: s.approach, radius: doorReach(s),
+      label: `${offices.locked(s) ? 'Unlock' : s.repo.sshcodeProject ? 'See the work at' : s.repo.showcase ? 'Visit' : 'Enter'} ${shownName(s.repo)}`,
       sub: words ?? (s.repo.showcase ? visitWord(s.repo) : tierWord(s.repo)),
       action: () => enterBuilding(s.repo),
     };
   }
-  if (chatCity) chatCity.onChange = () => {
+  offices.onChange = () => {
     if (interior || generic || busy || !sitesHere()) return;
     for (const s of place.sites) interactions.add(doorOf(s));
     refreshCityLabels();
   };
-  function refreshCityLabels() {
-    labels.clear();
+  /** Who has something to say in a building: its agents at the desk, the ones who need you among them. */
+  function speakersIn(site: Site): Speaker[] {
+    if (!prefs.taskBubbles) return [];
+    const out: Speaker[] = [];
+    const look = (accent: number) => ({ kind: botFamily(accent), color: cssColor(accent) });
+    // Someone still out on the street says it there (residents.ts).
+    const outside = new Set(residents?.snapshot.filter((r) => !['At work', 'Waiting for input', 'Sleeping'].includes(r.phase)).map((r) => r.id));
+    for (const run of activity?.active ?? []) {
+      const id = `sshcode:${run.residentId}`;
+      if (activityBuilding(run) === site.repo.name && !outside.has(id)) out.push({ id, app: appName(run.provider), doing: run.doing, mood: run.status === 'waiting' ? 'ask' : 'work', ...look(botAccent(run.provider, run.model)) });
+    }
+    for (const a of waitingRuns()) {
+      const id = agentOf(a);
+      if (a.repo === site.repo.name && !outside.has(id)) out.push({ id, app: appName(a.provider), mood: 'ask', ...look(botAccent(a.provider)) });
+    }
+    return out;
+  }
+  /** Several agents in one building take turns to speak, this long each. */
+  const TURN_MS = 5000;
+  /** `again`: only what the tags say has changed, so they stay where they are. */
+  function refreshCityLabels(again = false) {
+    if (!again) labels.clear();
     if (!sitesHere()) return;
     const busy = agentsByRepo();
     const onMap = !!overlook?.active;
-    const workplaces = new Set(onMap ? chatCity?.workplaces() ?? [] : []);
+    const workplaces = new Set(onMap ? offices.workplaces() : []);
     for (const s of place.sites) {
       const n = busy.get(s.repo.name) ?? 0;
       if (onMap) {
-        // From above: a building with work in it gets a tag you can read from any height, and so does a chat
-        // project's office while someone is at the desk. The rest are named quietly as you come closer, so
-        // the buildings and their windows stay in view. The door signs belong to the street.
-        // A chat project's tag carries the news from inside: what is being done, who is on the way, who is waiting for you.
-        const works = workplaces.has(s), open = works && !chatCity!.locked(s);
-        const progress = works ? chatCity!.progress(s) : null;
-        const live = !!progress || n > 0;
-        const done = works && !live && !!chatCity!.finished(s);
-        const words = progress ? esc(progress.words) : n ? `${n} working` : done ? 'Finished' : open ? (chatCity!.isHeadquarters(s) ? 'The Chairman is in' : 'Open') : '';
-        // Once inside, the task follows the agent to the building's label.
-        const desk = prefs.taskBubbles && progress?.tone === 'work' ? chatCity.crew(s).find(c => c.tone === 'work') : null;
-        const update = desk ? `<span class="task-copy">${esc(taskBubble(desk.title))}</span>` : '';
+        // From above: a building with work in it gets a tag you can read from any height, and so does the Chairman's.
+        // The rest are named quietly as you come closer, so the buildings and their windows stay in view. The door
+        // signs belong to the street.
+        const works = workplaces.has(s), open = works && !offices.locked(s), live = n > 0;
+        const done = works && !live && !!offices.finished(s);
+        const asks = n ? itemsIn(s.repo.name).filter((x) => x.standing === 'ask').length : 0;
+        const words = asks ? `${asks} ${asks > 1 ? 'need' : 'needs'} you` : n ? `${n} working` : done ? 'Finished' : open ? (offices.isHeadquarters(s) ? `${esc(TheChair())} is in` : 'Open') : '';
+        const speakers = speakersIn(s), who = speakers[Math.floor(Date.now() / TURN_MS) % (speakers.length || 1)];
+        const top = new THREE.Vector3(s.top.x, s.top.y + 6, s.top.z);
+        if (who) {
+          labels.set(`b:${s.repo.name}`, top, speech(who, s.repo.name, speakers.length - 1), { maxDist: 1e6, cls: bubbleClass(who.mood), rank: who.mood === 'work' ? 6 : 7, always: true });
+          continue;
+        }
         // Every project wears its mark (its logo, or its initials on its own color: city/marks.ts), the same one its roof is banded in.
-        labels.set(`b:${s.repo.name}`, new THREE.Vector3(s.top.x, s.top.y + 6, s.top.z), `${markHtml(s.repo)}${desk ? `<b>${esc(s.repo.name)}</b>` : esc(s.repo.name)}${words ? `<small>${desk ? esc(desk.doing) : words}</small>` : ''}${update}`,
-          { maxDist: live || open ? 1e6 : LABEL_DIST[s.repo.tier] * (s.repo.showcase ? 2 : 3.5), cls: `project ${desk ? 'task-bubble ' : ''}${progress ? `agent tone-${progress.tone}` : n ? 'agent' : done ? 'quiet done' : open ? 'workplace' : 'quiet'}`, rank: live ? 5 : open ? 4 : works ? 2 : s.repo.showcase ? 0 : 1 });
+        labels.set(`b:${s.repo.name}`, top, `${markHtml(s.repo)}${esc(shownName(s.repo))}${words ? `<small>${words}</small>` : ''}`,
+          { maxDist: live || open ? 1e6 : LABEL_DIST[s.repo.tier] * (s.repo.showcase ? 2 : 3.5), cls: `project ${asks ? 'agent tone-wait' : n ? 'agent' : done ? 'quiet done' : open ? 'workplace' : 'quiet'}`, rank: live ? 5 : open ? 4 : works ? 2 : s.repo.showcase ? 0 : 1 });
         continue;
       }
       labels.set(`b:${s.repo.name}`, new THREE.Vector3(s.top.x, s.top.y + 10, s.top.z),
-        `${esc(s.repo.name)}${s.repo.showcase ? '<small>Public project</small>' : ''}${n ? `<small style="color:var(--good)">⚙ ${n} agent${n > 1 ? 's' : ''} working</small>` : ''}`,
+        `${esc(shownName(s.repo))}${s.repo.showcase ? '<small>Public project</small>' : ''}${n ? `<small style="color:var(--good)">⚙ ${n} agent${n > 1 ? 's' : ''} working</small>` : ''}`,
         { maxDist: LABEL_DIST[s.repo.tier], minDist: 30, cls: n ? 'agent' : '' });
-      labels.set(`d:${s.repo.name}`, s.door.clone().add(new THREE.Vector3(0, 7.2, 0)).addScaledVector(s.doorOut, 1), `${esc(s.repo.name)}<small>${esc(chatCity?.doorWords(s) ?? (s.repo.showcase ? visitWord(s.repo) : tierWord(s.repo)))}</small>`, { maxDist: 40 });
+      labels.set(`d:${s.repo.name}`, s.door.clone().add(new THREE.Vector3(0, 7.2, 0)).addScaledVector(s.doorOut, 1), `${esc(shownName(s.repo))}<small>${esc(offices.doorWords(s) ?? (s.repo.showcase ? visitWord(s.repo) : tierWord(s.repo)))}</small>`, { maxDist: 40 });
     }
   }
   addCityInteractions();
-  if (earth) earth.onRebase = () => { chatCity?.reset(); if (!interior && !generic) addCityInteractions(); };
+  if (earth) earth.onRebase = () => { offices.reset(); if (!interior && !generic) addCityInteractions(); };
   // Long flights re-center the world under you: carry the player (and their ride) across.
   if (earth) earth.onShift = (map) => { player.shift(map); xrShift?.(map); };
   let xrShift: ((map: (v: THREE.Vector3) => void) => void) | null = null;
   // The state of the work on the buildings: CI beacons, lit floors, releases, commits, walk-by news.
   const partsNear = earth ? (x: number, z: number, r: number) => earth.footprintsNear(x, z, r).map((n) => ({ ring: n.ring, base: n.fp.base, top: n.fp.top, cx: n.cx, cz: n.cz })) : undefined;
-  const cityPulse = installCityPulse({ sites: place.sites, scene: cityScene, camera: engine.camera, agents: () => ctx.agents, otherAgents: () => activityCounts, visible: sitesHere, night: () => dayNight.night, partsNear });
+  const cityPulse = installCityPulse({ sites: place.sites, scene: cityScene, camera: engine.camera, agents: waitingRuns, otherAgents: () => activityCounts, visible: sitesHere, night: () => dayNight.night, partsNear });
   // Which offices have their lights on: a project's building is dark until someone is working in it, then
   // its windows come on (city/worklight.ts). The public projects of a city without yours keep the city's own lights.
   let officesDrawn = '', officesTimer = 0, outlinesTimer = 0;
@@ -644,31 +457,14 @@ async function start(where: CityId | GeoPlace) {
     }
     for (const site of own) {
       const name = site.repo.name;
-      // Coding agents count from the moment they start; a chat's agent turns the lights on when it walks in.
       setWorking(name, 'agents', Math.max(pulse.get(name)?.activeAgents ?? 0, (activityCounts.get(name) ?? 0) + nativeWork(name)));
-      setWorking(name, 'chats', chatCity?.lit(site) ?? 0);
+      setWorking(name, 'chats', offices.lit(site));
     }
   }
 
-  // ---- Live agents ---- (the web demo has no socket to ask: its chats are played inside the page, chat/demoBackend.ts)
+  // The socket brings what changes in the city (the pulse, projects, teammates). The web demo has none: its samples are
+  // played inside the page (work/demoFeed.ts).
   if (!DEMO) connectLive();
-  onLive((msg) => {
-    if (msg.type !== 'agent:update') return;
-    const prev = ctx.agents.get(msg.agent.id);
-    ctx.agents.set(msg.agent.id, msg.agent);
-    if (prev?.status !== msg.agent.status) {
-      const site = siteByRepo.get(msg.agent.repo);
-      if (residents) syncResidents();
-      else if (site && msg.agent.status === 'running' && (!prev || prev.status === 'preparing')) {
-        arrivals.start(`native:${msg.agent.id}`, msg.agent.name, site);
-      }
-      if (msg.agent.status === 'done' || msg.agent.status === 'error' || msg.agent.status === 'stopped') arrivals.stop(`native:${msg.agent.id}`);
-      if (msg.agent.status === 'done') toast(`<b>${esc(msg.agent.name)}</b> finished in <b>${esc(msg.agent.repo)}</b> · ${msg.agent.filesChanged.length} files changed`, 8000);
-      if (msg.agent.status === 'error') toast(`<b>${esc(msg.agent.name)}</b> hit an error in ${esc(msg.agent.repo)}`, 8000);
-      // Not while a door is opening either: the city's labels would follow you inside.
-      if (!interior && !generic && !busy) refreshCityLabels();
-    }
-  });
 
   // ---- Interiors ----
   let interior: Interior | null = null;
@@ -700,8 +496,12 @@ async function start(where: CityId | GeoPlace) {
       interactions.clear();
       labels.clear();
       const s = lastDoor;
-      const it = await buildInterior(ctx, repo, s ? { capture: cityView, origin: s.door.clone(), yaw: Math.atan2(-s.doorOut.x, -s.doorOut.z), footprint: (s as Site & { fp?: { ring: number[] } }).fp?.ring } : undefined);
+      const asked = projects.turn, it = await buildInterior(ctx, repo, s ? { capture: cityView, origin: s.door.clone(), yaw: Math.atan2(-s.doorOut.x, -s.doorOut.z), footprint: (s as Site & { fp?: { ring: number[] } }).fp?.ring } : undefined);
+      // Hidden on the way in.
+      if (revoked(repo)) { it.dispose(); throw new Error('It is hidden now.'); }
       interior = it;
+      // Hidden and shown again on the way in: what it was given may be from the time between.
+      if (projects.turn !== asked) it.privacy();
       cityScene.remove(robot.root);
       it.scene.add(robot.root);
       engine.setScene(it.scene);
@@ -710,7 +510,7 @@ async function start(where: CityId | GeoPlace) {
       ambience.indoor = true;
     } catch (e) {
       console.error(e);
-      toast(`Couldn't open ${esc(repo.name)}: ${esc((e as Error).message)}`);
+      toast(revoked(repo) ? 'That project is hidden now.' : `Couldn't open ${esc(repo.name)}: ${esc((e as Error).message)}`);
       addCityInteractions();
     }
     await fade(false);
@@ -720,6 +520,15 @@ async function start(where: CityId | GeoPlace) {
     if (busy || !interior) return;
     busy = true;
     await fade(true);
+    stepOut(how);
+    await fade(false);
+    busy = false;
+  }
+  /** A repo of yours that may not be shown now. (Not known for sure, they stay: hiding one takes the server's word.) */
+  const revoked = (repo: Repo) => repo.isPrivate && !repo.showcase && !repo.sshcodeProject && !repo.chatProject && projects.hidden && !projects.unsure;
+  /** Out of the building and into the city, in one step. */
+  function stepOut(how: 'door' | 'roof') {
+    if (!interior) return;
     interior.dispose();
     interior.scene.remove(robot.root);
     interior = null;
@@ -738,14 +547,17 @@ async function start(where: CityId | GeoPlace) {
     }
     addCityInteractions();
     ambience.indoor = false;
-    await fade(false);
-    busy = false;
   }
 
   // ---- Every other building: walk up to a wall and press E ----
-  let generic: { it: GenericInterior; hit: BuildingHit } | null = null;
+  /** `site`: the project whose office it is, and what the room is called when that may be said. */
+  let generic: { it: GenericInterior; hit: BuildingHit; office?: { site: Site; name: string } } | null = null;
+  /** A project of this computer that may not be named now. */
+  const concealed = (repo: Repo) => revoked(repo) || projects.hidden && (!!repo.sshcodeProject || (!!repo.chatProject && !projects.list.some((p) => p.id === repo.chatProject)));
+  const roomName = (office: { site: Site; name: string }) => (concealed(office.site.repo) ? 'Private project' : office.name);
   /** The project whose office you are standing in (null in any other room). */
   let officeSite: Site | null = null;
+  let directory: ReturnType<typeof openDirectory> | null = null;
   const KIND_WORD: Record<string, string> = { house: 'house', apartments: 'apartments', office: 'offices', shop: 'shop', mall: 'mall', church: 'church', warehouse: 'warehouse', tower: 'tower' };
   const kindOf = (hit: BuildingHit) => {
     const cls = hit.fp.poi?.cls ?? '';
@@ -776,43 +588,46 @@ async function start(where: CityId | GeoPlace) {
     interactions.clear();
     if (generic) for (const i of generic.it.interactions()) interactions.add(i);
   }
-  /** Name and task over every agent in the room you're standing in. */
+  /** Name and step over every agent in the room you're standing in. */
   const tagged = new Set<string>();
   function tagOccupants() {
     const spots = generic?.it.occupantSpots?.() ?? [];
     const seen = new Set<string>();
     for (const spot of spots) {
       if (spot.id === MASTER) {
-        const t = chatCity?.masterThread();
-        const doing = t?.status === 'running' ? t.lastAction || 'Working' : t?.status === 'error' ? 'Hit a problem' : t?.unread ? 'Done, waiting for you' : 'At his desk';
         seen.add(`room:${MASTER}`);
-        labels.set(`room:${MASTER}`, new THREE.Vector3(spot.position.x, spot.position.y + 2.3, spot.position.z),
-          `${esc(chairName())}<small>${esc((t?.title ?? 'Ask him anything').slice(0, 48))}</small><small>${esc(doing.slice(0, 48))}</small>`, { cls: 'agent', maxDist: 22 });
+        labels.set(`room:${MASTER}`, new THREE.Vector3(spot.position.x, spot.position.y + 2.3, spot.position.z), `${esc(chairName())}<small>See who is working</small>`, { cls: 'agent', maxDist: 22 });
         continue;
       }
       const r = residents?.snapshot.find((x) => x.id === spot.id);
       if (!r) continue;
       const key = `room:${spot.id}`;
       seen.add(key);
-      const t = threadOf(r.id) ? chat.thread(threadOf(r.id)!) : null;
-      const doing = r.phase === 'Sleeping' ? 'Asleep' : t ? (t.status === 'running' ? t.lastAction || 'Working' : 'At the desk') : r.phase;
+      const mood: Mood | null = r.phase === 'Sleeping' || !prefs.taskBubbles ? null : r.state === 'waiting' ? 'ask' : r.state === 'running' ? 'work' : null;
+      const run = runOf(r.id), accent = botAccent(r.provider, r.model);
+      if (mood) {
+        labels.set(key, new THREE.Vector3(spot.position.x, spot.position.y + 2.15, spot.position.z), speech({ id: r.id, app: appName(r.provider), doing: run?.doing, mood, kind: botFamily(accent), color: cssColor(accent) }, r.site.repo.name), { cls: bubbleClass(mood), maxDist: 18 });
+        continue;
+      }
       labels.set(key, new THREE.Vector3(spot.position.x, spot.position.y + (r.phase === 'Sleeping' ? 1.3 : 2.15), spot.position.z),
-        `${esc(r.name)}<small>${esc(r.title.slice(0, 48))}</small><small>${esc(doing.slice(0, 48))}</small>`, { cls: 'agent', maxDist: 18 });
+        `${esc(r.name)}<small>${esc(projectLabel(r.site.repo.name))}</small><small>${r.phase === 'Sleeping' ? 'Asleep' : esc(r.phase)}</small>`, { cls: 'agent', maxDist: 18 });
     }
     for (const key of tagged) if (!seen.has(key)) labels.remove(key);
     tagged.clear();
     for (const key of seen) tagged.add(key);
   }
   async function enterGeneric(hit: BuildingHit, kindOverride?: ReturnType<typeof kindOf>, make?: () => GenericInterior,
-    activityRoom?: { name: string; occupants: NonNullable<BuildingInfo['occupants']> }) {
+    activityRoom?: { name: string; site?: Site; occupants: NonNullable<BuildingInfo['occupants']> }) {
     if (busy || interior || generic) return;
     busy = true;
     await fade(true);
     try {
       const f = hit.fp;
       const ring = f.ring.map((v, i) => v - (i % 2 ? f.cz : f.cx));
-      const it = make ? make() : buildGenericInterior({ key: f.key, ring, height: f.h, kind: kindOverride ?? kindOf(hit), name: activityRoom?.name ?? f.poi?.name, poi: activityRoom ? undefined : f.poi, occupants: activityRoom?.occupants, doorWall: hit.wall, seed: f.key, country: earth?.country, view: { capture: cityView, origin: new THREE.Vector3(f.cx, hit.point.y, f.cz), yaw: 0, footprint: hit.ring }, pmrem: engine.pmrem, sun: dayNight.sun, lite: engine.renderer.xr.isPresenting });
-      generic = { it, hit };
+      // (Asked for now, not when the door was opened: it may have been hidden on the way in.)
+      const office = activityRoom?.site && { site: activityRoom.site, name: activityRoom.name };
+      const it = make ? make() : buildGenericInterior({ key: f.key, ring, height: f.h, kind: kindOverride ?? kindOf(hit), name: office ? roomName(office) : activityRoom?.name ?? f.poi?.name, poi: activityRoom ? undefined : f.poi, occupants: activityRoom?.occupants, doorWall: hit.wall, seed: f.key, country: earth?.country, view: { capture: cityView, origin: new THREE.Vector3(f.cx, hit.point.y, f.cz), yaw: 0, footprint: hit.ring }, pmrem: engine.pmrem, sun: dayNight.sun, lite: engine.renderer.xr.isPresenting });
+      generic = { it, hit, office };
       interactions.remove('door:generic'); doorHit = null;
       labels.clear();
       cityScene.remove(robot.root, player.vehicleGroup);
@@ -869,8 +684,9 @@ async function start(where: CityId | GeoPlace) {
   }
 
   /** Drop into any spot on Earth (streams it in behind a fade). */
-  async function dropAt(lat: number, lon: number, name: string) {
-    if (!earth || busy) return;
+  async function dropAt(lat: number, lon: number, name: string): Promise<boolean> {
+    if (!earth || busy) return false;
+    let there = false;
     overlook?.close();
     if (interior) await exitBuilding();
     if (generic) await exitGeneric('door', 0);
@@ -880,6 +696,7 @@ async function start(where: CityId | GeoPlace) {
     try {
       const pos = await earth.teleport(lat, lon, (m) => { if (t) t.innerHTML = esc(m); });
       player.setWorld(place.world, pos, player.facing);
+      there = true;
       if (haversine(earth.home, { lat, lon }) > 2000) track('explore_teleport', { km: Math.round(haversine(earth.home, { lat, lon }) / 1000) });
     } catch (e) {
       toast(`Couldn't get there: ${esc((e as Error).message)}`);
@@ -887,6 +704,7 @@ async function start(where: CityId | GeoPlace) {
     t?.remove();
     await fade(false);
     busy = false;
+    return there;
   }
   const siteGeo = (s: Site) => earth!.frame.toGeo(s.approach.x, s.approach.z);
   const setWaypoint = (s: Site) => {
@@ -898,8 +716,9 @@ async function start(where: CityId | GeoPlace) {
     toast(`Waypoint set: <b>${esc(s.repo.name)}</b>`);
   };
   /**
-   * Where to stand outside a door: 6 m out on the street if that's open, else the nearest open spot in
-   * front of it (not inside a wall, on top of a canopy or in water). Faces the door.
+   * Where to stand outside a door: on the street in front of it, on open ground where the door's prompt
+   * already shows (a phone has no walking, so there is no stepping closer), else the nearest open spot
+   * (not inside a wall, on top of a canopy or in water). Faces the door.
    */
   /** Open ground to stand on: not inside a wall, on top of a canopy or in water. */
   const standable = (x: number, z: number) => {
@@ -915,7 +734,8 @@ async function start(where: CityId | GeoPlace) {
     const clear = standable;
     const side = new THREE.Vector3(-s.doorOut.z, 0, s.doorOut.x);
     let at: THREE.Vector3 | null = null;
-    search: for (const d of [6, 5, 7, 4, 8, 3.5, 9, 3, 10, 2.5]) for (const l of [0, 1.5, -1.5, 3, -3]) {
+    search: for (const near of [true, false]) for (const d of [6, 5, 7, 4, 8, 3.5, 9, 3, 10, 2.5]) for (const l of [0, 1.5, -1.5, 3, -3]) {
+      if (near !== Math.hypot(d, l) < doorReach(s)) continue;
       const p = s.approach.clone().addScaledVector(s.doorOut, d).addScaledVector(side, l);
       if (clear(p.x, p.z)) { at = p; break search; }
     }
@@ -982,7 +802,7 @@ async function start(where: CityId | GeoPlace) {
       const told = Number(localStorage.getItem('ow.map.back')) || 0;
       if (told < 3) {
         localStorage.setItem('ow.map.back', String(told + 1));
-        toast(`You are on the street. Press <b>${keymap.label('city-view')}</b> for the city map.`, 7000);
+        toast(TOUCH ? 'You are on the street. Drag to look around. <b>City map</b> takes you back up.' : `You are on the street. Press <b>${keymap.label('city-view')}</b> for the city map.`, 7000);
       }
     } catch (e) {
       toast(`Couldn't land there: ${esc((e as Error).message)}`);
@@ -1002,58 +822,49 @@ async function start(where: CityId | GeoPlace) {
     if (!site.repo.sshcodeProject && !site.repo.chatProject) return enterBuilding(site.repo);
     const hit = officeHit(site);
     if (!hit) {
-      toast(`The office entrance for <b>${esc(site.repo.name)}</b> is unavailable in this neighborhood.`);
+      toast(`The office entrance for <b>${esc(roomName({ site, name: shownName(site.repo) }))}</b> is unavailable in this neighborhood.`);
       if (site.repo.sshcodeProject) showActivity(site);
       return Promise.resolve();
     }
     const atDesks = () => (residents?.snapshot ?? []).filter((r) =>
       r.site.repo.name === site.repo.name && (r.phase === 'At work' || r.phase === 'Waiting for input')).map(asRoomOccupant);
     // The Chairman's building is his boardroom: he is at his desk, whoever else works here sits at the board table.
-    const room = chatCity?.isHeadquarters(site)
+    const room = offices.isHeadquarters(site)
       ? enterGeneric(hit, 'office', () => buildBoardroom({
         people: () => [masterOccupant(), ...atDesks()], arrive, pmrem: engine.pmrem, lite: engine.renderer.xr.isPresenting,
-        glow: (strength) => { engine.bloom.strength = strength; }, title: `${site.repo.name} · The Boardroom`,
+        glow: (strength) => { engine.bloom.strength = strength; }, title: `${shownName(site.repo)} · The Boardroom`,
       }))
-      : enterGeneric(hit, 'office', undefined, { name: site.repo.name, occupants: { kind: 'working', list: atDesks } });
+      : enterGeneric(hit, 'office', undefined, { name: shownName(site.repo), site, occupants: { kind: 'working', list: atDesks } });
     return room.then(() => { officeSite = generic ? site : null; });
   }
-  const masterOccupant = () => {
-    const t = chatCity?.masterThread() ?? null;
-    const working = t?.status === 'running', fresh = !working && !!t?.unread;
-    return {
-      id: MASTER, name: chairName(), seed: 11, action: () => dock?.openMaster(), task: t?.title ?? 'Ask him anything', accent: masterAccent(),
-      waiting: fresh, resting: !working && !fresh, label: 'Speak to the Chairman', lead: true,
-      listening: voice?.state.phase === 'listening', talking: !!voice?.state.talking,
-    };
-  };
+  const masterOccupant = () => ({
+    id: MASTER, name: chairName(), seed: 11, action: () => work?.open(), task: summaryWords(), accent: masterAccent(),
+    waiting: false, resting: true, label: 'See who is working', lead: true, listening: voice?.state.phase === 'listening', talking: !!voice?.state.talking,
+  });
+  const summaryWords = () => { const n = workingNow(), ask = attention(); return [ask ? `${ask} ${ask > 1 ? 'need' : 'needs'} you` : '', n ? `${n} working` : ''].filter(Boolean).join(', ') || 'Nobody is at work'; };
   /** Go and stand before the Chairman's desk: across town if need be, then through his door. */
   async function visitMaster() {
-    const site = chatCity?.headquarters();
+    const site = offices.headquarters();
     if (!site) { toast("The Chairman's office is not on this map."); return; }
     if (busy || photo.active) return;
     closePanel();
-    if (generic && officeSite === site) { dock?.openMaster(); return; }
+    if (generic && officeSite === site) { work?.open(); return; }
     streetFirstPerson = true;
     await travelTo(site);
     await enterResidentOffice(site, 'desk');
     track('chairman_visited', {});
   }
   const asRoomOccupant = (r: ResidentInfo) => ({
-    id: r.id, name: r.name, seed: hashStr(r.id), action: () => inspectResident(r.id), task: r.title,
-    accent: botAccent(r.provider, r.model), waiting: r.phase === 'Waiting for input',
-    // One of your chats opens as the chat it is; an agent started elsewhere has a page of its own.
-    label: threadOf(r.id) ? undefined : `Check on ${r.name}`,
+    id: r.id, name: r.name, seed: hashStr(r.id), action: () => openAgent(r.id), task: r.title,
+    accent: botAccent(r.provider, r.model), waiting: r.phase === 'Waiting for input', label: 'See the work',
   });
-  function showActivity(site: Site) {
-    openProjectActivity(site.repo.name, () => {
-      const matches = (run: SshcodeRun) => activityBuilding(run) === site.repo.name;
-      return { active: activity?.active.filter(matches) ?? [], recent: activity?.recent.filter(matches) ?? [] };
-    }, (run) => {
-      void travelTo(site).then(() => arrivals.start(`replay:${++replayId}`, run.provider, site, .5));
-    }, earth ? () => {
-      void travelTo(site).then(() => enterResidentOffice(site));
-    } : undefined);
-  }
+  /** What is going on in a building, to choose from. */
+  function showActivity(site: Site) { closePanel(); work?.open({ building: site.repo.name }); }
+  /** The walk to the building once more. */
+  const watchArrival = (item: WorkItem) => {
+    const site = siteByRepo.get(item.building);
+    if (site) void travelTo(site).then(() => arrivals.start(`replay:${++replayId}`, item.app, site, .5));
+  };
 
   const startedAgents = new Set<string>();
   function startArrivals() {
@@ -1079,27 +890,26 @@ async function start(where: CityId | GeoPlace) {
       const name = activityBuilding(run);
       const site = name ? siteByRepo.get(name) : undefined;
       if (!site) continue;
-      const state = run.finishedAt ? 'idle' : run.status === 'waiting' ? 'waiting'
+      // (One that ended with a question which nobody answered yet waits, whatever its app says.)
+      const asks = stillAsks(run), state = asks ? 'waiting' : run.finishedAt ? 'idle' : run.status === 'waiting' ? 'waiting'
         : run.status === 'running' ? 'running' : 'prompted';
-      jobs.set(residentId, { id: residentId, name: run.provider, provider: run.provider,
-        title: run.title, model: run.model, state, site, assignmentId: run.id,
+      jobs.set(residentId, { id: residentId, name: appName(run.provider), provider: run.provider, failed: standing(run) === 'error',
+        title: `${appName(run.provider)} · ${STANDING[asks ? 'ask' : standing(run)]}`, doing: run.doing, model: run.model, state, site, assignmentId: run.id,
         parentId: run.parentResidentId ? `sshcode:${run.parentResidentId}` : undefined });
     }
-    for (const agent of ctx.agents.values()) {
+    for (const agent of savedRuns()) {
       const site = siteByRepo.get(agent.repo);
       if (!site) continue;
-      const state = agent.status === 'needs_input' ? 'waiting' : agent.status === 'running' ? 'running'
-        : agent.status === 'preparing' ? 'prompted' : 'idle';
+      const state = agent.status === 'needs_input' ? 'waiting' : 'idle';
       const id = `openworld:${agent.id}`;
       jobs.set(id, { id, name: agent.name, provider: agent.provider === 'codex' ? 'Codex'
         : agent.provider === 'gemini' ? 'Gemini' : agent.provider === 'grok' ? 'Grok'
-        : agent.provider === 'opencode' ? 'OpenCode' : 'Claude Code', title: agent.task, state, site, assignmentId: agent.id });
+        : agent.provider === 'opencode' ? 'OpenCode' : 'Claude Code', title: `${appName(agent.provider)} · Agent Lab`, state, site, assignmentId: agent.id });
     }
     const ordered = [...jobs.values()].sort((a, b) => Number(a.state === 'idle') - Number(b.state === 'idle'));
-    // Agents from the chat always have a place in the city; other work fills the apartments that are left.
-    const mine = chatCity?.work() ?? [];
+    // Whoever is at work has a place in the city; the rest fill the apartments that are left.
     const busyOthers = ordered.filter((job) => job.state !== 'idle').length;
-    residents.sync([...mine, ...ordered.slice(0, Math.max(busyOthers, (mine.length ? 20 : 16) - mine.length))]);
+    residents.sync(ordered.slice(0, Math.max(busyOthers, 16)));
     if (frameLater && overlook?.active && residents.snapshot.length) {
       frameLater = false;
       const frame = mapFrame();
@@ -1146,7 +956,7 @@ async function start(where: CityId | GeoPlace) {
         }
         if (hit) {
           await enterGeneric(hit, 'office', undefined, {
-            name: resident.meetup.name,
+            name: resident.meetup.name, site,
             occupants: { kind: 'meeting', list: () => (residents?.snapshot ?? []).filter((r) =>
               r.indoors && r.meetup?.project === site.repo.name).map(asRoomOccupant) },
           });
@@ -1176,40 +986,19 @@ async function start(where: CityId | GeoPlace) {
     player.setWorld(w, spot, Math.atan2(point.x - spot.x, point.z - spot.z));
   }
 
-  function inspectResident(id: string) {
-    // An agent from the chat: talking to it is the chat itself. On the map it opens beside the city, which stays up.
-    const thread = threadOf(id);
-    if (thread && dock) { closePanel(); dock.open(thread); return; }
-    const resident = residents?.snapshot.find((r) => r.id === id);
-    if (!resident) return;
-    const panel = openPanel({ title: resident.name, subtitle: esc(resident.provider) });
-    const heading = document.createElement('h4');
-    heading.textContent = resident.title;
-    const report = document.createElement('p');
-    report.className = 'list-item';
-    panel.body.append(heading, report);
-    const update = () => {
-      const current = residents?.snapshot.find((r) => r.id === id) ?? resident;
-      const status = { prompted: 'New assignment', running: 'Working', waiting: 'Waiting for input', idle: 'Off duty' }[current.state];
-      report.textContent = [current.phase, status, current.site.repo.name, current.model].filter(Boolean).join(' · ');
-    };
-    update();
-    const timer = setInterval(update, 500);
-    panel.onClose(() => clearInterval(timer));
-    const sshRun = [...(activity?.active ?? []), ...(activity?.recent ?? [])].find((r) => `sshcode:${r.residentId}` === id);
-    const actions = [
-      ['Visit project', () => { void travelTo(resident.site).then(() => enterResidentOffice(resident.site)); }],
-      ['Visit apartment', () => { void enterAgentApartment(resident.home); }],
-    ] as [string, () => void][];
-    if (sshRun?.threadId) actions.unshift(['Open thread', () => { openCityInbox(readCityInbox, sshRun); }]);
-    for (const [text, action] of actions) {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'btn';
-      button.textContent = text;
-      button.addEventListener('click', () => { panel.close(); action(); });
-      panel.footer.append(button);
+  /** Watch an agent go about its day: the map rides along with it. */
+  async function followWork(item: WorkItem) {
+    const sample = DEMO ? sampleOf(item.id) : null;
+    if (sample) {
+      track('demo_sample', { id: sample.id });
+      if (demoFeed.start(sample.id, Date.now() / 1000)) await refreshSshcode();
     }
+    if (overlook && !overlook.active) await toggleCityView();
+    // On a phone the sheet steps aside: the agent has the screen.
+    if (matchMedia('(max-width: 700px)').matches) work?.close();
+    if (overlook?.active && residents?.snapshot.some((r) => r.id === item.id)) { overlook.watch(item.id); return; }
+    const site = siteByRepo.get(item.building);
+    if (site) await travelTo(site); else toast('This agent has no place in the city yet.');
   }
 
   /** The residents list lives on the map: go there if need be, then bring it out. */
@@ -1217,8 +1006,8 @@ async function start(where: CityId | GeoPlace) {
     if (!overlook) return;
     if (!overlook.active) await toggleCityView();
     if (!overlook.showResidents()) { toast('The residents list opens on the city map.'); return; }
-    // On a narrow screen the chat covers the map: step aside so the list can be seen.
-    if (matchMedia('(max-width: 700px)').matches) dock?.close();
+    // Both have the same corner.
+    work?.close();
   }
   async function toggleCityView() {
     if (!overlook || !earth || busy || photo.active || studio.busy || engine.renderer.xr.isPresenting || panelOpen()) return;
@@ -1290,42 +1079,211 @@ async function start(where: CityId | GeoPlace) {
   let activitySignature = JSON.stringify(activity);
   let nextPlacement = 0;
   let placementProjects = '';
-  let activitySyncing = false;
+  let activitySyncing: Promise<boolean> | null = null;
   let activityTimer: ReturnType<typeof setTimeout> | undefined;
-  async function refreshSshcode() {
-    if (activitySyncing) return;
+  /** Read who is at work, now. False when it could not be read (the last that was known stays). One read at a time. */
+  function refreshSshcode(): Promise<boolean> {
     clearTimeout(activityTimer);
-    activitySyncing = true;
-    try {
-      const next = await fetchSshcodeActivity();
-      const signature = JSON.stringify(next);
-      let additions: Site[] = [];
-      const projects = localProjects(next).filter((project) => !siteByRepo.has(project.name));
-      const requested = JSON.stringify(projects.map((project) => project.name).sort());
-      if (earth && projects.length && sitesHere() && (requested !== placementProjects || Date.now() >= nextPlacement)) {
-        additions = await earth.addProjectSites(projects);
-        placementProjects = requested;
-        nextPlacement = Date.now() + 30_000;
+    return activitySyncing ??= readActivity().finally(() => {
+      activitySyncing = null;
+      activityTimer = setTimeout(refreshSshcode, 2500);
+    });
+  }
+  /** Who stopped, or stopped to ask, since the last look: say so when nobody is looking at this window. */
+  function tellNews(was: SshcodeActivity, next: SshcodeActivity) {
+    const before = new Map(was.active.map((run) => [run.id, run.status]));
+    const project = (run: SshcodeRun) => projectLabel(next.projects.find((x) => x.id === run.projectId)?.name ?? '');
+    for (const run of [...next.active, ...next.recent]) {
+      const old = before.get(run.id), how = standing(run);
+      if (old === undefined || old === run.status || how === 'work') continue;
+      const open = () => openAgent(`sshcode:${run.residentId}`), words = `${appName(run.provider)} · ${STANDING[how]}`;
+      if (how !== 'done') {
+        const note = workToast(`<b>${esc(project(run))}</b> · ${esc(words)}`, 9000);
+        note.style.cursor = 'pointer';
+        note.addEventListener('click', () => { note.remove(); open(); });
       }
-      if (signature !== activitySignature || additions.length) {
-        const live = new Set(next?.active.map((run) => run.id));
-        for (const old of activity?.active ?? []) if (!live.has(old.id)) arrivals.stop(`sshcode:${old.id}`);
-        for (const site of additions) siteByRepo.set(site.repo.name, site);
-        activity = next;
-        activitySignature = signature;
-        indexActivity();
-        if (!interior && !generic && !busy) {
-          if (additions.length) addCityInteractions();
-          else refreshCityLabels();
-        }
-        startArrivals();
-        for (const id of startedAgents) if (!live.has(id)) startedAgents.delete(id);
-      }
-    } catch { /* Keep the last valid snapshot during a short read or connection failure. */ }
-    finally {
-      activitySyncing = false;
-      activityTimer = setTimeout(refreshSshcode, document.querySelector('.city-inbox') ? 1450 : 2500);
+      // And when OpenWorld is not the window in front: a desktop notification, if you asked for them.
+      if (notify(project(run), words, `ow-work-${run.residentId}`, open)) track('chat_notified', { error: how === 'error' });
     }
+  }
+  /** Reads are numbered as they are asked for: an answer that was asked for before the one on show is too late to count. */
+  const reads = new Newest<SshcodeActivity>(activity, () => projects.hidden);
+  /** A session in the newest of them, from the moment that came. (`activity` follows once its buildings are up.) */
+  const latestRun = (key: string) => [...reads.value?.active ?? [], ...reads.value?.recent ?? []].find((run) => workKey(run) === key);
+  /** The classic cities have no other building to give: theirs wait here, and get their doors and tags back. */
+  const setAside: Site[] = [];
+  function bringBack(allowed: (repo: Repo) => boolean) {
+    let any = false;
+    for (let i = setAside.length - 1; i >= 0; i--) {
+      if (!allowed(setAside[i].repo)) continue;
+      const [site] = setAside.splice(i, 1);
+      place.sites.push(site);
+      siteByRepo.set(site.repo.name, site);
+      any = true;
+    }
+    if (any && !interior && !generic && !busy) addCityInteractions();
+  }
+  /** Take buildings out of the city: the ones that may no longer be shown. */
+  function dropSites(gone: Site[], keep = projects.unsure) {
+    if (!gone.length) return;
+    const names = new Set(gone.map((site) => site.repo.name));
+    // Not known for sure: they come back where they were as soon as it is.
+    if (earth) earth.removeProjectSites(names, keep);
+    else for (let i = place.sites.length - 1; i >= 0; i--) if (names.has(place.sites[i].repo.name)) setAside.push(...place.sites.splice(i, 1));
+    directory?.close();
+    for (const note of document.querySelectorAll('#toasts .toast')) if ([...names].some((name) => note.textContent?.includes(name) || note.textContent?.includes(projectLabel(name)))) note.remove();
+    for (const name of names) siteByRepo.delete(name);
+    if (waypoint && names.has(waypoint.name)) waypoint = null;
+    if (minimap?.waypoint?.name && names.has(minimap.waypoint.name)) minimap.waypoint = null;
+    // The flight there goes on, to a place without a name.
+    if (autopilot.target && names.has(autopilot.target.name)) autopilot.target.name = 'the waypoint';
+    offices.reset();
+    if (!interior && !generic && !busy) addCityInteractions();
+  }
+  /** Private projects were hidden, here or in another window. Every read that was asked for before this is out of date. */
+  function hideProjects() {
+    const now = projects.unsure ? 'unsure' : 'sure', news = now !== hid;
+    hid = now;
+    saved.forget();
+    void takeActivity(null, reads.hide());
+    residents?.forget((id) => id.startsWith('openworld:'));
+    const listed = new Set(projects.list.map((p) => p.id));
+    dropSites([...siteByRepo.values()].filter(({ repo }) => repo.sshcodeProject || (repo.chatProject && !listed.has(repo.chatProject))));
+    if (news && now === 'sure') {
+      // Now it is sure: nothing is kept for coming back.
+      earth?.removeProjectSites(new Set());
+      hideRepos();
+    }
+    // Not known for sure: the buildings stay, without what was counted of this computer's own runs.
+    if (news && now === 'unsure') pulse.forget(() => true);
+    if (generic?.office) generic.it.rename?.(roomName(generic.office));
+    if (news) redrawAll();
+  }
+  /** What was last heard: not hidden (''), hidden, or not known for sure. */
+  let hid: '' | 'unsure' | 'sure' = '';
+  /** Your private repos leave the city, and you leave theirs. Their places are kept, so that they can come back to them. */
+  function hideRepos() {
+    for (let i = repos.length - 1; i >= 0; i--) if (repos[i].isPrivate) putAway.add(repos.splice(i, 1)[0].name);
+    pulse.forget((name) => repos.some((repo) => repo.name === name));
+    pulse.load();
+    dropSites([...siteByRepo.values()].filter(({ repo }) => revoked(repo)), true);
+    if (!interior || !revoked(interior.repo)) return;
+    if (!document.querySelector('#panel-root .settings-panel')) closePanel();
+    stepOut('door');
+    lastDoor = null;
+    toast('Private projects are hidden now, so you are back on the street.', 7000);
+  }
+  /** Every page, message and picture that shows work of this computer: made again now, not when its turn comes. */
+  function redrawAll() {
+    work?.revoke();
+    timeline.clear();
+    dropWorkToasts();
+    closeNotes();
+    directory?.close();
+    if (document.querySelector('#panel-root .boardroom-panel')) closePanel();
+    overlook?.revoke();
+    renewBriefing();
+    interior?.privacy();
+    generic?.it.redraw?.();
+    studio.recheck();
+    hud?.forget();
+    for (const id of ['hud-location', 'hud-agents']) $(id).textContent = '';
+    $('hud-agents').classList.add('hidden');
+    if (!interior && !generic && !busy) addCityInteractions();
+    retitle();
+    redrawXr?.();
+  }
+  let redrawXr: (() => void) | null = null;
+  /** Your private repos may be shown again: ask which there are, and take in the ones that were put away. */
+  async function returnRepos() {
+    if (projects.hidden || ![...putAway].some((name) => !repos.some((repo) => repo.name === name))) return;
+    const { turn } = projects, now = await Promise.race([api.repos(), new Promise<null>((ok) => { setTimeout(() => ok(null), 4500); })]).catch(() => null);
+    if (!now || projects.hidden || turn !== projects.turn) return;
+    knowRepos(now);
+    for (const name of [...putAway]) {
+      const repo = now.find((x) => x.name === name);
+      if (!repo) putAway.delete(name); else if (!repos.some((x) => x.name === name)) repos.push(repo);
+    }
+    if (!earth) bringBack((repo) => putAway.has(repo.name));
+  }
+  /** They may be shown (again). */
+  function showProjects() {
+    hid = '';
+    bringBack((repo) => !!repo.chatProject && projects.list.some((p) => p.id === repo.chatProject));
+    if (generic?.office) generic.it.rename?.(roomName(generic.office));
+    pulse.load();
+    renewBriefing();
+    interior?.privacy();
+    void readSaved().then(syncResidents, () => {});
+    // A repo that comes back has its own building: work in it is not to be given another.
+    void returnRepos().then(() => placeProjects()).then(() => refreshSshcode());
+  }
+  async function readActivity(): Promise<boolean> {
+    const n = reads.ask();
+    try { return await takeActivity(await fetchSshcodeActivity(), n); }
+    catch { return false; /* Keep the last valid snapshot during a short read or connection failure. */ }
+  }
+  /** Read for one click, whatever else is being read. The city learns from it too, and nobody waits for that. */
+  async function freshWork() {
+    const n = reads.ask(), feed = await fetchFreshActivity();
+    void takeActivity(feed.activity, n).catch(() => false);
+    return { ...feed, activity: reads.heard(feed.activity, n) };
+  }
+  async function takeActivity(read: SshcodeActivity | null, n: number): Promise<boolean> {
+    if (!reads.take(read, n)) return true;
+    const next = reads.value;
+    const signature = JSON.stringify(next);
+    // What may no longer be seen goes first, whatever else there is to do.
+    if (!next && activity) {
+      activity = null;
+      activitySignature = signature;
+      indexActivity();
+      for (const id of startedAgents) arrivals.stop(`sshcode:${id}`);
+      startedAgents.clear();
+      residents?.forget((id) => id.startsWith('sshcode:'));
+      timeline.clear();
+      placementProjects = '';
+      nextPlacement = 0;
+      if (!interior && !generic && !busy) addCityInteractions();
+      syncResidents();
+      return true;
+    }
+    if (!earth && next && setAside.length) { const names = new Set(localProjects(next).map((p) => p.name)); bringBack((repo) => !!repo.sshcodeProject && names.has(repo.name)); }
+    let additions: Site[] = [];
+    const missing = localProjects(next).filter((project) => !siteByRepo.has(project.name));
+    const requested = JSON.stringify(missing.map((project) => project.name).sort());
+    if (earth && missing.length && sitesHere() && (requested !== placementProjects || Date.now() >= nextPlacement)) {
+      // Only for projects the newest read still has: hidden meanwhile, no building goes up.
+      additions = await placeWanted(missing, (repo) => localProjects(reads.value).some((project) => project.name === repo.name), earth);
+      if (reads.current(n)) { placementProjects = requested; nextPlacement = Date.now() + 30_000; }
+    }
+    // Something newer came while the buildings went up.
+    if (!reads.current(n)) {
+      for (const site of additions) siteByRepo.set(site.repo.name, site);
+      if (additions.length) activitySignature = '';
+      return true;
+    }
+    if (signature !== activitySignature || additions.length) {
+      const live = new Set(next?.active.map((run) => run.id));
+      for (const old of activity?.active ?? []) if (!live.has(old.id)) arrivals.stop(`sshcode:${old.id}`);
+      for (const site of additions) siteByRepo.set(site.repo.name, site);
+      const was = activity;
+      activity = next;
+      followSaved();
+      activitySignature = signature;
+      indexActivity();
+      // Whoever set out says it on the street from the start, not at a desk first.
+      syncResidents();
+      if (!DEMO && was && next) tellNews(was, next);
+      if (!interior && !generic && !busy) {
+        if (additions.length) addCityInteractions();
+        else refreshCityLabels();
+      }
+      startArrivals();
+      for (const id of startedAgents) if (!live.has(id)) startedAgents.delete(id);
+    // No news of the sessions. A read of the saved runs that failed is made up for all the same.
+    } else saved.catchUp(() => activity, savedChanged);
+    return true;
   }
 
   // ---- Home: your apartment on Central Park South, reachable from anywhere on Earth ----
@@ -1336,14 +1294,13 @@ async function start(where: CityId | GeoPlace) {
     if (!hit || !r) return;
     await enterGeneric(hit, 'apartments', () => buildHomeInterior({
       renderer: engine.renderer, city: cityScene, dayNight, robot, hit, floor: r.floor, view: r.view,
-      agents: () => [...ctx.agents.values()].sort((a, b) => Number(b.status === 'running') - Number(a.status === 'running') || b.startedAt.localeCompare(a.startedAt)),
-      openAgents: () => { openCityInbox(readCityInbox); },
+      work: () => itemsIn(),
       briefing: currentBriefing,
       openBriefing: () => openBriefingPanel(briefingHooks, 'desk'),
     }));
     // Back home: the briefing is on the desk.
     const b = currentBriefing();
-    if (generic && b && waiting(b)) toast(`<b>Your briefing is on the desk.</b> ${esc(b.headline)}`, 8000);
+    if (generic && b && waiting(b)) workToast(`<b>Your briefing is on the desk.</b> ${esc(b.headline)}`, 8000);
   };
   const goHome = async () => {
     if (!earth || !home) { toast(`Home is at <b>${esc(HOME.address)}</b>, New York. Start anywhere on Earth to visit it.`); return; }
@@ -1397,11 +1354,9 @@ async function start(where: CityId | GeoPlace) {
     wave: () => { if (player.mode === 'walk') robot.play('wave'); },
   });
 
-  // Agents with a question raise a card, wherever you are.
-  installRing(ctx);
   const briefingHooks: BriefingHooks = {
     travelTo: (repo) => { const s = siteByRepo.get(repo); if (s) void travelTo(s); },
-    openAgent: (id) => openReview(id),
+    openAgent: (id) => openAgent(`openworld:${id}`),
     goHome: earth ? () => { void goHome().then(() => enterHome()); } : undefined,
   };
 
@@ -1415,7 +1370,7 @@ async function start(where: CityId | GeoPlace) {
     if (now - busyAt < 500) return busyNames;
     busyAt = now;
     const counts = agentsByRepo();
-    busyNames = new Set(place.sites.filter((s) => (counts.get(s.repo.name) ?? 0) > 0 || !!chatCity?.progress(s)).map((s) => s.repo.name));
+    busyNames = new Set(place.sites.filter((s) => (counts.get(s.repo.name) ?? 0) > 0 ).map((s) => s.repo.name));
     return busyNames;
   };
   const markers = (): MapMarker[] => [
@@ -1436,7 +1391,7 @@ async function start(where: CityId | GeoPlace) {
       onMoveCity: (lat, lon, name) => {
         void reverseGeo(lat, lon).then((g) => switchCity({ name: g?.name || name, label: g?.label || name, lat, lon, countryCode: g?.countryCode ?? '', kind: g?.kind ?? 'city' }));
       },
-      onChat: dock ? () => { dock.open(); dock.summon(); } : undefined,
+      onActivity: work ? () => work!.open() : undefined,
       // Indoors you stand in the interior's own space: the map shows the building you're in.
       here: () => { const a = interior && lastDoor ? lastDoor.door : generic ? generic.hit.point : player.position; return { ...earth.frame.toGeo(a.x, a.z), heading: headingDeg() }; },
       markers,
@@ -1539,19 +1494,15 @@ async function start(where: CityId | GeoPlace) {
   input.onPress('KeyX', () => { if (!panelOpen() && player.mode === 'walk' && player.speed < 0.5) robot.play(robot.state === 'sit' ? 'idle' : 'sit'); });
   const showDirectory = () => {
     if (panelOpen() || interior) return;
-    openDirectory(place.sites, agentsByRepo(), place.title, { waypoint: setWaypoint, travel: travelTo,
+    directory = openDirectory(place.sites, agentsByRepo(), place.title, { waypoint: setWaypoint, travel: travelTo,
       activity: (s) => s.repo.sshcodeProject || [...activityKeys.values()].includes(s.repo.name) ? () => showActivity(s) : undefined, home: earth ? { address: HOME.address, waypoint: waypointHome, travel: () => { void goHome(); } } : undefined });
   };
   input.onPress('Tab', showDirectory);
   installSettings({ location: () => hud?.location ?? null });
-  // ---- Voice (Speak in the chat bar): say it and the city does it; anything else goes to the Chairman ----
-  const chatProjectNamed = (name: string) => {
-    const site = siteByRepo.get(name);
-    return (site && chatCity?.projectOf(site)) || chat.projects.find((p) => p.name.toLowerCase() === name.toLowerCase()) || null;
-  };
+  // ---- Voice (Speak in Activity, or its key): say it and the city does it ----
   const siteNamed = (name: string) => {
-    const p = chatProjectNamed(name);
-    return siteByRepo.get(name) ?? (p && chatCity?.site(p.id)) ?? null;
+    const own = projects.list.find((p) => p.name.toLowerCase() === name.toLowerCase());
+    return siteByRepo.get(name) ?? (own ? offices.site(own.id) : null);
   };
   const leaveRoom = async () => { if (interior) await exitBuilding(); if (generic) await exitGeneric('door', 0); };
   const TIME_SAID = { real: 'The real time.', morning: 'Morning.', midday: 'Midday.', evening: 'Evening.', night: 'Night.' };
@@ -1581,7 +1532,7 @@ async function start(where: CityId | GeoPlace) {
         await goHome();
         return yes('Home.');
       case 'chairman':
-        if (!chatCity?.headquarters()) return no("The Chairman's office is not on this map.");
+        if (!offices.headquarters()) return no("The Chairman's office is not on this map.");
         await visitMaster();
         return yes('The boardroom.');
       case 'outside':
@@ -1593,8 +1544,7 @@ async function start(where: CityId | GeoPlace) {
       case 'open':
         switch (intent.what) {
           case 'settings': openSettings(); return yes('Settings.');
-          case 'chat': if (!dock) return no('The chat is in the app.'); closePanel(); dock.open(); return yes('The chat.');
-          case 'inbox': if (DEMO) return no('The inbox is in the app.'); openCityInbox(readCityInbox); return yes('The inbox.');
+          case 'activity': closePanel(); work?.open(); return yes(`${summaryWords()}.`);
           case 'directory': closePanel(); await leaveRoom(); showDirectory(); return yes('The directory.');
           case 'agents':
             if (!overlook || !residents) return no('Nobody has moved in yet.');
@@ -1607,7 +1557,7 @@ async function start(where: CityId | GeoPlace) {
             openMap();
             return yes('The world.');
         }
-      case 'close': closePanel(); dock?.close(); return yes('Closed.');
+      case 'close': closePanel(); work?.close(); return yes('Closed.');
       case 'look': setPref('look', intent.to); return yes(LOOK_SAID[intent.to]);
       case 'theme': setPref('chatTheme', intent.to); return yes(intent.to === 'dark' ? 'Dark.' : 'Light.');
       case 'sound':
@@ -1633,163 +1583,111 @@ async function start(where: CityId | GeoPlace) {
         return yes(intent.inside && (interior || generic) ? `Inside ${site.repo.name}.` : `${site.repo.name}.`);
       }
       case 'watch': {
-        const t = chat.thread(intent.chat);
-        if (!t) return no('That chat is gone.');
-        if (t.id === masterThreadId()) { await visitMaster(); return yes('The boardroom.'); }
+        const item = itemsIn().find((x) => x.id === intent.agent);
+        if (!item) return no('That session was closed or is hidden now.');
         closePanel();
-        const body = residents?.snapshot.find((r) => r.id === `chat:${t.id}`), site = chatCity?.site(t.projectId);
-        if (body) { await meetResident(body); return yes(t.title); }
-        if (site) { streetFirstPerson = true; await travelTo(site); return yes(`${site.repo.name}.`); }
-        return no('That agent has no place in the city yet.');
+        await followWork(item);
+        return yes(`${item.app} in ${item.project}.`);
+      }
+      case 'ask': {
+        // Agents are answered in their own app. This is the way to them.
+        const site = intent.project === null ? null : siteNamed(intent.project);
+        closePanel();
+        work?.open(site ? { building: site.repo.name } : {});
+        return no(intent.project === null ? 'Agents are answered in their own app. Here is who is at work.' : `${intent.project} is answered in its own app. Here is its work.`);
       }
       default: return no('');
     }
   }
-  /** What was asked aloud and has not been answered yet: the words, and the chat they went to (null while that chat is being started). */
-  let voicePending: { thread: string | null; text: string; at: number } | null = null;
   const voice: Voice | null = Voice.supported ? new Voice({
     known: () => ({
-      projects: [...new Set([...place.sites.map((s) => s.repo.name), ...chat.projects.map((p) => p.name)])],
-      chats: chat.threads.filter((t) => t.id !== masterThreadId()).map((t) => ({ id: t.id, title: t.title })),
+      projects: [...new Set([...place.sites.map((s) => s.repo.name), ...projects.list.map((p) => p.name)])],
+      agents: itemsIn().map((x) => ({ id: x.id, title: `${x.project} ${x.app}` })),
       chair: givenChairName() || undefined,
     }),
     run: obey,
-    ask: (text, chairman) => { voicePending = { thread: dock?.hear(text, chairman) ?? null, text, at: Date.now() }; },
-    askProject: (name, text) => { const p = chatProjectNamed(name); return !!p && !!dock?.askProject(p.id, text); },
     note: (html, ms) => { toast(html, ms); },
     track,
   }) : null;
   input.onPress('KeyH', () => { if (voice && !photo.active && !studio.busy) voice.toggle(); });
-  // What was asked aloud is answered aloud: the answer to those very words, in the chat they went to, read once.
-  const sameWords = (x: string, y: string) => x.replace(/\s+/g, ' ').trim() === y.replace(/\s+/g, ' ').trim();
-  const wordsOf = (m: ChatMessage) => m.parts.map((part) => (part.t === 'text' ? part.text : '')).join('\n').trim();
-  if (voice) chat.on((e) => {
-    const asked = voicePending;
-    if (e.kind !== 'thread' || !asked || e.was?.status !== 'running') return;
-    if (Date.now() - asked.at > 20 * 60 * 1000) { voicePending = null; return; }
-    // A chat those words started has no name yet: any chat that finishes is looked at, and only its words decide.
-    if (asked.thread && e.id !== asked.thread) return;
-    const t = chat.thread(e.id);
-    if (!t || t.status === 'running') return;
-    void chat.read(t.id).then((full) => {
-      // Asked again since, or answered already.
-      if (voicePending !== asked) return;
-      // The turn that just ended answered the last thing said before it. When that is not what was asked aloud
-      // (the chat was busy and these words waited their turn), the answer is still to come.
-      const at = full.messages.map((m) => m.role).lastIndexOf('assistant');
-      const answer = at > 0 ? full.messages[at] : null;
-      const question = at > 0 ? full.messages.slice(0, at).reverse().find((m) => m.role === 'user') : null;
-      if (!answer || !question || !sameWords(wordsOf(question), asked.text)) return;
-      voicePending = null;
-      voice.reply(answer.error || t.status === 'error' ? 'I hit a problem. It is in the chat.' : wordsOf(answer) || 'Done.');
-    }).catch(() => { /* The chat could not be read: the answer is on screen, and the next thing asked starts over. */ });
+  // ---- Activity (Enter): who is at work, and the way back to each of them ----
+  const body = (item: WorkItem) => residents?.snapshot.find((r) => r.id === item.id) ?? null;
+  const panel: WorkPanel = work = installWork({
+    items: itemsIn,
+    find: findWork,
+    fresh: freshWork,
+    latest: latestRun,
+    resident: (item) => (body(item) ? item.id : null),
+    look: (item) => ({ color: cssColor(accentOf(item)), kind: botFamily(accentOf(item)) }),
+    follow: (item) => { void followWork(item); },
+    arrival: watchArrival,
+    enter: (building) => { const site = siteByRepo.get(building); if (site) void travelTo(site).then(() => enterResidentOffice(site)); },
+    home: (item) => { const r = body(item); if (r) void enterAgentApartment(r.home); },
+    freshSaved: readSaved,
+    residents: residents && !DEMO ? () => { void showResidents(); } : undefined,
+    settings: () => toggleSettings(),
+    speak: voice ? (status) => speakButton(voice, status) : undefined,
+    keys: () => ({ activity: keymap.label('chat'), map: keymap.label('map'), walk: keymap.label('city-view') }),
   });
-
-  // ---- Chat (Enter): any model, in any project, from the corner of the city ----
-  // On the web demo the same chat runs on scripted replies (chat/demoBackend.ts): no model can answer on a public page.
-  const speak = voice ? (status: (words: string | null) => void, where: 'bar' | 'box' = 'bar'): HTMLElement => speakButton(voice, status, where === 'box' ? 'owc-pick owc-hear' : 'owc-speak') : undefined;
-  const dock: ChatDock | null = installChatDock({
-    buildings: {
-      hold: on => { if (overlook) overlook.placing = on; },
-      roofs: () => {
-        if (!overlook?.active || !chatCity || !sitesHere()) return [];
-        const rect = $('game').getBoundingClientRect();
-        return chatCity.workplaces().flatMap(site => {
-          const project = chatCity?.projectOf(site);
-          const roof = site.top.clone().project(engine.camera);
-          if (!project || Math.abs(roof.z) > 1) return [];
-          return [{ id: project.id, x: rect.left + rect.width * (1 + roof.x) / 2, y: rect.top + rect.height * (1 - roof.y) / 2 }];
-        });
-      },
-      at: (x, y) => {
-        const office = sitesHere() && overlook?.buildingAt(x, y);
-        return office ? chatCity?.projectOf(office)?.id ?? null : null;
-      },
-    },
-    freeCursor: () => input.free(),
-    keyLabel: () => keymap.label('chat'),
-    tourKeys: () => ({ speak: keymap.label('speak'), map: keymap.label('map'), walk: keymap.label('city-view') }),
-    chairLook: () => ({ accent: cssColor(masterAccent()), kind: botFamily(masterAccent()) }),
-    // Nothing can be connected on the web demo: where a model would be, it shows where to get OpenWorld.
-    openSettings: (page) => { if (DEMO && page === 'agents') getOpenWorld(); else toggleSettings(page); },
-    // The inbox is work from outside the chat (other apps' agents): there is none on the web demo.
-    openInbox: DEMO ? undefined : () => { openCityInbox(readCityInbox); },
-    inboxCount: DEMO ? undefined : () => attentionCount(readCityInbox()),
-    showResidents: residents ? () => { void showResidents(); } : undefined,
-    panelOpen: () => panelOpen(),
-    phase: (id) => residents?.snapshot.find((r) => r.id === `chat:${id}`)?.phase ?? null,
-    // The chat wears what the map wears: a project's mark, and the color of the bot that works a chat.
-    mark: (pid) => { const site = chatCity?.site(pid), p = chat.project(pid); return markHtml(site && chatCity?.projectOf(site)?.id === p.id ? site.repo : chatRepo(p)); },
-    accent: (id) => cssColor(chatAccent(id)),
-    kind: (id) => botFamily(chatAccent(id)),
-    visitMaster: () => { void visitMaster(); },
-    folderMark: (name) => markHtml(siteNamedLike(name)?.repo ?? chatRepo({ id: '', name, dir: '/' })),
-    // Aimed from the bar (Tab, a name, a reply): the map shows that building, and the list opens its line.
-    aimed: (line) => { showOnMap(line === 'chair' ? null : lineSite(line)); },
-    // The folders are in: a building picked a moment ago that one of them belongs to takes the bar now (never over words in the box).
-    found: () => {
-      boardTick = 0;
-      const name = awaited, site = overlook?.pickedSite;
-      awaited = null;
-      if (!name || !site || site.repo.name !== name || !dock || dock.isOpen || dock.line !== 'chair') return;
-      const to = siteTarget(site);
-      if (to?.kind === 'folder') dock.aim(to, { soft: true, focus: true });
-      else if (!to) dock.pickFolder(name);
-    },
-    lines: () => (board && dock?.listing ? board.lines.map(lineTarget).filter((x): x is BarTarget => !!x) : null),
-    speak,
-    watch: (id) => {
-      if (id === masterThreadId()) { void visitMaster(); return; }
-      const body = residents?.snapshot.find((r) => r.id === `chat:${id}`);
-      const t = chat.thread(id), site = t ? chatCity?.site(t.projectId) : null;
-      if (body) void meetResident(body);
-      else if (site) void travelTo(site);
-      else toast('This agent has no place in the city yet.');
-    },
-  });
-  // The projects go into the chat window, under its bar: one window for the chat and the city's work.
-  if (dock && board) dock.slot.append(boardHost);
-  // A reply landed while you were out in the city: say so, and one click opens it.
-  chat.on((e) => {
-    if (e.kind !== 'thread' || !e.was || e.was.status !== 'running') return;
-    const t = chat.thread(e.id);
-    if (!t || t.status === 'running' || !t.unread) return;
-    const note = toast(t.id === masterThreadId() ? `<b>${esc(TheChair())}</b> · ${t.status === 'error' ? 'hit a problem' : 'new reply'}` : `<b>${esc(t.title)}</b> · ${t.status === 'error' ? 'hit a problem' : 'new reply'} in <b>${esc(chat.project(t.projectId).name)}</b>`, 9000);
-    note.style.cursor = 'pointer';
-    note.addEventListener('click', () => { note.remove(); dock?.open(t.id); });
-    // And when OpenWorld is not the window in front: a desktop notification, if you asked for them.
-    if (notify(t.title, `${t.status === 'error' ? 'Hit a problem' : 'New reply'} in ${chat.project(t.projectId).name}${t.preview ? `\n${t.preview.replace(/[*_`#]/g, '').slice(0, 140)}` : ''}`, `ow-chat-${t.id}`, () => dock?.open(t.id))) track('chat_notified', { error: t.status === 'error' });
-  });
-  // The tab says what is going on, for when OpenWorld is one tab among many: replies waiting, then who is at work.
-  const retitle = () => {
-    const unread = chat.unread;
-    const working = chat.working.length + [...ctx.agents.values()].filter((a) => a.status === 'running' || a.status === 'preparing').length + (activity?.active.length ?? 0);
-    setTabTitle(working, unread.length, unread[0]?.title ?? null);
-  };
+  // One button says what there is to do. The web demo: send a sample agent to work and ride along. The app: until the
+  // first work of any kind shows up, where it will.
+  const idleCity = () => (DEMO || !ctx.agents.size && !activity?.active.length && !activity?.recent.length);
+  let firstTask: HTMLButtonElement | null = null;
+  if (overlook) {
+    firstTask = document.createElement('button');
+    firstTask.type = 'button';
+    firstTask.className = 'city-first-task';
+    firstTask.textContent = DEMO ? 'Follow an agent' : 'Show my agents';
+    firstTask.hidden = true;
+    let told = false, next = 0;
+    firstTask.addEventListener('click', () => {
+      if (!DEMO) { panel.summon(); return; }
+      if (!told) { track('demo_first_task', {}); toast('This is a sample agent in a sample project.', 7000); }
+      told = true;
+      const sample = SAMPLES[next++ % SAMPLES.length], item = itemsIn().find((x) => x.id === `sshcode:${sample.id}`);
+      if (!item) return;
+      // Beside the map there is room to say who this is. A phone keeps the city.
+      if (!matchMedia('(max-width: 700px)').matches) panel.open({ agent: item.id });
+      void followWork(item);
+    });
+    $('hud').append(firstTask);
+  }
+  // The tab says what is going on, for when OpenWorld is one tab among many: who needs you, then who is at work.
+  const retitle = () => setTabTitle(workingNow(), attention());
   retitle();
   setInterval(retitle, 2000);
-  chat.on(retitle);
-  // A project added from the chat gets its building without a restart (on the real map; classic cities place theirs at the start).
-  let placing = false;
-  const placeChatProjects = async () => {
-    if (placing || !earth || !sitesHere()) return;
-    const missing = chatOnly([...siteByRepo.keys()]);
+  // A project you add gets its building without a restart (on the real map; classic cities place theirs at the start).
+  let placing = false, placeAgain = false;
+  const placeProjects = async () => {
+    if (!earth || !sitesHere()) return;
+    // The list changed while buildings went up: once more after that.
+    if (placing) { placeAgain = true; return; }
+    await returnRepos();
+    if (placing) { placeAgain = true; return; }
+    const missing = [...ownOffices([...siteByRepo.keys()]), ...repos.filter((repo) => putAway.has(repo.name) && !siteByRepo.has(repo.name))];
     if (!missing.length) return;
     placing = true;
     try {
-      const additions = await earth.addProjectSites(missing);
-      for (const site of additions) siteByRepo.set(site.repo.name, site);
+      const additions = await placeWanted(missing, (repo) => (repo.chatProject ? projects.list.some((p) => p.id === repo.chatProject) : repos.some((own) => own.name === repo.name)), earth);
+      for (const site of additions) { siteByRepo.set(site.repo.name, site); putAway.delete(site.repo.name); }
       if (additions.length && !interior && !generic && !busy) addCityInteractions();
     } catch { /* The map around home is still loading: the next change tries again. */ }
     placing = false;
+    if (placeAgain) { placeAgain = false; void placeProjects(); }
   };
-  chat.on((e) => {
-    if (e.kind === 'state') void placeChatProjects();
-    // The moment you send, the agent gets up: don't wait for the next roll call.
-    if (e.kind === 'thread' && e.was?.status !== chat.thread(e.id)?.status) syncResidents();
+  let shownTurn = projects.turn;
+  projects.on(() => {
+    const turned = shownTurn !== projects.turn;
+    shownTurn = projects.turn;
+    if (projects.hidden) hideProjects(); else if (turned) showProjects();
+    void placeProjects();
   });
-  setTimeout(() => { void placeChatProjects(); }, 4000);
-  input.onPress('Enter', () => { if (dock && !photo.active && !studio.busy && !panelOpen() && !worldMapOpen()) dock.summon(); });
+  // Hidden, or shown (again), while the city was being built.
+  if (projects.hidden) hideProjects(); else if (projects.turn !== knownFrom) showProjects(); else followSaved();
+  setTimeout(() => { void placeProjects(); }, 4000);
+  // Shown again while you were away from the city: they go up when you are back.
+  setInterval(() => { void placeProjects(); }, 30_000);
+  input.onPress('Enter', (e) => { if (!photo.active && !studio.busy && !panelOpen() && !worldMapOpen()) openWithKey(e, () => panel.summon()); });
   input.onPress('KeyV', () => { void toggleCityView(); });
   // On the street: through the robot's eyes, or from behind it.
   input.onPress('KeyB', () => { if (!overlook?.active && !busy && !photo.active) streetFirstPerson = !streetFirstPerson; });
@@ -1797,12 +1695,11 @@ async function start(where: CityId | GeoPlace) {
   window.addEventListener('pointerdown', () => ambience.start(), { once: true });
 
   // ---- HUD ----
-  $('loading').classList.add('hidden');
   $('hud').classList.remove('hidden');
   toast(local.length
-    ? `Your SSHCode projects are here in <b>${esc(place.title)}</b>. Open the city directory (<b>${keymap.label('directory')}</b>) to find a project, see its work or watch an agent arrive.`
+    ? `Your projects are here in <b>${esc(place.title)}</b>. Open the city directory (<b>${keymap.label('directory')}</b>) to find a project, see its work or watch an agent arrive.`
     : DEMO
-    ? `Welcome to <b>${esc(place.title)}</b>. Open Chats and pick a scripted coding task to watch its agent go to work.${earth ? ` Hold <b>${keymap.label('jump')}</b> in the air to fly, <b>${keymap.label('map')}</b> for the map.` : ''}`
+    ? `Welcome to <b>${esc(place.title)}</b>. The agents here are samples. Follow one to work, or walk into a building.${earth ? ` Hold <b>${keymap.label('jump')}</b> in the air to fly, <b>${keymap.label('map')}</b> for the map.` : ''}`
     : guestSites.length && !repos.length
     ? `Welcome to <b>${esc(place.title)}</b>. Until you connect GitHub, the city is home to ${guestSites.length} famous open-source projects, like <b>${esc(guestSites[0].repo.name)}</b>${guestSites[1] ? ` and <b>${esc(guestSites[1].repo.name)}</b>` : ''}. Walk into any of them. Your own repos move in when you connect GitHub in Settings (<b>${keymap.label('settings')}</b>).${earth ? ` Hold <b>${keymap.label('jump')}</b> in the air to fly, <b>${keymap.label('map')}</b> for the map.` : ''}`
     : !repos.length
@@ -1811,19 +1708,20 @@ async function start(where: CityId | GeoPlace) {
     ? `Welcome to <b>${esc(place.title)}</b>. Your ${repos.length} projects moved in; the tallest tower is <b>${esc(place.sites[0]?.repo.name ?? '')}</b>. Hold <b>${keymap.label('jump')}</b> in the air to fly, <b>${keymap.label('map')}</b> for the map of the world, <b>${keymap.label('settings')}</b> for settings.`
     : `Welcome to <b>${esc(place.title)}</b>. Your ${repos.length} projects are here; the tallest tower is <b>${esc(place.sites[0]?.repo.name ?? '')}</b>. Press <b>${keymap.label('directory')}</b> for the directory.`, 10000).classList.add('city-welcome');
   const locEl = $('hud-location'), timeEl = $('hud-time'), agentEl = $('hud-agents'), lookEl = $('click-to-look');
+  if (TOUCH) lookEl.textContent = 'Drag to look around';
   let hudTimer = 0;
   let exploredFar = false;
   let wxTimer = 0;
   const headingDeg = () => ((Math.atan2(Math.sin(player.yaw), -Math.cos(player.yaw)) * 180) / Math.PI + 360) % 360;
 
-  (window as unknown as { __ow: unknown }).__ow = { voice, THREE, player, robot, makeBot, botAccent, nowBar, dayNight, place, earth, ctx, enterBuilding, exitBuilding, engine, dropAt, photo, ride, residents, overlook, timeline, get generic() { return generic; }, get interior() { return interior; }, visitMaster, chatCity, get dock() { return dock; }, enterGeneric, exitGeneric, get waypoint() { return waypoint; }, setWaypointAt: (lat: number, lon: number, name: string) => { waypoint = { lat, lon, name }; }, autopilot, goHome, pulse: cityPulse.debug, lights: { set: setWorking, level: officeLevel, state: workLight }, openReview, studio, team };
+  (window as unknown as { __ow: unknown }).__ow = { voice, THREE, player, robot, makeBot, botAccent, nowBar, dayNight, place, earth, ctx, enterBuilding, exitBuilding, engine, dropAt, photo, ride, residents, overlook, timeline, get generic() { return generic; }, get interior() { return interior; }, visitMaster, offices, get work() { return work; }, refresh: refreshSshcode, items: itemsIn, enterGeneric, exitGeneric, get waypoint() { return waypoint; }, setWaypointAt: (lat: number, lon: number, name: string) => { waypoint = { lat, lon, name }; }, autopilot, goHome, pulse: cityPulse.debug, lights: { set: setWorking, level: officeLevel, state: workLight }, studio, team };
 
   // ---- VR (Meta Quest, WebXR): Enter VR button, controllers, wrist phone ----
   const xr = installXR({
     engine, input, player, robot, earth,
     sun: () => dayNight.sun,
     vehicles: VEHICLES,
-    phone: apiPhoneSource(() => repos.map((r) => r.name), () => ctx.agents),
+    phone: { items: () => itemsIn() },
     status: () => ({
       place: generic ? generic.it.title : interior ? `${interior.repo.name} HQ` : place.locationName(player.position.x, player.position.z),
       time: dayNight.label(),
@@ -1832,6 +1730,7 @@ async function start(where: CityId | GeoPlace) {
     panelOpen, closePanel,
   });
   xrShift = xr.shift;
+  redrawXr = xr.redraw;
 
   // ---- Loop ----
   // ?hold=1 (debugging): don't draw until window.__owRender is set.
@@ -1840,9 +1739,7 @@ async function start(where: CityId | GeoPlace) {
   let time = 0;
   let resyncResidents = 0;
   let greeted: string | null = null;
-  let tagTick = 0, tagNews = '', boardTick = 0;
-  /** What the map was on at the last look (the building picked, the agent followed), to tell when it moved by itself. */
-  let mapWas: string | null = null, followWas: string | null = null, mapShown = false;
+  let tagTick = 0, tagNews = '', panelTick = 0;
   const entranceVisitors: THREE.Vector3[] = [];
   let labelsForMap = false;
   const youAt = new THREE.Vector3();
@@ -1924,7 +1821,7 @@ async function start(where: CityId | GeoPlace) {
       if (isOverhead) dayNight.shadowReach = THREE.MathUtils.clamp(overlook!.distance * .85, 150, 1100);
       cityPulse.update(dt, center, isOverhead ? 45 : player.agl);
       updateOffices(dt, isOverhead);
-      chatCity?.update(dt, sitesHere());
+      offices.update(dt, sitesHere());
       arrivals.update(dt, center, sitesHere() && !inReplay);
       entranceVisitors.length = 0;
       entranceVisitors.push(...arrivals.visitors, ...(residents?.visitors ?? []));
@@ -1941,50 +1838,29 @@ async function start(where: CityId | GeoPlace) {
       labels.maxVisible = isOverhead ? 30 : 7;
       refreshCityLabels();
     }
-    if (board && overlook && (boardTick -= dt) <= 0) {
-      boardTick = .3;
+    if (overlook && (panelTick -= dt) <= 0) {
+      panelTick = .3;
       const show = isOverhead && !inReplay && !interior && !generic && !busy;
-      // The list opens the project the map is on: the building whose card is up, or the one the followed agent works in.
-      const followed = show && overlook.selected ? residents?.snapshot.find((r) => r.id === overlook.selected) ?? null : null;
-      const mapKey = show ? overlook.pickedSite?.repo.name ?? followed?.site.repo.name ?? null : null;
-      if (dock) {
-        // On the map the lines under the bar say who it talks to. In a narrow window the residents panel takes
-        // their place while it is open (overlook.css), and the bar says who it talks to itself, as on the street.
-        dock.listing = show && !(window.innerWidth > 700 && window.innerWidth <= 1100 && document.body.classList.contains('city-roster-open'));
-        // You moved the map (an agent picked on it, or the pick put away): the bar follows, unless words wait in its box.
-        // An agent the camera went to see by itself (the tour of a city left alone) never changes who the bar talks to.
-        const yours = overlook.touring ? null : followed;
-        const barKey = show ? overlook.pickedSite?.repo.name ?? yours?.site.repo.name ?? null : null;
-        if (show && mapShown && !dock.isOpen && (barKey !== mapWas || (yours?.id ?? null) !== followWas)) {
-          const thread = yours?.id.startsWith('chat:') ? yours.id.slice(5) : null;
-          const site = barKey ? siteByRepo.get(barKey) ?? null : null;
-          if (thread && chat.thread(thread)) {
-            dock.reveal();
-            dock.aim({ kind: 'thread', id: thread }, { soft: true });
-          }
-          else if (site) { const to = siteTarget(site); if (to) dock.aim(to, { soft: true }); }
-          else if (mapWas && board.lines.find((p) => p.aim === dock.line)?.key === mapWas) dock.aim({ kind: 'chair' }, { soft: true });
-        }
-        mapWas = barKey;
-        followWas = yours?.id ?? null;
-        mapShown = show;
+      if (firstTask) {
+        firstTask.hidden = !show || panel.isOpen || !idleCity();
+        const words = !DEMO ? 'Show my agents' : overlook.selected && !overlook.touring ? 'Follow another' : 'Follow an agent';
+        if (firstTask.textContent !== words) firstTask.textContent = words;
       }
-      const lines = show ? boardProjects(dock?.line ?? null) : null;
-      // With nothing picked on the map, the line the bar talks to is the one open.
-      const aimKey = lines?.find((p) => !!p.aim && p.aim === dock?.line)?.key ?? null;
-      // The camera's own tour opens the line of the one it went to see only while the bar is on the Chairman: a line you picked stays open.
-      board.update(lines, show, { project: overlook.touring ? aimKey ?? mapKey : mapKey ?? aimKey, agent: followed?.id ?? null, aimed: aimKey });
-      // Nothing on the map goes under the list: the card over a building stays beside it, and tags there wait.
-      overlook.rightInset = window.innerWidth >= 900 ? Math.max(board.inset, dock?.inset ?? 0) : 0;
+      // Nothing on the map goes under a window: the card over a building stays beside Activity, and tags there wait.
+      const box = panel.isOpen && window.innerWidth > 700 ? panel.el.getBoundingClientRect() : null;
+      overlook.rightInset = box ? window.innerWidth - box.left : 0;
       labels.keepOut = show ? panelBoxes() : [];
-      if (!show) labels.hot = null;
     }
     // The buildings' tags follow the work inside them.
-    if (isOverhead && labelsForMap && chatCity && (tagTick -= dt) <= 0) {
+    if (isOverhead && labelsForMap && (tagTick -= dt) <= 0) {
       tagTick = .7;
-      let news = String(prefs.taskBubbles);
-      for (const s of chatCity.workplaces()) { const p = chatCity.progress(s); if (p) news += `${s.repo.name}:${p.words};`; else if (chatCity.finished(s)) news += `${s.repo.name}:done;`; }
-      if (news !== tagNews) { tagNews = news; refreshCityLabels(); }
+      // (Speakers take turns, so who is speaking is news too.)
+      let news = `${prefs.taskBubbles}${Math.floor(Date.now() / TURN_MS)};`;
+      for (const s of place.sites) {
+        for (const x of speakersIn(s)) news += `${x.id}:${x.mood}:${taskBubble(x)};`;
+        if (offices.finished(s)) news += `${s.repo.name}:done;`;
+      }
+      if (news !== tagNews) { tagNews = news; refreshCityLabels(true); }
     }
     if (isOverhead && labelsForMap) labels.set('you', youAt.copy(player.position).setY(player.position.y + 3), 'You', { cls: 'you', maxDist: 1e6, rank: 9 });
     else labels.remove('you');
@@ -1995,6 +1871,7 @@ async function start(where: CityId | GeoPlace) {
     labels.update(engine.camera);
     ambience.update(dt, interior ? Infinity : air.nearest(player.position), dayNight.night);
     if (!holdRender || (window as unknown as { __owRender?: boolean }).__owRender) engine.render();
+    if (engine.drawn === WHOLE) loading.drawn();
     studio.afterRender();
 
     if (earth && hud && earthMini) {
@@ -2041,7 +1918,7 @@ async function start(where: CityId | GeoPlace) {
           g: veh && 'g' in veh ? (veh as { g: number }).g : undefined, imperial: imperial(),
           autopilot: autopilot.active ? { scale: autopilot.scale, limited: autopilot.limited, name: autopilot.target!.name, distance: autopilot.distance, eta: autopilot.eta() } : null,
         });
-        const n = [...ctx.agents.values()].filter((a) => a.status === 'running' || a.status === 'preparing').length + (activity?.active.length ?? 0);
+        const n = activity?.active.length ?? 0;
         agentEl.classList.toggle('hidden', n === 0);
         agentEl.textContent = `⚙ ${n} agent${n === 1 ? '' : 's'} working`;
         lookEl.classList.toggle('hidden', input.locked || panelOpen());
@@ -2054,7 +1931,7 @@ async function start(where: CityId | GeoPlace) {
           ? `${esc(interior.repo.name)} HQ<small>${esc(interior.repo.description || 'Inside the building')}</small>`
           : `${esc(place.locationName(player.position.x, player.position.z))}<small>${esc(place.title)}${place.subtitle ? `, ${esc(place.subtitle)}` : ''}</small>`;
         timeEl.textContent = `${dayNight.label()}  ·  T to skip ahead`;
-        const n = [...ctx.agents.values()].filter((a) => a.status === 'running' || a.status === 'preparing').length + (activity?.active.length ?? 0);
+        const n = activity?.active.length ?? 0;
         agentEl.classList.toggle('hidden', n === 0);
         agentEl.textContent = `⚙ ${n} agent${n === 1 ? '' : 's'} working`;
         lookEl.classList.toggle('hidden', input.locked || panelOpen());
@@ -2063,16 +1940,12 @@ async function start(where: CityId | GeoPlace) {
       if (!interior) minimap!.draw(player.position, player.yaw);
     }
   }
+  say('Turning on the lights…');
+  await engine.warm();
   // The renderer's loop (not requestAnimationFrame) keeps running inside a VR session.
   engine.renderer.setAnimationLoop(loop);
   startArrivals();
-  if (!DEMO) {
-    for (const agent of agents) {
-      const site = siteByRepo.get(agent.repo);
-      if (!residents && agent.status === 'running' && site) arrivals.start(`native:${agent.id}`, agent.name, site);
-    }
-    activityTimer = setTimeout(refreshSshcode, 1800);
-  }
+  activityTimer = setTimeout(refreshSshcode, 1800);
 
   // ---- Where you left off: saved every few seconds and on the way out; resumed when the landing asks ----
   const atHomeInside = () => !!generic && !!home && generic.hit.fp.key === home.hit()?.fp.key;
@@ -2100,64 +1973,88 @@ async function start(where: CityId | GeoPlace) {
     window.addEventListener('pagehide', snapshot);
   }
 
-  async function resumeSession(s: SavedSession) {
-    const away = Math.round((Date.now() - s.savedAt) / 3600_000);
+  /** Back to where you were. False when you are not there: the place is gone, or a part of the way could not be done. */
+  async function resumeSession(s: SavedSession): Promise<boolean> {
+    let there = true;
     if (earth && s.lat != null && s.lon != null) {
       const here = earth.frame.toGeo(player.position.x, player.position.z);
-      if (haversine(here, { lat: s.lat, lon: s.lon }) > 30) await dropAt(s.lat, s.lon, s.label);
+      if (haversine(here, { lat: s.lat, lon: s.lon }) > 30) there = await dropAt(s.lat, s.lon, s.label);
     } else if (!earth && s.x != null && s.z != null) player.setWorld(place.world, new THREE.Vector3(s.x, 0, s.z), s.facing);
+    else there = false;
     player.facing = player.yaw = s.facing;
-    if (!s.inside && s.agl > 4) { player.position.y += s.agl; player.mode = 'air'; player.vel.set(0, 0, 0); }
+    if (there && !s.inside && s.agl > 4) { player.position.y += s.agl; player.mode = 'air'; player.vel.set(0, 0, 0); }
     if (!nowBar || prefs.clock === 'city') dayNight.hour = s.hour;
+    // Inside, being in that room is what counts, not how the way to its door went.
     if (s.inside?.kind === 'hq') {
       const site = siteByRepo.get(s.inside.repo);
-      if (site && sitesHere()) {
-        await enterBuilding(site.repo);
-        if (s.inside.floor) interior?.debugFloor?.(s.inside.floor);
+      if (site && sitesHere()) await enterBuilding(site.repo);
+      there = !!site && interior?.repo.name === site.repo.name;
+      if (there && s.inside.floor) interior?.debugFloor?.(s.inside.floor);
+    } else if (s.inside?.kind === 'home') {
+      if (home) {
+        await goHome();
+        await enterHome();
       }
-    } else if (s.inside?.kind === 'home' && home) {
-      await goHome();
-      await enterHome();
+      there = atHomeInside();
     }
-    track('session_resumed', { inside: s.inside?.kind ?? 'outside', hoursAway: away });
-    toast(`Welcome back. You're where you left off: <b>${esc(s.label)}</b>.`, 6000);
+    return there;
   }
+  // Going somewhere before the city is shown. When that does not work, the loading screen says so and asks: again, or on
+  // without it. How it ended is counted once, under the name it always had: that it opened only when it is on the screen.
+  let arrival: Arrival | null = null;
+  const arrive = (what: () => string, tell: ConstructorParameters<typeof Arrival>[0], go: () => Promise<boolean>) => {
+    const a = arrival = new Arrival(tell);
+    window.addEventListener('pagehide', () => a.left());
+    return a.go(go, () => loading.ask(`${what()} Did Not Open`, 'The rest of the city is ready.'));
+  };
   const resume = takeResume();
-  if (resume) await resumeSession(resume).catch((e) => console.warn('Resume failed', e));
-  // A link straight into a project: ?repo=<name> walks you into its building, &room=boardroom to the head
-  // of the board table with the board convened (what the /boardroom Claude command opens).
+  let resumed = false;
+  if (resume) {
+    say('Going back to where you were…');
+    const away = Math.round((Date.now() - resume.savedAt) / 3600_000);
+    resumed = await arrive(() => 'Your Last Place', (outcome, leaving) => track('session_resumed', { inside: resume.inside?.kind ?? 'outside', hoursAway: away, outcome }, leaving), () => resumeSession(resume));
+  }
+  // A link straight into a project: ?repo=<name> walks you into its building, &room=boardroom to its boardroom
+  // (what the /boardroom Claude command opens). Anything else on such a link, like the &ask=… of earlier versions, does nothing.
   const link = new URLSearchParams(location.search), linkRepo = link.get('repo')?.toLowerCase();
+  let linked = false;
   if (linkRepo && !resume) {
-    const r = repos.find((x) => x.name.toLowerCase() === linkRepo || x.fullName.toLowerCase() === linkRepo);
-    if (!r) toast(`No building for <b>${esc(linkRepo)}</b>. It has to be one of your own GitHub repos.`, 8000);
+    // On the web demo the public projects are the ones with buildings; anywhere else a link is for your own.
+    const r = (DEMO ? place.sites.map((x) => x.repo) : repos).find((x) => x.name.toLowerCase() === linkRepo || x.fullName.toLowerCase() === linkRepo);
+    // While private projects are hidden the link may be to one of those: then it is not said which it was.
+    if (!r) workToast(DEMO ? `No building for <b>${esc(linkRepo)}</b> in this city.` : projects.hidden ? 'There is no building for that link. Private projects are hidden.' : `No building for <b>${esc(linkRepo)}</b>. It has to be one of your own GitHub repos.`, 8000);
     else {
       const s = siteByRepo.get(r.name);
-      await (s ? teleportInside(s) : enterBuilding(r)).catch((e) => console.warn('Link failed', e));
-      if (link.get('room') === 'boardroom') (interior as { toBoardroom?(open?: boolean): void } | null)?.toBoardroom?.(true);
-      // &ask=… puts a question in front of the board, ready to send.
-      const ask = link.get('ask')?.slice(0, 1000);
-      if (ask) setTimeout(() => { const q = document.querySelector<HTMLTextAreaElement>('textarea.q'); if (q) { q.value = ask; q.dispatchEvent(new Event('input', { bubbles: true })); q.focus(); } }, 80);
-      track('link_opened', { repo: r.name, room: link.get('room') ?? 'lobby' });
+      say(`Opening ${r.name}…`);
+      const from = player.position.clone(), facing = player.facing;
+      linked = await arrive(() => (revoked(r) ? 'That Project' : r.name), (outcome, leaving) => track('link_opened', { repo: r.name, room: link.get('room') ?? 'lobby', outcome }, leaving),
+        async () => { await (s ? teleportInside(s) : enterBuilding(r)); return interior?.repo.name === r.name; });
+      // The way there ended at its door: without it, the visit starts where every visit does.
+      if (!linked && !interior && !generic && sitesHere()) player.setWorld(player.world, from, facing);
+      if (linked && link.get('room') === 'boardroom') (interior as { toBoardroom?(): void } | null)?.toBoardroom?.();
     }
   }
   // The city opens as a map of all your work, with you in the middle; the street is one click down.
   // (Not when you were brought straight into a building, and ?view=street|map overrides the setting.)
   const viewQ = link.get('view');
-  if (overlook && !interior && !generic && !linkRepo && (viewQ === 'map' || (viewQ !== 'street' && prefs.startView === 'map'))) await toggleCityView();
-  // The first time the city is up, the Chairman offers his tour when you open Chats.
-  // (Not when a link brought you straight into a building: that visit comes first.)
-  if (!interior && !linkRepo) dock?.welcome();
+  if (overlook && !interior && !generic && !linked && (viewQ === 'map' || (viewQ !== 'street' && prefs.startView === 'map'))) await toggleCityView();
+  // The city is shown once it has been drawn: its first frames are the slow ones.
+  const arrived = arrival as Arrival | null;
+  if (!holdRender) await engine.settled().catch((e) => { arrived?.end('failed'); throw e; });
+  arrived?.end('opened');
+  if (resume && resumed) toast(`Welcome back. You're where you left off: <b>${esc(resume.label)}</b>.`, 6000);
+  loading.done();
   // Once a day, when something happened while you were away: a gentle nudge toward the briefing.
   const showDailyBriefing = () => {
     if (overlook?.active) { setTimeout(showDailyBriefing, 3500); return; }
     void maybePromptBriefing(briefingHooks);
   };
-  setTimeout(showDailyBriefing, resume ? 2500 : 9000);
+  setTimeout(showDailyBriefing, resumed ? 2500 : 9000);
 }
 
 function tierWord(r: Repo) {
-  if (r.sshcodeProject) return 'SSHCode project';
-  if (r.chatProject) return r.chatProject === 'general' ? 'Chats with no project folder' : 'Project office';
+  if (r.sshcodeProject) return DEMO ? 'Sample project' : r.sshcodeProject.startsWith('folder:') ? 'Project folder' : 'SSHCode project';
+  if (r.chatProject) return r.chatProject === 'general' ? 'The boardroom' : 'Project office';
   if (r.showcase) return 'Public project';
   return { landmark: 'Skyscraper HQ', tower: 'Tower', midrise: 'Office building', small: 'Storefront studio' }[r.tier];
 }
