@@ -15,7 +15,7 @@ You need no AI key and no AI app to work on the world. `npm run demo` plays samp
 
 ## Before you open a pull request
 
-- `npm run typecheck` and `npm run build` pass.
+- `npm run typecheck`, `npm test` and `npm run build` pass.
 - Look at your change in the game. Add `?q=low` to the URL on a slow GPU.
 - Keep pull requests focused: one feature or fix each, with a screenshot for anything visual.
 - Match the surrounding code: TypeScript, no new runtime dependencies without a good reason, comments that explain *why*.
