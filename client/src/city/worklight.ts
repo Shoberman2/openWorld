@@ -4,7 +4,7 @@
 //   uMap    the city from above, one texel per meter or two: which project's building stands there (0: none)
 //   uLevel  one texel per project: the share of its windows that are lit right now
 // Without a map (a classic city, or projects spread too far apart) the lit bands of city/signals.ts and
-// chat/city.ts stay in charge.
+// work/offices.ts stay in charge.
 import * as THREE from 'three';
 
 /** Projects the map can tell apart (texel values 1..255). */
@@ -126,7 +126,7 @@ export function officeLevel(name: string) {
   return i === undefined || !workLight.uBox.value.w ? null : offices[i].now;
 }
 
-/** How many agents one source (coding agents, chats) counts at work in a project's building; the sources add up. */
+/** How many agents one source (coding agents, your projects) counts at work in a project's building; the sources add up. */
 export function setWorking(name: string, source: string, agents: number) {
   const i = byName.get(name);
   if (i === undefined) return;

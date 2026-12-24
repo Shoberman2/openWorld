@@ -1,88 +1,41 @@
+import { nameKey } from '../../../shared/names.ts';
 import * as THREE from 'three';
-import type { Repo, SshcodeActivity, SshcodeProject, SshcodeRun } from '../../../shared/types.ts';
+import type { Repo, SshcodeActivity, SshcodeProject } from '../../../shared/types.ts';
 import type { Site } from '../place.ts';
 import type { PlayerWorld } from '../player.ts';
 import { botAccent, makeBot, type Bot } from './bot.ts';
 import { esc, type Labels } from '../interact.ts';
-import { openPanel } from '../ui/panel.ts';
 import { DEMO } from '../demo.ts';
+import { demoFeed } from '../work/demoFeed.ts';
+import type { FreshFeed } from '../work/sourceReturn.ts';
 import { entranceDepth } from './entrance.ts';
 import { hashStr } from './layout.ts';
 
-export async function fetchSshcodeActivity(): Promise<SshcodeActivity | null> {
-  if (DEMO) return null;
-  const response = await fetch('/api/sshcode/activity', { cache: 'no-store', signal: AbortSignal.timeout(4000) });
+async function readFeed(url: string): Promise<FreshFeed> {
+  const response = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(4000) });
   if (!response.ok) throw new Error('SSHCode feed unavailable');
-  const feed = await response.json() as { available: boolean; activity?: SshcodeActivity };
-  return feed.available ? feed.activity ?? null : null;
+  const feed = await response.json() as { available: boolean; activity?: SshcodeActivity; unsure?: string[] };
+  return { activity: feed.available ? feed.activity ?? null : null, unsure: feed.unsure ?? [] };
 }
-
-const alias = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, '');
+export const fetchSshcodeActivity = async () => (DEMO ? demoFeed.read(Date.now() / 1000) : (await readFeed('/api/sshcode/activity')).activity);
+/** The same, asked now and looked up now: what is done with a session goes by this and not by the last look around. */
+export const fetchFreshActivity = async (): Promise<FreshFeed> => (DEMO ? { activity: demoFeed.read(Date.now() / 1000), unsure: [] } : readFeed('/api/sshcode/activity?fresh=1'));
 
 export function projectKey(project: SshcodeProject, repos: Repo[]) {
-  const name = alias(project.name);
-  const repo = repos.find((r) => name === alias(r.name)
-    || (name === 'leedmedia' && alias(r.name) === 'leed')
-    || (name === 'validates' && alias(r.name) === 'validate')
-    || (name === 'sparktechstudios' && alias(r.name) === 'sparktechstudio'));
+  const name = nameKey(project.name);
+  const repo = repos.find((r) => name === nameKey(r.name)
+    || (name === 'leedmedia' && nameKey(r.name) === 'leed')
+    || (name === 'validates' && nameKey(r.name) === 'validate')
+    || (name === 'sparktechstudios' && nameKey(r.name) === 'sparktechstudio'));
   return repo?.name ?? project.name;
 }
 
 export function activityRepo(project: SshcodeProject): Repo {
   return {
-    name: project.name, fullName: project.name, owner: '', description: 'SSHCode project', url: '', homepageUrl: '',
+    name: project.name, fullName: project.name, owner: '', description: project.id.startsWith('folder:') ? 'Project folder' : 'SSHCode project', url: '', homepageUrl: '',
     isPrivate: true, language: null, languageColor: null, stars: 0, diskKb: 0, commits: 0, prs: 0,
     pushedAt: '', createdAt: '', tier: 'small', score: 0, hasLogo: false, brandColor: '#88654f', sshcodeProject: project.id,
   };
-}
-
-const statuses: Record<string, string> = {
-  running: 'Working', starting: 'Starting', preparing: 'Preparing', queued: 'Queued', waiting: 'Waiting for input',
-  completed: 'Finished', failed: 'Failed', cancelled: 'Cancelled', interrupted: 'Interrupted', rolled_back: 'Rolled back',
-};
-
-export function openProjectActivity(name: string, current: () => { active: SshcodeRun[]; recent: SshcodeRun[] },
-  watch: (run: SshcodeRun) => void, enter?: () => void) {
-  const panel = openPanel({ title: name, subtitle: 'SSHCode activity' });
-  if (enter) {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'btn primary';
-    button.textContent = 'Enter office';
-    button.addEventListener('click', () => { panel.close(); enter(); });
-    panel.footer.append(button);
-  }
-  let signature = '';
-  const render = () => {
-    const { active, recent } = current();
-    const next = JSON.stringify([active, recent]);
-    if (signature === next) return;
-    signature = next;
-    const rows = (runs: SshcodeRun[]) => runs.map((run) => {
-      const row = document.createElement('div');
-      row.className = 'list-item';
-      const timestamp = run.finishedAt ? new Date(run.finishedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
-      row.innerHTML = `<b>${esc(run.title)}</b><small>${[run.provider, run.model, statuses[run.status] ?? run.status, timestamp].filter((v): v is string => !!v).map(esc).join(' · ')}</small>`;
-      if (run.status === 'running' || run.finishedAt) {
-        const button = document.createElement('button');
-        button.className = 'btn';
-        button.textContent = 'Watch arrival';
-        button.addEventListener('click', () => { panel.close(); watch(run); });
-        row.append(button);
-      }
-      return row;
-    });
-    const heading = (title: string) => {
-      const h = document.createElement('h4');
-      h.textContent = title;
-      return h;
-    };
-    panel.body.replaceChildren(heading('On duty'), ...(active.length ? rows(active) : ['No SSHCode agents on duty.']),
-      heading('Recent work'), ...(recent.length ? rows(recent.slice(0, 12)) : ['No recent SSHCode runs.']));
-  };
-  render();
-  const timer = setInterval(render, 1000);
-  panel.onClose(() => clearInterval(timer));
 }
 
 interface Arrival {

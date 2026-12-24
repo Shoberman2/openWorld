@@ -266,10 +266,10 @@ async function checkProvider(provider: ProviderUsage['provider'], name: string, 
   const entry = { provider, name, checkedAt: new Date().toISOString() };
   const signal = AbortSignal.timeout(TIMEOUT_MS);
   try {
-    const { runner } = await import('./providers/index.ts');
-    const cli = runner(provider);
+    const { appById } = await import('./providers/index.ts');
+    const cli = appById(provider);
     if (!cli) return;
-    // Use the runner's CLI and the same PATH version probe with a cancellable deadline.
+    // Use the app's own command and the same PATH version probe with a cancellable deadline.
     try {
       await runFile(cli.bin, ['--version'], { signal, killSignal: 'SIGKILL' });
     } catch (error) {

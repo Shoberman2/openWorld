@@ -1,7 +1,7 @@
 // What travels between a player's local server and a team relay, and the cleaners both ends run on
 // every message. Nothing here is trusted: the relay clips what a player sends before passing it on,
 // and each receiving server clips it again before the game page sees it. Only these few message
-// kinds exist; anything else is dropped.
+// kinds exist; anything else is dropped. (Earlier versions also sent chat and what an agent was asked to do.)
 import { createHash, randomBytes } from 'node:crypto';
 
 export const PROTOCOL = 1;
@@ -11,7 +11,7 @@ export const LIMITS = {
   payload: 4096,
   /** People in one team at once. */
   room: 16,
-  name: 32, chat: 500, place: 80, branch: 80, file: 140, task: 140, repo: 140, room_name: 40, label: 60,
+  name: 32, place: 80, branch: 80, file: 140, repo: 140, room_name: 40, label: 60,
   agents: 6,
 } as const;
 
@@ -47,14 +47,13 @@ export interface WireInfo {
   place?: string;
   veh: string;
   in?: { k: 'hq' | 'room'; repo?: WireRepo; room?: string; title?: string };
-  work?: { repo: WireRepo; branch?: string; file?: string; agents: { name: string; task: string; status: string }[]; n: number };
+  work?: { repo: WireRepo; branch?: string; file?: string; agents: { name: string; status: string }[]; n: number };
 }
 
 export type ToRelay =
   | { t: 'hello'; v: number; code: string; id: string; name: string }
   | { t: 'pose'; p: WirePose }
   | { t: 'info'; i: WireInfo }
-  | { t: 'chat'; text: string }
   | { t: 'emote'; kind: 'wave' }
   | { t: 'ping'; lat: number; lon: number; alt: number; label: string };
 
@@ -64,7 +63,6 @@ export type FromRelay =
   | { t: 'leave'; id: string }
   | { t: 'pose'; id: string; p: WirePose }
   | { t: 'info'; id: string; i: WireInfo }
-  | { t: 'chat'; id: string; name: string; text: string; ts: number }
   | { t: 'emote'; id: string; kind: 'wave' }
   | { t: 'ping'; id: string; name: string; lat: number; lon: number; alt: number; label: string; ts: number }
   | { t: 'error'; reason: 'code' | 'full' | 'version' | 'busy' | 'hello' };
@@ -72,20 +70,16 @@ export type FromRelay =
 // ---------- cleaners ----------
 
 /** Control characters, line/paragraph separators and text-direction overrides (they can disguise a name). */
-const unsafe = (c: number, keepNewline: boolean) =>
-  (c < 0x20 && !(keepNewline && c === 0x0a)) || (c >= 0x7f && c <= 0x9f) || c === 0x2028 || c === 0x2029 || (c >= 0x202a && c <= 0x202e) || (c >= 0x2066 && c <= 0x2069);
-function scrub(v: string, keepNewline: boolean) {
+const unsafe = (c: number) =>
+  c < 0x20 || (c >= 0x7f && c <= 0x9f) || c === 0x2028 || c === 0x2029 || (c >= 0x202a && c <= 0x202e) || (c >= 0x2066 && c <= 0x2069);
+function scrub(v: string) {
   let out = '';
-  for (const ch of v.slice(0, 8000)) out += unsafe(ch.codePointAt(0)!, keepNewline) ? ' ' : ch;
+  for (const ch of v.slice(0, 8000)) out += unsafe(ch.codePointAt(0)!) ? ' ' : ch;
   return out;
 }
 /** A plain one-line string, clipped. Control characters and line breaks become spaces. */
 export function str(v: unknown, max: number): string {
-  return typeof v === 'string' ? scrub(v, false).trim().slice(0, max) : '';
-}
-/** Chat text keeps its line breaks. */
-export function text(v: unknown, max: number): string {
-  return typeof v === 'string' ? scrub(v, true).replace(/\n{3,}/g, '\n\n').trim().slice(0, max) : '';
+  return typeof v === 'string' ? scrub(v).trim().slice(0, max) : '';
 }
 export function num(v: unknown, min: number, max: number, dflt = 0): number {
   const n = typeof v === 'number' ? v : NaN;
@@ -147,7 +141,7 @@ export function cleanInfo(raw: unknown): WireInfo | null {
     const repo = cleanRepo(raw.work.repo);
     if (repo) {
       const agents = (Array.isArray(raw.work.agents) ? raw.work.agents : []).slice(0, LIMITS.agents).filter(isObj)
-        .map((a) => ({ name: str(a.name, LIMITS.name), task: str(a.task, LIMITS.task), status: AGENT_STATUS.has(a.status as string) ? (a.status as string) : 'running' }))
+        .map((a) => ({ name: str(a.name, LIMITS.name), status: AGENT_STATUS.has(a.status as string) ? (a.status as string) : 'running' }))
         .filter((a) => a.name);
       i.work = { repo, agents, n: Math.round(num(raw.work.n, 0, 99, agents.length)) };
       const branch = str(raw.work.branch, LIMITS.branch), file = str(raw.work.file, LIMITS.file);

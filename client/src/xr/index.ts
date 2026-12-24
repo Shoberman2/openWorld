@@ -12,7 +12,6 @@ import { WristPhone } from './wristPhone.ts';
 import { xrSettings } from './settings.ts';
 
 export { xrSettings } from './settings.ts';
-export { apiPhoneSource } from './phoneSource.ts';
 
 /** What VR needs from the game (main.ts provides these). */
 export interface XrHooks {
@@ -37,6 +36,8 @@ export interface Xr {
   afterPlayer(dt: number): void;
   /** The world re-centered (long flights): move the play space by the same map. */
   shift(map: (v: THREE.Vector3) => void): void;
+  /** What may be shown changed: draw the wrist phone and the open panel's picture again at once. */
+  redraw(): void;
   readonly presenting: boolean;
 }
 
@@ -450,5 +451,7 @@ export function installXR(h: XrHooks): Xr {
     renderer.xr.setReferenceSpace(base.getOffsetReferenceSpace(new XRRigidTransform({ x: ip.x, y: ip.y, z: ip.z }, { x: iq.x, y: iq.y, z: iq.z, w: iq.w })));
   }
 
-  return { beforePlayer, afterPlayer, shift, get presenting() { return !!session; } };
+  /** What may be shown changed: nothing waits for its next turn. */
+  const redraw = () => { hudSig = ''; wrist.redraw(); mirror.redraw(h.closePanel); };
+  return { beforePlayer, afterPlayer, shift, redraw, get presenting() { return !!session; } };
 }

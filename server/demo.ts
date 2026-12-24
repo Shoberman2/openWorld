@@ -1,9 +1,8 @@
 // The public web demo: the same game, served to anyone, with only the parts that are safe in public.
 // Visitors walk the real planet (map tiles, terrain, imagery, weather, place search) and the city of
-// famous open-source projects (showcase.ts), reading READMEs and talking to the desks with scripted
-// lines. Nothing here knows a GitHub account, runs a coding agent, holds a key or saves what a visitor
-// does: only the routes below exist, every write but two is refused, and the rest of the API answers
-// "run it on your own computer". Hosted on Vercel by scripts/vercel-build.mjs; `npm run demo` runs it here.
+// famous open-source projects (showcase.ts), reading READMEs and what is on the desks. Nothing here knows a
+// GitHub account, runs a coding agent, holds a key or saves what a visitor does: only the routes below
+// exist, every write but one is refused, and the rest of the API answers "run it on your own computer". Hosted on Vercel by scripts/vercel-build.mjs; `npm run demo` runs it here.
 import './demo-env.ts';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import type { Briefing, Me, ProvidersState, TeamState } from '../shared/types.ts';
@@ -19,8 +18,8 @@ export const app = express();
 app.disable('x-powered-by');
 app.use(express.json({ limit: '64kb' }));
 
-// Reads only, plus talking to a desk (scripted) and the page's analytics ping (dropped).
-const POSTS = new Set(['/api/talk', '/api/events']);
+// Reads only, plus the page's analytics ping (dropped).
+const POSTS = new Set(['/api/events']);
 app.use('/api', (req, res, next) => {
   if (req.method === 'GET' || req.method === 'HEAD' || (req.method === 'POST' && POSTS.has(req.originalUrl.split('?')[0]))) return next();
   res.status(403).json({ error: NOT_HERE });
@@ -49,24 +48,21 @@ app.get('/api/me', (_req, res) => {
   res.json(me);
 });
 // Lists a visitor would have of their own: always empty.
-for (const path of ['/api/repos', '/api/agents', '/api/pulse', '/api/schedules']) app.get(path, (_req, res) => { res.json([]); });
-app.get('/api/office/thread', (_req, res) => { res.json({ messages: [], unread: 0 }); });
-app.get('/api/masters', (_req, res) => { res.json({ threads: [] }); });
+for (const path of ['/api/repos', '/api/agents', '/api/pulse']) app.get(path, (_req, res) => { res.json([]); });
 app.post('/api/events', (_req, res) => { res.json({ ok: true }); });
 // Empty states for the phone and Settings, so they render "nothing here" instead of an error.
 app.get('/api/briefing', (_req, res) => {
-  const b: Briefing = { since: new Date().toISOString(), finished: [], needsReview: [], needsInput: [], failingCi: [], newPrs: [], scheduled: [], headline: '' };
+  const b: Briefing = { since: new Date().toISOString(), finished: [], needsInput: [], failingCi: [], newPrs: [], headline: '' };
   res.json(b);
 });
 app.get('/api/providers', (_req, res) => {
-  const p: ProvidersState = { providers: [], defaultProvider: null, chat: { provider: null, model: null, models: [], options: [] }, compat: null, canEdit: false };
+  const p: ProvidersState = { providers: [], defaultProvider: null, compat: null, savedCompat: null, canEdit: false };
   res.json(p);
 });
 app.get('/api/team', (_req, res) => {
   const t: TeamState = { status: 'off', error: null, configured: false, hosting: false, relay: null, me: null, members: [], cap: 0, shareLocation: false, shareWork: false, sharePrivate: false, hidePrivate: false, canEdit: false, invites: [] };
   res.json(t);
 });
-app.get('/api/team/chat', (_req, res) => { res.json({ messages: [] }); });
 
 registerShowcase(app);
 

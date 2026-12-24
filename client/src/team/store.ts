@@ -1,7 +1,7 @@
-// Teammates, page side: the team's state as our own server reports it (roster, poses, chat, pings),
+// Teammates, page side: the team's state as our own server reports it (roster, poses, pings),
 // and the calls that change it. Everything in here that came from a teammate is untrusted text and
 // numbers: escape it before it touches innerHTML, and check numbers before using them.
-import type { TeamChatMessage, TeamMember, TeamPing, TeamPose, TeamState } from '../../../shared/types.ts';
+import type { TeamMember, TeamPing, TeamPose, TeamState } from '../../../shared/types.ts';
 import { onLive } from '../api.ts';
 
 async function json<T>(res: Response): Promise<T> {
@@ -14,40 +14,33 @@ const post = <T>(url: string, body: unknown = {}) =>
 
 export const teamApi = {
   state: () => fetch('/api/team').then((r) => json<TeamState>(r)),
-  chat: () => fetch('/api/team/chat').then((r) => json<{ messages: TeamChatMessage[] }>(r)),
   host: (name?: string) => post<TeamState>('/api/team/host', { name }),
   join: (invite: string, name?: string) => post<TeamState>('/api/team/join', { invite, name }),
   leave: () => post<TeamState>('/api/team/leave'),
   settings: (patch: { name?: string; shareLocation?: boolean; shareWork?: boolean; sharePrivate?: boolean }) => post<TeamState>('/api/team/settings', patch),
-  say: (text: string) => post<{ ok: true }>('/api/team/chat', { text }),
   emote: () => post<{ ok: true }>('/api/team/emote', { kind: 'wave' }),
   ping: (at: { lat: number; lon: number; alt: number; label: string }) => post<{ ok: true }>('/api/team/ping', at),
 };
 
 /** One received pose and when it arrived (performance.now()). */
 export interface Snap { t: number; p: TeamPose }
-export type TeamChange = 'state' | 'chat' | 'ping';
+export type TeamChange = 'state' | 'ping';
 /** A "come here" marker stays this long. */
 export const PING_MS = 90_000;
 
-const READ_KEY = 'openworld.team.read';
 const okNum = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n);
 
 export class TeamStore {
   state: TeamState | null = null;
-  chat: TeamChatMessage[] = [];
   /** Recent poses per teammate, oldest first. */
   snaps = new Map<string, Snap[]>();
   pings: TeamPing[] = [];
   /** Join, leave, wave: for toasts. */
   onEvent: ((e: { kind: 'join' | 'leave' | 'wave'; id: string; name: string }) => void) | null = null;
-  onChat: ((m: TeamChatMessage) => void) | null = null;
   onPing: ((p: TeamPing) => void) | null = null;
   private listeners = new Set<(what: TeamChange) => void>();
-  private readTs = 0;
 
   constructor() {
-    try { this.readTs = Number(localStorage.getItem(READ_KEY)) || 0; } catch { /* private mode */ }
     void this.reload();
     onLive((msg) => {
       if (msg.type === 'team:state') {
@@ -56,7 +49,7 @@ export class TeamStore {
         this.state = { ...msg.state, canEdit: keep?.canEdit ?? msg.state.canEdit, invites: msg.state.configured ? keep?.invites ?? [] : [] };
         if (msg.state.configured && !this.state.invites.length && this.state.canEdit) void this.reload();
         for (const id of [...this.snaps.keys()]) if (!msg.state.members.some((m) => m.id === id && m.online && !m.idle && (m.lat != null || m.inside?.kind === 'hq'))) this.snaps.delete(id);
-        if (!msg.state.configured) { this.chat = []; this.pings = []; }
+        if (!msg.state.configured) this.pings = [];
         this.emit('state');
       } else if (msg.type === 'team:poses') {
         const now = performance.now();
@@ -67,12 +60,6 @@ export class TeamStore {
           list.push({ t: now, p });
           if (list.length > 8) list.shift();
         }
-      } else if (msg.type === 'team:chat') {
-        if (this.chat.some((m) => m.id === msg.message.id)) return;
-        this.chat.push(msg.message);
-        if (this.chat.length > 200) this.chat.shift();
-        this.onChat?.(msg.message);
-        this.emit('chat');
       } else if (msg.type === 'team:ping') {
         const p = msg.ping;
         if (!okNum(p.lat) || !okNum(p.lon)) return;
@@ -85,21 +72,18 @@ export class TeamStore {
     });
   }
 
-  /** Fetch the state (with invites, when this is the computer running OpenWorld) and the recent chat. */
+  /** Fetch the state (with invites, when this is the computer running OpenWorld). */
   async reload() {
     try {
-      const [state, chat] = await Promise.all([teamApi.state(), teamApi.chat()]);
-      this.state = state;
-      this.chat = chat.messages;
+      this.state = await teamApi.state();
       this.emit('state');
-      this.emit('chat');
     } catch { /* server not up yet: the live socket will fill it in */ }
     return this.state;
   }
   /** Use a state a settings call just returned. */
   adopt(state: TeamState) {
     this.state = state;
-    if (!state.configured) { this.chat = []; this.pings = []; this.snaps.clear(); }
+    if (!state.configured) { this.pings = []; this.snaps.clear(); }
     this.emit('state');
   }
 
@@ -119,15 +103,6 @@ export class TeamStore {
     return okNum(lat) && okNum(lon) ? { lat, lon } : null;
   }
   livePings() { const now = Date.now(); return (this.pings = this.pings.filter((p) => now - p.ts < PING_MS)); }
-
-  unread() { return this.chat.filter((m) => !m.mine && m.ts > this.readTs).length; }
-  markRead() {
-    const last = this.chat[this.chat.length - 1]?.ts ?? 0;
-    if (last <= this.readTs) return;
-    this.readTs = last;
-    try { localStorage.setItem(READ_KEY, String(last)); } catch { /* private mode */ }
-    this.emit('chat');
-  }
 }
 
 let store: TeamStore | null = null;
@@ -159,7 +134,7 @@ export function workLine(m: TeamMember) {
   const parts: string[] = [];
   if (w.branch) parts.push(w.branch);
   if (w.file) parts.push(w.file.split('/').slice(-2).join('/'));
-  if (w.agentCount) parts.push(`${w.agentCount} agent${w.agentCount === 1 ? '' : 's'} working`);
+  if (w.agentCount) parts.push(`${w.agentCount} agent${w.agentCount === 1 ? '' : 's'}`);
   return parts.join(' · ');
 }
 

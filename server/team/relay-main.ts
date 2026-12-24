@@ -27,7 +27,7 @@ const relay = await startRelay({
 
 const addrs = Object.values(networkInterfaces()).flat().filter((a) => a && !a.internal && a.family === 'IPv4').map((a) => a!.address);
 const shown = host && host !== '0.0.0.0' && host !== '::' ? [host] : addrs.length ? addrs : ['localhost'];
-console.log(`OpenWorld team relay on port ${relay.port}. It passes presence and chat only.`);
+console.log(`OpenWorld team relay on port ${relay.port}. It passes presence only.`);
 if (codes.length) {
   console.log('Only the team codes in TEAM_RELAY_CODES are let in. Invites:');
   for (const c of codes) console.log(`  ${makeInvite(`ws://${shown[0]}:${relay.port}`, c)}`);

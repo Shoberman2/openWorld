@@ -1,6 +1,5 @@
 import { readFileSync, statSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
-import { execFileSync, type ChildProcess } from 'node:child_process';
 
 function file(path: string) {
   try { return statSync(path).isFile(); } catch { return false; }
@@ -28,14 +27,4 @@ export function commandLine(bin: string, args: string[]) {
   }
   // A bare name could run an executable inside an untrusted project folder.
   throw new Error(`Could not find ${bin} on PATH. Install the CLI and restart OpenWorld.`);
-}
-
-export function stopGroup(child: ChildProcess) {
-  if (!child.pid || child.exitCode != null || child.signalCode != null) return;
-  try {
-    if (process.platform === 'win32') {
-      const taskkill = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe');
-      execFileSync(taskkill, ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore', timeout: 2500 });
-    } else process.kill(-child.pid, 'SIGTERM');
-  } catch { child.kill('SIGTERM'); }
 }

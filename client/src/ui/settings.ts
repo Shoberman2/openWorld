@@ -8,7 +8,6 @@ import { showDownloads } from '../download.ts';
 import { DEMO } from '../demo.ts';
 import { canNotify, setNotify } from '../background.ts';
 import { esc } from '../interact.ts';
-import { theChairs } from '../chat/chairName.ts';
 import { agentsTab } from './agentKeys.ts';
 import { teamTab } from '../team/settingsTab.ts';
 import { Ear } from '../voice/ear.ts';
@@ -29,7 +28,7 @@ const applyLocationPref = () => document.body.classList.toggle('show-location', 
 applyLocationPref();
 onPrefs(applyLocationPref);
 
-/** In-game: live location data. Settings open from the chat panel or the Settings key. */
+/** In-game: live location data. Settings open from Activity or the Settings key. */
 export function installSettings(src: SettingsSource) {
   source = src;
 }
@@ -40,16 +39,18 @@ export function toggleSettings(tab?: Tab) {
 }
 
 export function openSettings(tab: Tab = 'controls') {
-  const panel = openPanel({ title: 'Settings', subtitle: 'Controls, agents, display and sound', avatar: '⚙', color: '#d7dde8', wide: true });
+  const panel = openPanel({ title: 'Settings', subtitle: 'Controls, GitHub, display and sound', avatar: '⚙', color: '#d7dde8', wide: true });
   current = panel;
   panel.el.classList.add('settings-panel');
+  // Before anything in here can go wrong: closing it always gives the page back.
+  let cleanup: (() => void) | null = null;
+  panel.onClose(() => { cleanup?.(); current = null; document.body.classList.remove('settings-open'); });
   document.body.classList.add('settings-open');
-  const tabs: [Tab, string][] = [['controls', 'Controls'], ['agents', DEMO ? 'Get the app' : 'Agents & keys'], ['team', 'Team'], ['display', 'Display & sound'], ['location', 'Location']];
+  const tabs: [Tab, string][] = [['controls', 'Controls'], ['agents', DEMO ? 'Get the app' : 'GitHub & apps'], ['team', 'Team'], ['display', 'Display & sound'], ['location', 'Location']];
   panel.body.innerHTML = `
     <div class="st-tabs" role="tablist">${tabs.map(([id, label]) => `<button role="tab" data-tab="${id}">${label}</button>`).join('')}</div>
     <div class="st-page"></div>`;
   const page = panel.body.querySelector<HTMLElement>('.st-page')!;
-  let cleanup: (() => void) | null = null;
 
   const show = (t: Tab) => {
     cleanup?.();
@@ -58,7 +59,7 @@ export function openSettings(tab: Tab = 'controls') {
     if (t === 'controls') cleanup = controls(page);
     else if (t === 'agents') {
       if (DEMO) {
-        page.innerHTML = '<div class="st-intro"><p>The demo uses scripted chats and sample projects. Download OpenWorld to work with your own models and repositories.</p><button type="button" class="st-btn" aria-haspopup="dialog">Download app</button></div>';
+        page.innerHTML = '<div class="st-intro"><p>The agents and projects in this demo are samples. The 1.0.18 app is an older version without Activity.</p><button type="button" class="st-btn" aria-haspopup="dialog">Download app</button></div>';
         page.querySelector('button')!.addEventListener('click', showDownloads);
       } else cleanup = agentsTab(page);
     }
@@ -68,7 +69,6 @@ export function openSettings(tab: Tab = 'controls') {
     panel.body.scrollTop = 0;
   };
   panel.body.querySelectorAll<HTMLElement>('[data-tab]').forEach((b) => b.addEventListener('click', () => show(b.dataset.tab as Tab)));
-  panel.onClose(() => { cleanup?.(); current = null; document.body.classList.remove('settings-open'); });
   show(source || tab !== 'location' ? tab : 'controls');
   return panel;
 }
@@ -177,13 +177,13 @@ function display(page: HTMLElement) {
         ${toggle('loc', 'Location panel', 'Coordinates, altitude, heading, weather and address in the top-left corner. Always in Settings › Location.', prefs.showLocation)}
         ${toggle('look', 'Building names', 'Name and address of the building in the middle of the view.', lookLabels.on)}
         <div class="st-row">
-          <div class="st-act"><b>Chat color</b><span>The chat in the top-right corner opens white. Dark suits a night in the city.</span></div>
-          <div class="st-seg" role="radiogroup" aria-label="Chat color">
+          <div class="st-act"><b>Panel color</b><span>Panels open white. Dark suits a night in the city.</span></div>
+          <div class="st-seg" role="radiogroup" aria-label="Panel color">
             <button data-chat="light" role="radio" aria-checked="${prefs.chatTheme === 'light'}">Light</button>
             <button data-chat="dark" role="radio" aria-checked="${prefs.chatTheme === 'dark'}">Dark</button>
           </div>
         </div>
-        ${DEMO || !canNotify() ? '' : toggle('notify', 'Reply notifications', 'A desktop notification when a reply lands while OpenWorld is in the background. The tab always shows who is working and what is waiting.', prefs.notify)}
+        ${DEMO || !canNotify() ? '' : toggle('notify', 'Agent notifications', 'A desktop notification when an agent finishes or needs you while OpenWorld is in the background. The tab always shows who is working and who is waiting.', prefs.notify)}
       </section>
       <section class="st-group">
         <h4>City Activity</h4>
@@ -198,7 +198,7 @@ function display(page: HTMLElement) {
           <select data-weather>${WEATHERS.map(w => `<option value="${w.id}" ${prefs.weather === w.id ? 'selected' : ''}>${w.label}</option>`).join('')}</select>
         </label>
         ${toggle('keep-weather', 'Keep weather across cities', 'Carry your chosen conditions to the next city.', prefs.keepWeather)}
-        ${toggle('bubbles', 'Agent updates', 'Show a short task bubble above each working agent on the city map.', prefs.taskBubbles)}
+        ${toggle('bubbles', 'Speech bubbles', 'Working agents say what they are doing.', prefs.taskBubbles)}
       </section>
       <section class="st-group">
         <h4>Graphics</h4>
@@ -230,7 +230,7 @@ function display(page: HTMLElement) {
       </section>
       <section class="st-group">
         <h4>Sound</h4>
-        ${toggle('sound', 'Sound', 'Wind, traffic, the city, the chime when an agent needs you, and spoken replies. Off until you turn it on here.', !prefs.muted)}
+        ${toggle('sound', 'Sound', 'Wind, traffic, the city, the chime when an agent needs you, and what the city says aloud. Off until you turn it on here.', !prefs.muted)}
         <div class="st-row">
           <div class="st-act"><b>Volume</b><span>How loud it is once sound is on.</span></div>
           <div class="st-vol"><input type="range" min="0" max="100" step="1" value="${Math.round(prefs.volume * 100)}" aria-label="Volume"><output>${Math.round(prefs.volume * 100)}%</output></div>
@@ -239,10 +239,10 @@ function display(page: HTMLElement) {
       ${Ear.supported() ? `<section class="st-group">
         <h4>Voice</h4>
         <div class="st-row">
-          <div class="st-act"><b>Speak</b><span>Press Speak in the chat bar${keymap.keys('speak')[0] ? `, or ${keymap.label('speak')},` : ''} and say what you want: "Show the map", "Make it night", "Let it snow", "Go to" a project by name${DEMO ? '' : ', "Visit the Chairman". Anything else goes to the Chairman'}. Your voice is turned into words on this computer and is never sent anywhere. The first time, it downloads a speech model.</span></div>
+          <div class="st-act"><b>Speak</b><span>Press Speak in Activity${keymap.keys('speak')[0] ? `, or ${keymap.label('speak')},` : ''} and say what you want: "Show the map", "Make it night", "Let it snow", "Go to" a project by name${DEMO ? '' : ', "Visit the Chairman"'}. Your voice is turned into words on this computer and is never sent anywhere. The first time, it downloads a speech model.</span></div>
         </div>
-        ${toggle('voice-replies', 'Spoken replies', DEMO ? 'What was done is said aloud, when Sound is on.' : `What was done, and ${esc(theChairs())} answer to what you asked aloud, are read to you, when Sound is on.`, prefs.voiceReplies)}
-        ${toggle('voice-keep', 'Keep listening', DEMO ? 'The microphone stays on after you press Speak, until you press it again or say "Stop listening".' : 'The microphone stays on after you press Speak, until you press it again or say "Stop listening". To ask the Chairman while it is on, start with his name: "Chairman, what is everyone working on?"', prefs.voiceKeep)}
+        ${toggle('voice-replies', 'Say it aloud', 'What was done is said aloud, when Sound is on.', prefs.voiceReplies)}
+        ${toggle('voice-keep', 'Keep listening', 'The microphone stays on after you press Speak, until you press it again or say "Stop listening".', prefs.voiceKeep)}
       </section>` : ''}`;
   };
   const onClick = (e: MouseEvent) => {
@@ -265,7 +265,7 @@ function display(page: HTMLElement) {
       const on = !prefs.notify;
       void setNotify(on).then((problem) => {
         if (problem) toast(esc(problem), 9000);
-        else if (on) toast('You will get a notification when a reply lands while OpenWorld is in the background.');
+        else if (on) toast('You will get a notification when an agent finishes or needs you while OpenWorld is in the background.');
         render();
       });
       return;

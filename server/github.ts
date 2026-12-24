@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { join, extname } from 'node:path';
 import type { CiState, IssueDetail, Me, PrDetail, PulseCommit, PulseIssue, PulsePr, Repo, Tier, Worker } from '../shared/types.ts';
-import { PATHS, readConfig, run, hasClaude, logEvent } from './config.ts';
+import { PATHS, readConfig, run, hasClaude } from './config.ts';
 import { SHOWCASE_REFUSAL, showcaseEntry } from './showcaseCatalog.ts';
 
 // ---------- token ----------
@@ -28,6 +28,8 @@ export function resetToken() {
   tokenCache = null;
   meCache = null;
   reposCache = null;
+  taken = asked;
+  reposChanged();
 }
 
 export class GitHubError extends Error {
@@ -104,7 +106,7 @@ query($cursor: String) {
                  orderBy: {field: PUSHED_AT, direction: DESC}) {
       pageInfo { hasNextPage endCursor }
       nodes {
-        name description diskUsage pushedAt createdAt stargazerCount homepageUrl isPrivate isArchived url
+        id name description diskUsage pushedAt createdAt stargazerCount homepageUrl isPrivate isArchived url
         owner { login }
         primaryLanguage { name color }
         pullRequests { totalCount }
@@ -115,14 +117,25 @@ query($cursor: String) {
 }`;
 
 let reposCache: { at: number; repos: Repo[] } | null = null;
+/** Lists are numbered as they are asked for. One from before the account changed, or older than the one that is in, is not kept. */
+let asked = 0, taken = 0;
+const watchers = new Set<() => void>();
+/** Runs each time the list of repos is replaced or forgotten: what was public may be private now, or nobody can say. */
+export function onReposChanged(fn: () => void) { watchers.add(fn); }
+function reposChanged() { for (const fn of watchers) fn(); }
 const defaultBranch = new Map<string, string>();
 
 /** Private repos are left out (Settings, or OPENWORLD_PUBLIC_ONLY=1) so the world can be streamed or recorded safely. */
 export const hidingPrivate = () => process.env.OPENWORLD_PUBLIC_ONLY === '1' || !!readConfig().hidePrivate;
 
-/** True for a private repo while they're hidden (past agent runs on it are hidden too). */
+/** While private repos are hidden: true for each one that is not known to be public (past agent runs on it are hidden too). */
 export const isHiddenRepo = (name: string) =>
-  hidingPrivate() && !!reposCache?.repos.find((r) => r.name.toLowerCase() === name.toLowerCase())?.isPrivate;
+  hidingPrivate() && reposCache?.repos.find((r) => r.name.toLowerCase() === name.toLowerCase())?.isPrivate !== false;
+
+/** The repos that are public by the newest list, by GitHub's own id. */
+export const publicRepos = () => (reposCache?.repos ?? []).flatMap(({ id, name, isPrivate }) => (id && isPrivate === false ? [{ id, name }] : []));
+/** What the newest list says of this very repo. Undefined: it is not in there, or there is no list. */
+export const repoById = (id: string) => (id ? reposCache?.repos.find((r) => r.id === id) : undefined);
 
 /** The repos the world shows: all of them, or only the public ones, re-ranked into tiers among themselves. */
 export async function listRepos(): Promise<Repo[]> {
@@ -141,6 +154,7 @@ async function allRepos(): Promise<Repo[]> {
     for (const r of reposCache.repos) r.hasLogo = logoFile(r.name) != null;
     return reposCache.repos;
   }
+  const n = ++asked;
   const nodes: any[] = [];
   let cursor: string | null = null;
   for (let page = 0; page < 10; page++) {
@@ -152,6 +166,8 @@ async function allRepos(): Promise<Repo[]> {
     if (!conn.pageInfo.hasNextPage) break;
     cursor = conn.pageInfo.endCursor;
   }
+  // From before the account changed, or overtaken by a newer one: nothing in it is given out, remembered or looked up.
+  if (n <= taken) return reposCache?.repos ?? [];
 
   const now = Date.now();
   const repos: Repo[] = nodes
@@ -171,6 +187,7 @@ async function allRepos(): Promise<Repo[]> {
         2.0 * recency +
         Math.log1p(n.stargazerCount);
       return {
+        id: typeof n.id === 'string' ? n.id : undefined,
         name: n.name,
         owner: n.owner.login,
         fullName: `${n.owner.login}/${n.name}`,
@@ -200,22 +217,40 @@ async function allRepos(): Promise<Repo[]> {
     r.tier = p < 0.1 ? 'landmark' : p < 0.3 ? 'tower' : p < 0.65 ? 'midrise' : 'small';
   });
 
+  taken = n;
   reposCache = { at: Date.now(), repos };
+  reposChanged();
   // discover logos in the background
   void discoverAllLogos(repos);
   return repos;
 }
+
+/** Said of a repo that is hidden and of one that never was here: it names neither, and does not tell which of the two it is. */
+const notHere = () => new GitHubError('That project is not here.', 404);
 
 export async function findRepo(name: string): Promise<Repo> {
   // Showcase buildings are other people's projects: nothing that goes through here may act on them.
   const visiting = () => new GitHubError(SHOWCASE_REFUSAL, 403);
   const repo = (await listRepos().catch((e) => { throw showcaseEntry(name) ? visiting() : e; })).find((r) => r.name.toLowerCase() === name.toLowerCase());
   if (!repo && showcaseEntry(name)) throw visiting();
-  if (!repo) throw new GitHubError(`Unknown repo ${name}`, 404);
+  if (!repo) throw notHere();
   return repo;
 }
 
-export function getDefaultBranch(name: string) {
+/**
+ * What is read about one repo, for an answer to a page. Reading takes a while, and private repos can be hidden in that
+ * time: then the answer is the one for a repo that is not here, whatever was read and whatever went wrong.
+ */
+export async function forShown<T>(name: string, read: (repo: Repo) => Promise<T>): Promise<T> {
+  const repo = await findRepo(name);
+  let out: T;
+  try { out = await read(repo); }
+  catch (e) { throw isHiddenRepo(repo.name) ? notHere() : e; }
+  if (isHiddenRepo(repo.name)) throw notHere();
+  return out;
+}
+
+function getDefaultBranch(name: string) {
   return defaultBranch.get(name) || 'main';
 }
 
@@ -485,35 +520,6 @@ export async function repoWorkers(repo: Repo): Promise<{ readme: string; workers
   return out;
 }
 
-export async function findWorker(repo: Repo, workerId: string): Promise<Worker> {
-  const { workers } = await repoWorkers(repo);
-  const w = workers.find((x) => x.id === workerId);
-  if (!w) throw new GitHubError(`Unknown worker ${workerId}`, 404);
-  return w;
-}
-
-const diffCache = new Map<string, string>();
-
-/** The worker's actual diff (PR or commit), truncated. Also fills commit file lists. */
-export async function workerDiff(repo: Repo, w: Worker, max = 12_000): Promise<string> {
-  const key = `${repo.name}:${w.id}`;
-  if (diffCache.has(key)) return diffCache.get(key)!;
-  let diff = '';
-  try {
-    const path = w.kind === 'pr' ? `/repos/${repo.fullName}/pulls/${w.number}` : `/repos/${repo.fullName}/commits/${w.sha}`;
-    const res = await gh(path, { accept: 'application/vnd.github.diff', timeoutMs: 20_000 });
-    if (res.ok) diff = await res.text();
-  } catch {
-    /* diff unavailable */
-  }
-  if (w.kind === 'commit' && !w.files.length && diff) {
-    w.files = [...diff.matchAll(/^diff --git a\/(\S+)/gm)].map((m) => m[1]).slice(0, 40);
-  }
-  if (diff.length > max) diff = diff.slice(0, max) + `\n... [diff truncated, ${diff.length - max} more chars]`;
-  diffCache.set(key, diff);
-  return diff;
-}
-
 /** Validate a token without caching it. */
 export async function validateToken(token: string) {
   return getMe(token);
@@ -600,27 +606,7 @@ export async function repoPulses(repos: Repo[]): Promise<Map<string, RawPulse>> 
   return out;
 }
 
-// ---------- project control: PRs, issues and CI from the phone ----------
-
-/** Writes are logged and faked, never sent (tests, demos). OPENWORLD_DRY_PR implies it. */
-export const DRY_GITHUB = process.env.OPENWORLD_DRY_GITHUB === '1' || process.env.OPENWORLD_DRY_PR === '1';
-
-/** One GitHub write. In dry mode, logs the exact request it would have made and returns `fake`. */
-async function ghWrite<T = any>(method: string, path: string, body: unknown, fake: T): Promise<{ data: T; dry: boolean }> {
-  if (DRY_GITHUB) {
-    console.log(`[dry-github] ${method} ${path}${body ? ` ${JSON.stringify(body)}` : ''}`);
-    logEvent('dry_github_write', { method, path, body });
-    return { data: fake, dry: true };
-  }
-  const res = await gh(path, { method, body });
-  const text = await res.text();
-  if (!res.ok) {
-    let msg = text.slice(0, 200);
-    try { msg = JSON.parse(text).message || msg; } catch { /* not JSON */ }
-    throw new GitHubError(`GitHub said no: ${msg}`, res.status === 404 ? 404 : res.status === 405 || res.status === 409 || res.status === 422 ? 409 : 502);
-  }
-  return { data: (text ? JSON.parse(text) : {}) as T, dry: false };
-}
+// ---------- one PR or issue in detail (read only) ----------
 
 const PR_QUERY = `query($owner: String!, $name: String!, $n: Int!) {
   repository(owner: $owner, name: $name) {
@@ -659,42 +645,6 @@ export async function issueDetail(repo: Repo, n: number): Promise<IssueDetail> {
     number: i.number, title: i.title, body: (i.body || '').slice(0, 6000), author: i.user?.login ?? 'ghost', url: i.html_url,
     labels: (i.labels ?? []).map((l: any) => (typeof l === 'string' ? l : l.name)), createdAt: i.created_at, comments: i.comments ?? 0,
   };
-}
-
-export async function mergePr(repo: Repo, n: number) {
-  const { dry } = await ghWrite('PUT', `/repos/${repo.owner}/${repo.name}/pulls/${n}/merge`, { merge_method: 'squash' }, { merged: true });
-  return { dry, message: `Merged #${n} into ${getDefaultBranch(repo.name)}` };
-}
-
-export async function closePr(repo: Repo, n: number) {
-  const { dry } = await ghWrite('PATCH', `/repos/${repo.owner}/${repo.name}/pulls/${n}`, { state: 'closed' }, {});
-  return { dry, message: `Closed #${n}` };
-}
-
-/** PRs and issues share GitHub's comment thread. */
-export async function commentOn(repo: Repo, n: number, body: string) {
-  const { dry, data } = await ghWrite('POST', `/repos/${repo.owner}/${repo.name}/issues/${n}/comments`, { body }, { html_url: `https://github.com/${repo.fullName}/issues/${n}` });
-  return { dry, message: `Commented on #${n}`, url: data.html_url as string };
-}
-
-export async function createIssue(repo: Repo, title: string, body: string) {
-  const { dry, data } = await ghWrite('POST', `/repos/${repo.owner}/${repo.name}/issues`, { title, body }, { number: 0, html_url: `https://github.com/${repo.fullName}/issues` });
-  return { dry, number: data.number as number, url: data.html_url as string, message: dry ? 'Issue created (dry run)' : `Opened issue #${data.number}` };
-}
-
-export async function closeIssue(repo: Repo, n: number) {
-  const { dry } = await ghWrite('PATCH', `/repos/${repo.owner}/${repo.name}/issues/${n}`, { state: 'closed', state_reason: 'completed' }, {});
-  return { dry, message: `Closed issue #${n}` };
-}
-
-/** Re-run the failed jobs of the newest failed GitHub Actions run on the default branch. */
-export async function rerunFailedCi(repo: Repo) {
-  const branch = getDefaultBranch(repo.name);
-  const runs = await ghJson(`/repos/${repo.owner}/${repo.name}/actions/runs?branch=${encodeURIComponent(branch)}&status=failure&per_page=1`);
-  const r = runs.workflow_runs?.[0];
-  if (!r) throw new GitHubError(`No failed GitHub Actions run on ${branch} to re-run (CI may come from another service)`, 404);
-  const { dry } = await ghWrite('POST', `/repos/${repo.owner}/${repo.name}/actions/runs/${r.id}/rerun-failed-jobs`, null, {});
-  return { dry, message: `Re-running “${r.name}” on ${branch}`, url: r.html_url as string };
 }
 
 // The raw helpers, for modules that read other corners of the API (server/history.ts).

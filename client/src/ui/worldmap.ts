@@ -38,8 +38,8 @@ export interface WorldMapOpts {
   onCity?: (id: string) => void;
   /** Move the whole city (your buildings and agents) to a picked spot. */
   onMoveCity?: (lat: number, lon: number, name: string) => void;
-  /** Leave the map for the chat. */
-  onChat?: () => void;
+  /** Leave the map for Activity. */
+  onActivity?: () => void;
   /** Open on a list instead of the bare map. */
   tab?: 'cities' | 'places' | 'settings';
   /** Open with the cursor in the search box. */
@@ -97,7 +97,7 @@ export function openWorldMap(opts: WorldMapOpts): { close(): void } {
       <small>Live conditions</small>
     </div>
     <div class="ow-wm-bar">
-      ${opts.onChat ? '<button type="button" class="ow-wm-chat" title="Leave the map and open the chat">Back to chat</button>' : ''}
+      ${opts.onActivity ? '<button type="button" class="ow-wm-activity" title="Leave the map and see who is working">Activity</button>' : ''}
       <form><input type="text" placeholder="Search anywhere on Earth" aria-label="Search anywhere on Earth" autocomplete="off" /></form>
       ${opts.cities?.length ? '<button type="button" data-tab="cities" aria-expanded="false">Cities</button>' : ''}<button type="button" data-tab="places" aria-expanded="false">Places</button><button type="button" data-tab="settings" aria-expanded="false">Settings</button>
       <div class="ow-wm-style" role="group" aria-label="Map or satellite"><button type="button" data-style="map" aria-pressed="true">Map</button><button type="button" data-style="satellite" aria-pressed="false">Satellite</button></div>
@@ -110,7 +110,7 @@ export function openWorldMap(opts: WorldMapOpts): { close(): void } {
     <div class="ow-wm-tp hidden"><h5>Teleport inside</h5><p>Click one of your buildings on the map, or pick it here.</p><input class="ow-wm-tp-q" type="text" placeholder="Find a building" autocomplete="off" /><div class="ow-wm-tp-list"></div></div>
     <div class="ow-wm-tip hidden"><b></b><span>Click to teleport inside</span></div>`;
   document.body.appendChild(el);
-  // Dark when the chat is, like the bar in the corner.
+  // Dark when the panels are, like the bar in the corner.
   const theme = () => { el.dataset.theme = prefs.chatTheme; };
   theme();
   const offPrefs = onPrefs(theme);
@@ -266,7 +266,7 @@ export function openWorldMap(opts: WorldMapOpts): { close(): void } {
   });
   showStyle();
   el.querySelector('.ow-wm-x')!.addEventListener('click', () => api.close());
-  el.querySelector('.ow-wm-chat')?.addEventListener('click', () => { api.close(); opts.onChat?.(); });
+  el.querySelector('.ow-wm-activity')?.addEventListener('click', () => { api.close(); opts.onActivity?.(); });
   el.querySelectorAll<HTMLButtonElement>('[data-z]').forEach((b) => b.addEventListener('click', () => { zoom = clampZ(zoom + Number(b.dataset.z)); dirty = true; }));
 
   // ---- search ----

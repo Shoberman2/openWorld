@@ -1,5 +1,5 @@
-/* The bar in the top left corner: the time in the city, the weather, and Settings. The same glass as the chat bar
-   across from it, white by default and dark when the chat is. */
+/* The bar in the top left corner: the time in the city, the weather, and Settings. The same white as
+   Activity, dark when that is chosen. */
 .ow-now {
   --n-bg: #ffffff;
   --n-ink: #1a1a18;
@@ -37,6 +37,7 @@
   -webkit-backdrop-filter: blur(24px); backdrop-filter: blur(24px); animation: own-in .1s ease-out;
 }
 .own-title { margin: 4px 10px 6px; color: var(--n-ink-2); font-size: 13px; font-weight: 600; }
+.own-row + .own-title { margin-top: 14px; }
 .own-row {
   display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 44px; padding: 6px 10px;
   border: 0; border-radius: 12px; background: none; color: var(--n-ink); font: inherit; text-align: left; cursor: pointer;
@@ -50,7 +51,7 @@
 @keyframes own-in { from { opacity: 0; transform: translateY(-4px); } }
 
 /* Out of the way when something else has the screen, and in the older city (which has its own chips there). */
-body:not(.earth-mode) .ow-now, body.photo-mode .ow-now, body.settings-open .ow-now, body.chat-full .ow-now { display: none; }
+body:not(.earth-mode) .ow-now, body.photo-mode .ow-now, body.settings-open .ow-now { display: none; }
 /* The location card, when it is turned on, sits under the bar. */
 body.earth-mode #hud.ow-earth-hud .ow-info { top: 80px; }
 body.earth-mode #hud.ow-earth-hud:has(.ow-info:not(.hidden)) #hud-agents { top: 236px; }
@@ -60,14 +61,14 @@ body.earth-mode #hud.ow-earth-hud:has(.ow-info:not(.hidden)) #hud-agents { top: 
 @media (max-width: 1000px) { body:not(.overlooking-city) .own-time { display: none; } }
 @media (max-width: 900px) { body:not(.overlooking-city) .ow-now { top: 84px; } }
 @media (max-width: 700px) {
-  /* The chat bar has the top of a phone: this one goes under it. */
-  .ow-now, body:not(.overlooking-city) .ow-now { top: 68px; left: 8px; }
+  .ow-now { top: 8px; left: 8px; }
+  /* The compass has the top of a phone out on the street. */
+  body:not(.overlooking-city) .ow-now { top: 68px; left: 8px; }
   /* Everything stays on the bar; what does not fit is a swipe away. */
   .own-bar { height: 44px; max-width: calc(100vw - 16px); overflow-x: auto; scrollbar-width: none; }
   .own-bar::-webkit-scrollbar { display: none; }
   .own-btn { margin: 4px 0; padding: 0 12px; }
   .own-menu { top: 52px; width: min(264px, calc(100vw - 16px)); }
-  body.chat-open .ow-now { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { .own-menu { animation: none; } }
 
@@ -79,9 +80,9 @@ body.earth-mode #hud.ow-earth-hud:has(.ow-info:not(.hidden)) #hud-agents { top: 
 .ow-now.expanded .own-bar { max-width: calc(100vw - 32px); overflow-x: auto; scrollbar-width: none; }
 .ow-now.expanded .own-btn { flex: none; }
 @media (max-width: 700px) {
-  body.overlooking-city:not(:has(.ow-chat:not(.resting))) .ow-now { top: 8px; }
   .ow-now.expanded .own-bar { max-width: calc(100vw - 16px); }
-  body:has(.ow-now.expanded) .ow-chat.resting { visibility: hidden; }
   .own-set { width: 36px; }
   .own-city { padding-inline: 8px; }
 }
+/* How many answers wait to be read, beside the way to them. */
+.own-city small { min-width: 22px; margin-left: 8px; padding: 0 6px; border-radius: 11px; background: var(--n-ink); color: var(--n-bg); font: 600 13px/22px Inter, system-ui, sans-serif; text-align: center; }

@@ -35,7 +35,7 @@ export function teamTab(page: HTMLElement) {
     const noteHtml = note ? `<div class="st-note ${note.ok ? '' : 'tm-bad'}">${esc(note.text)}</div>` : '';
     if (!st.configured) {
       page.innerHTML = `
-        <div class="st-intro"><p>Teammates see each other in the world as robots, see where each person is and what they're working on, chat, and can jump to each other. Nothing goes through a hosted service: a small relay that one of you runs passes presence and chat, and never sees your GitHub token, your AI keys or your agents.</p></div>
+        <div class="st-intro"><p>Teammates see each other in the world as robots, see where each person is and what they're working on, and can jump to each other. Nothing goes through a hosted service: a small relay that one of you runs passes presence, and never sees your GitHub token or your sessions.</p></div>
         ${noteHtml}
         ${edit ? `
         <section class="st-group"><h4>You</h4>
@@ -68,9 +68,9 @@ export function teamTab(page: HTMLElement) {
             <input class="tm-input" name="name" maxlength="32" autocomplete="off" value="${esc(st.me?.name ?? '')}" ${edit ? '' : 'disabled'} /><button class="st-btn" ${edit && !busy ? '' : 'disabled'}>Save</button></form>
         </section>
         <section class="st-group"><h4>What teammates see</h4>
-          ${switchRow('shareLocation', 'Where I am', 'Your robot in their world, the name of the place, and teleport to you. Off: you are on the roster and in chat only.', st.shareLocation, edit)}
-          ${switchRow('shareWork', "What I'm working on", "The project whose building you're in, your running agents there (name, task, status), and, when this computer has a clone of it, its branch and the file you changed last.", st.shareWork, edit)}
-          ${switchRow('sharePrivate', 'Share details of private projects', st.hidePrivate ? 'Off while private repos are hidden (Agents & keys).' : 'A private project is only ever sent as a scrambled id that teammates who have the same repo can match. On: its branch, file and agent tasks are sent too. Off: others see "A private project".', st.sharePrivate, edit && !st.hidePrivate && st.shareWork)}
+          ${switchRow('shareLocation', 'Where I am', 'Your robot in their world, the name of the place, and teleport to you. Off: you are on the roster only.', st.shareLocation, edit)}
+          ${switchRow('shareWork', "What I'm working on", "The project whose building you're in, how many agents saved there need input and their names, and, when this computer has a clone of it, its branch and the file you changed last.", st.shareWork, edit)}
+          ${switchRow('sharePrivate', 'Share details of private projects', st.hidePrivate ? 'Off while private repos are hidden (GitHub & apps).' : 'A private project is only ever sent as a scrambled id that teammates who have the same repo can match. On: its branch, file and agent names are sent too. Off: others see "A private project".', st.sharePrivate, edit && !st.hidePrivate && st.shareWork)}
         </section>
         ${edit ? `<section class="st-group"><h4>Leave</h4>
           <div class="st-row"><div class="st-act"><b>${st.hosting ? 'Stop hosting' : 'Leave this team'}</b><span>${st.hosting ? 'Ends the team for everyone connected through this computer. Hosting again makes a new invite.' : 'You disappear from their world. Join again any time with an invite.'}</span></div>

@@ -1,0 +1,99 @@
+/* Activity: a window at the side of the city, a sheet at the foot of a phone. White by default, dark when chosen. */
+.ow-work {
+  --c-bg: #ffffff; --c-ink: #1a1a18; --c-ink-2: #55524a; --c-ok: #1f7a4d; --c-warn: #9a4a06; --c-bad: #b4372f;
+  --c-dim: #f4f4f2; --c-shadow: 0 1px 2px rgba(20, 20, 15, .08), 0 14px 36px rgba(20, 20, 15, .22);
+  position: fixed; top: 16px; right: 16px; z-index: 9; box-sizing: border-box; width: 392px; max-height: calc(100dvh - 32px);
+  display: flex; flex-direction: column; gap: 10px; padding: 18px; overflow: hidden; border-radius: 26px;
+  background: var(--c-bg); color: var(--c-ink); box-shadow: var(--c-shadow);
+  font: 400 16px/1.45 Inter, system-ui, sans-serif; letter-spacing: 0; -webkit-font-smoothing: antialiased; animation: oww-in .16s ease-out;
+}
+.ow-work[data-theme="dark"] {
+  --c-bg: #17171a; --c-ink: #f2f2ef; --c-ink-2: #bcbab4; --c-ok: #4cc38a; --c-warn: #f5a524; --c-bad: #f2555a;
+  --c-dim: #242428; --c-shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 14px 36px rgba(0, 0, 0, .5);
+}
+@keyframes oww-in { from { opacity: 0; transform: translateY(6px); } }
+.ow-work [hidden], .ow-work[hidden], .ow-work p:empty, .ow-work span.oww-note:empty { display: none !important; }
+body.photo-mode .ow-work, body.settings-open .ow-work { visibility: hidden; }
+.ow-work :is(button, input, a) { font: inherit; color: inherit; }
+.ow-work button { border: 0; background: none; cursor: pointer; }
+.ow-work :focus-visible { outline: 2px solid var(--c-ink); outline-offset: 2px; }
+.ow-work h2:focus { outline: none; }
+.ow-work h2, .ow-work h3 { color: inherit; text-transform: none; }
+.ow-work h2 { margin: 0; font-size: 22px; font-weight: 600; line-height: 1.2; letter-spacing: -.025em; overflow-wrap: anywhere; }
+.ow-work h3 { margin: 0; font-size: 19px; font-weight: 600; line-height: 1.25; letter-spacing: -.02em; }
+.ow-work p { margin: 0; }
+.ow-work > header { display: flex; align-items: center; gap: 6px; flex: none; }
+.oww-title { flex: 1; min-width: 0; }
+.oww-sub, .ow-work small, .oww-note { color: var(--c-ink-2); font-size: 15px; line-height: 1.4; }
+.oww-note.bad { color: var(--c-bad); }
+.oww-body { display: flex; flex-direction: column; gap: 4px; min-height: 0; margin: 0 -8px; padding: 2px 8px; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.ow-work > footer { display: flex; flex-direction: column; gap: 6px; flex: none; }
+
+.oww-main, .oww-second, .oww-quiet {
+  box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; min-height: 44px; border-radius: 999px; text-decoration: none; font-weight: 600; white-space: nowrap;
+}
+.ow-work .oww-main { padding: 0 20px; background: var(--c-ink); color: var(--c-bg); }
+.ow-work .oww-main:disabled { opacity: .45; cursor: default; }
+.ow-work .oww-main[aria-busy] { opacity: .6; }
+.ow-work .oww-second { padding: 0 18px; background: var(--c-dim); }
+.ow-work .oww-quiet { padding: 0 11px; color: var(--c-ink-2); font-size: 15px; font-weight: 500; }
+.ow-work .oww-quiet:hover { background: var(--c-dim); color: var(--c-ink); }
+.oww-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.ow-work > footer .oww-acts, .oww-one > .oww-acts:last-child { gap: 0; margin: 0 -11px; }
+.ow-work > footer .oww-acts:has(.oww-main) { gap: 4px; margin: 0; }
+
+.ow-work .oww-row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 60px; flex: none; padding: 8px; border-radius: 16px; text-align: left; }
+.ow-work .oww-row:hover { background: var(--c-dim); }
+.oww-line { display: flex; align-items: center; gap: 8px; min-height: 56px; }
+.oww-words { flex: 1; min-width: 0; }
+.oww-words b, .oww-words small { display: block; overflow: hidden; text-overflow: ellipsis; }
+.oww-words b { font-weight: 600; white-space: nowrap; }
+.oww-state { flex: none; color: var(--c-ink-2); font-size: 15px; font-weight: 600; }
+.oww-state[data-s="work"] { color: var(--c-ok); }
+.oww-state[data-s="ask"] { color: var(--c-warn); }
+.oww-state[data-s="error"] { color: var(--c-bad); }
+/* Its bot: the tile of whose model it runs on (city/brand.ts). */
+.oww-face { flex: none; width: 34px; height: 34px; border-radius: 10px; background: var(--bot, #6f7c8b); }
+
+.oww-empty, .oww-one, .oww-setup { display: flex; flex-direction: column; gap: 12px; padding: 4px 0; }
+.oww-now { display: flex; align-items: center; gap: 12px; }
+.oww-now .oww-state { font-size: 17px; }
+.oww-id { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.oww-id code { box-sizing: border-box; max-width: 100%; padding: 10px 12px; border-radius: 12px; background: var(--c-dim); font: 500 14px/1.4 "JetBrains Mono", ui-monospace, monospace; overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
+.oww-form { display: flex; gap: 8px; }
+.ow-work input { box-sizing: border-box; flex: 1; min-width: 0; min-height: 44px; padding: 0 14px; border: 0; border-radius: 14px; background: var(--c-dim); font-size: 16px; }
+/* A path typed while private projects are hidden. */
+.oww-masked { -webkit-text-security: disc; }
+.oww-ack { font-weight: 600; }
+.oww-usage summary { min-height: 44px; display: flex; align-items: center; color: var(--c-ink-2); font-size: 15px; font-weight: 500; cursor: pointer; }
+.oww-usage > div { display: flex; flex-direction: column; gap: 6px; max-height: 34dvh; overflow: auto; }
+.oww-meter { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 10px; font-size: 15px; }
+.oww-meter meter { flex: 0 0 100%; width: 100%; height: 10px; }
+/* Speak: while it listens it fills with the sound of your voice. */
+.ow-work .oww-hear[data-s="listening"] { background: color-mix(in srgb, var(--c-ok) calc(14% + var(--lvl, 0) * 36%), transparent); color: var(--c-ink); }
+.ow-work .oww-hear:is([data-s="starting"], [data-s="thinking"]) { background: var(--c-dim); color: var(--c-ink); }
+
+/* ---- the city makes room ---- */
+/* On the map notes go bottom left; on a phone the city's bar has the top. */
+@media (max-width: 700px) { body #hud.ow-earth-hud #toasts { top: 68px; } }
+body.overlooking-city #hud.ow-earth-hud #toasts { top: auto; right: auto; bottom: 16px; left: 16px; align-items: flex-start; }
+@media (max-width: 660px) { body.overlooking-city #hud.ow-earth-hud #toasts { top: 68px; bottom: auto; right: 16px; } }
+body.overlooking-city :is(.city-welcome, .city-map-hint) { display: none; }
+@media (min-width: 701px) {
+  body.work-open .city-view-roster { right: 425px; top: 16px; max-height: min(520px, calc(100vh - 95px)); }
+  body.work-open:not(.overlooking-city) #hud.ow-earth-hud #toasts { right: 424px; top: 16px; }
+  body.work-open :is(.ow-cwrap, .ow-look, #click-to-look) { left: calc((100% - 408px) / 2); }
+  /* The small map keeps its corner. */
+  body.earth-mode .ow-work { max-height: max(380px, calc(100dvh - 224px)); }
+}
+@media (min-width: 701px) and (max-width: 960px) { body.work-open :is(.city-view-roster, .ow-tp-btn) { visibility: hidden; } }
+body.work-open:not(.earth-mode) #minimap:not(.big) { visibility: hidden; }
+@media (max-width: 700px) {
+  /* A sheet: the city, and whoever is being followed, stays in view above it. */
+  .ow-work { top: auto; right: 0; bottom: 0; left: 0; width: auto; max-height: 58dvh; padding: 16px 16px calc(14px + env(safe-area-inset-bottom, 0px)); border-radius: 26px 26px 0 0; overflow: auto; overscroll-behavior: contain; }
+  /* The list and what is under it scroll as one, with the name and Close always there. */
+  .ow-work > header { position: sticky; top: -16px; z-index: 1; margin: -16px -16px 0; padding: 16px 16px 6px; background: var(--c-bg); }
+  .oww-body { flex: none; overflow: visible; }
+  body.work-open :is(.city-view-roster, .ow-minimap, .ow-tp-btn, .city-first-task) { visibility: hidden; }
+}
+@media (prefers-reduced-motion: reduce) { .ow-work { animation: none; } }

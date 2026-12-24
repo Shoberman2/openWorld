@@ -1,5 +1,5 @@
 // Keep the direct links on a published build even while the next version is being packaged.
-import { REPO_URL, WINDOWS_RELEASE } from './demo.ts';
+import { QUICK_START, REPO_URL, WINDOWS_RELEASE } from './demo.ts';
 
 export const RELEASE = '1.0.18';
 export const installer = (arch: 'arm64' | 'x64') =>
@@ -7,7 +7,7 @@ export const installer = (arch: 'arm64' | 'x64') =>
 export const windowsInstaller = `${REPO_URL}/releases/download/windows-v${WINDOWS_RELEASE}/OpenWorld-${WINDOWS_RELEASE}-windows-x64-setup.exe`;
 export const sourceZip = `${REPO_URL}/archive/refs/tags/v${RELEASE}.zip`;
 
-/** Shared by the public landing page, sample chats and demo Settings. */
+/** Shared by the public landing page, the sample activity and demo Settings. */
 export function showDownloads() {
   const sheet = document.createElement('dialog');
   sheet.className = 'ow-download';
@@ -25,10 +25,11 @@ export function showDownloads() {
     </div>
     <p><strong>Windows · ${WINDOWS_RELEASE}</strong> · Run the setup file. This build is unsigned, so Windows may warn about the publisher.</p>
     <p><strong>macOS 13 or later · ${RELEASE}</strong> · Check About This Mac for your chip. Open the DMG and drag OpenWorld into Applications. This build is not notarized by Apple.</p>
+    <p><strong>No Activity in ${RELEASE}</strong> · These installers and their source ZIPs are an older version. To see your sessions and go back to them, <a href="${QUICK_START}" target="_blank" rel="noopener">run the current source</a>.</p>
     <div class="ow-sources">
       <a href="${REPO_URL}/releases/latest" target="_blank" rel="noopener">GitHub releases</a>
-      <a href="${sourceZip}">Mac source (ZIP)</a>
-      <a href="${REPO_URL}/archive/refs/tags/windows-v${WINDOWS_RELEASE}.zip">Windows source (ZIP)</a>
+      <a href="${sourceZip}">Mac ${RELEASE} source (ZIP)</a>
+      <a href="${REPO_URL}/archive/refs/tags/windows-v${WINDOWS_RELEASE}.zip">Windows ${WINDOWS_RELEASE} source (ZIP)</a>
     </div>`;
   sheet.addEventListener('close', () => sheet.remove(), { once: true });
   sheet.addEventListener('click', (event) => {

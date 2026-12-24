@@ -18,7 +18,7 @@ export class Input {
   allowPointerLock = true;
   /** Input from another device (VR controllers): held key codes and an analog stick (x right, y forward). */
   virtual = { keys: new Set<string>(), x: 0, y: 0 };
-  private pressHandlers = new Map<string, Array<() => void>>();
+  private pressHandlers = new Map<string, Array<(e?: KeyboardEvent) => void>>();
   /** Alt is holding the cursor free; re-lock on release unless you clicked some UI meanwhile. */
   private altHeld = false;
   private altRelock = false;
@@ -38,7 +38,7 @@ export class Input {
       const code = keymap.translate(e.code);
       if (e.code === 'Tab' || code === 'Tab') e.preventDefault();
       if (!code) return;
-      if (!e.repeat) this.pressHandlers.get(code)?.forEach((h) => h());
+      if (!e.repeat) this.pressHandlers.get(code)?.forEach((h) => h(e));
       if (this.enabled) this.keys.add(code);
     });
     window.addEventListener('keyup', (e) => {
@@ -63,7 +63,7 @@ export class Input {
     canvas.addEventListener('click', () => {
       // A drag that looked around isn't a click: keep the cursor free.
       if (this.drag?.looked) return;
-      if (this.enabled && this.allowPointerLock && !this.locked && !this.altHeld) canvas.requestPointerLock();
+      if (this.enabled && this.allowPointerLock && !this.locked && !this.altHeld) canvas.requestPointerLock?.(); // (phones have no pointer to lock)
     });
     document.addEventListener('pointerlockchange', () => {
       this.locked = document.pointerLockElement === canvas;
@@ -81,14 +81,23 @@ export class Input {
         this.mouseDY += e.movementY;
       }
     });
+    // A finger dragged over the street looks around: it is not followed by any mousemove.
+    canvas.addEventListener('pointermove', (e) => {
+      if (e.pointerType !== 'touch' || !e.isPrimary || !this.enabled || !this.allowPointerLock || !this.drag) return;
+      if (!this.drag.looked && Math.hypot(e.clientX - this.drag.x, e.clientY - this.drag.y) < 5) return;
+      // From where the finger went down: a short flick may be a single move, and all of it counts.
+      this.mouseDX -= (e.clientX - this.drag.x) * 2;
+      this.mouseDY -= (e.clientY - this.drag.y) * 2;
+      this.drag = { x: e.clientX, y: e.clientY, looked: true };
+    });
     // The wheel zooms the camera only over the game view; over the phone or a panel it scrolls that.
     document.addEventListener('wheel', (e) => {
       if (!this.locked && e.target !== canvas) e.stopPropagation();
     }, { passive: true });
   }
 
-  /** Register a handler for an action, named by its canonical code (e.g. 'KeyE' = interact). */
-  onPress(code: string, handler: () => void) {
+  /** Register a handler for an action, named by its canonical code (e.g. 'KeyE' = interact). It gets the key press, when there was one. */
+  onPress(code: string, handler: (e?: KeyboardEvent) => void) {
     const list = this.pressHandlers.get(code) ?? [];
     list.push(handler);
     this.pressHandlers.set(code, list);

@@ -71,9 +71,8 @@ body:not(.show-location) #hud-location, body:not(.show-location) #hud-time { dis
   .st-intro { flex-direction: column; align-items: stretch; }
   .st-vol input { flex: 1; width: auto; }
 }
-body:not(.show-location) .agent-call { top: 60px; }
 
-/* Agents & keys (ui/agentKeys.ts) */
+/* GitHub & apps (ui/agentKeys.ts) */
 .st-btn.ghost { background: transparent; color: var(--muted); }
 .st-intro code, .ak-hint code, .ak-get code { font: 12px var(--mono); padding: 1px 5px; border-radius: 5px; background: rgba(255,255,255,.08); }
 .ak-card { padding: 12px; border-radius: 12px; background: rgba(255,255,255,.03); border: 1px solid var(--line); }
@@ -86,24 +85,18 @@ body:not(.show-location) .agent-call { top: 60px; }
 .ak-chip.ok { background: rgba(61, 220, 151, .14); color: #7ff0bf; }
 .ak-chip.warn { background: rgba(255, 196, 77, .14); color: #ffd27a; }
 .ak-hint { margin: 8px 0 0; font-size: 12.5px; color: var(--muted); line-height: 1.45; }
-.ak-cmd { display: inline-block; margin-top: 6px; padding: 6px 9px; border-radius: 8px; background: rgba(0,0,0,.35); font: 12px var(--mono); user-select: all; }
 .ak-key { display: flex; gap: 6px; margin-top: 10px; }
 .ak-key input { flex: 1; min-width: 0; height: 36px; padding: 0 11px; border-radius: 9px; border: 1px solid var(--line); background: rgba(0,0,0,.25); color: var(--text); font: 13px var(--mono); }
 .ak-key input:focus { outline: none; border-color: var(--accent); }
+/* What an earlier version saved, and its Remove button. */
+.ak-saved { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 8px; }
+.ak-saved .ak-hint { margin: 0; }
 .ak-get { margin: 6px 0 0; font-size: 12px; color: var(--muted); }
 .ak-get a { color: var(--accent); text-decoration: none; }
 .ak-note { margin: 8px 0 0; font-size: 12.5px; }
 .ak-note.ok { color: #7ff0bf; }
 .ak-note.bad { color: #ff8a95; }
-.ak-def { margin-top: 10px; }
-.ak-model { flex: none; height: 34px; max-width: 220px; padding: 0 8px; border-radius: 9px; border: 1px solid var(--line); background: rgba(0,0,0,.25); color: var(--text); font-size: 13px; }
-@media (max-width: 600px) { .st-tabs { flex-wrap: wrap; } .st-tabs button { flex: 1 1 40%; } .ak-model { max-width: none; width: 100%; } }
+@media (max-width: 600px) { .st-tabs { flex-wrap: wrap; } .st-tabs button { flex: 1 1 40%; } }
 
-.ak-compat { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
-.ak-compat label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); min-width: 0; }
-.ak-compat input, .ak-compat select { height: 34px; padding: 0 10px; border-radius: 9px; border: 1px solid var(--line); background: rgba(0,0,0,.25); color: var(--text); font: 13px var(--mono); min-width: 0; }
-.ak-compat input:focus, .ak-compat select:focus { outline: none; border-color: var(--accent); }
-.ak-compat-btns { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; }
 .st-group > .ak-card { margin-top: 10px; }
-@media (max-width: 600px) { .ak-compat { grid-template-columns: 1fr; } }
 .st-row select[data-angle], .st-row select[data-clock], .st-row select[data-weather] { font: 500 14px system-ui; padding: 8px 10px; border-radius: 8px; background: #252932; color: var(--text); border: 1px solid var(--line); color-scheme: dark; }

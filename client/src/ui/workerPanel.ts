@@ -1,18 +1,8 @@
 import type { Repo, Worker } from '../../../shared/types.ts';
-import type { GameCtx } from '../ctx.ts';
-import { talk, track } from '../api.ts';
+import { track } from '../api.ts';
 import { esc } from '../interact.ts';
-import { chatUI, openPanel } from './panel.ts';
-import { assignStrip } from './assign.ts';
-import { openAgentLivePanel } from './agentPanel.ts';
+import { openPanel } from './panel.ts';
 import { visitingStrip } from '../showcase.ts';
-
-export interface SpeechHooks {
-  /** Called as the NPC's reply streams in, with the text so far. */
-  onSpeak?(text: string): void;
-  /** Called when the NPC stops talking (reply finished, errored, or panel closed). */
-  onEnd?(): void;
-}
 
 function ago(iso: string) {
   const d = (Date.now() - new Date(iso).getTime()) / 86400000;
@@ -23,8 +13,8 @@ function ago(iso: string) {
   return `${Math.floor(d / 365)} yr ago`;
 }
 
-/** Talk to a desk worker (a past PR/commit) or, with target 'reception', the lobby receptionist. */
-export function openWorkerPanel(ctx: GameCtx, repo: Repo, target: Worker | 'reception', hooks: SpeechHooks = {}) {
+/** What someone at a desk did (a past PR or commit) or, with target 'reception', what this project is. */
+export function openWorkerPanel(repo: Repo, target: Worker | 'reception', onClose: () => void = () => {}) {
   const isRec = target === 'reception';
   const w = isRec ? null : target;
   const who = isRec ? 'Reception' : w!.isAgent ? (w!.agentName ?? w!.author) : w!.author;
@@ -60,44 +50,18 @@ export function openWorkerPanel(ctx: GameCtx, repo: Repo, target: Worker | 'rece
     panel.body.appendChild(meta);
   }
 
-  // One step from a conversation to real work: type what should get done, Enter, and an agent takes a desk.
+  const say = (words: string) => {
+    const line = document.createElement('p');
+    line.className = 'worker-says';
+    line.textContent = words;
+    panel.body.appendChild(line);
+  };
+  if (isRec) { if (repo.description) say(repo.description); }
+  else if (w!.body && w!.body !== w!.title) say(w!.body.trim().slice(0, 1200));
+
   if (repo.showcase) panel.body.prepend(visitingStrip(isRec ? 'reception' : 'desk'));
-  else panel.body.prepend(assignStrip(ctx, repo, isRec ? 'reception' : 'desk', {
-    placeholder: isRec ? `What should get done in ${repo.name}?` : `Follow up on “${w!.title.slice(0, 60)}”: what should get done?`,
-    onWatch: (a) => openAgentLivePanel(ctx, a),
-  }));
 
-  const history: { role: 'user' | 'assistant'; content: string }[] = [];
-  const abort = new AbortController();
-  let speaking = false;
-  const chat = chatUI(panel, isRec ? 'the receptionist' : who, (text) => {
-    chat.addUser(text);
-    history.push({ role: 'user', content: text });
-    ask();
-  });
-
-  function ask() {
-    const msg = chat.startNpc(isRec ? 'Receptionist' : who);
-    speaking = true;
-    let text = '';
-    talk({ repo: repo.name, workerId: isRec ? 'reception' : w!.id, messages: history }, (d) => {
-      if (d.delta) { text += d.delta; msg.append(d.delta); hooks.onSpeak?.(text); }
-      if (d.error) msg.append(`\n[${d.error}]`);
-    }, abort.signal)
-      .catch((e) => { if (!abort.signal.aborted) msg.append(`\n[Couldn't reach them: ${e.message}]`); })
-      .finally(() => {
-        msg.finish();
-        if (text) history.push({ role: 'assistant', content: text });
-        speaking = false;
-        hooks.onEnd?.();
-      });
-  }
-
-  panel.onClose(() => {
-    abort.abort();
-    if (speaking) hooks.onEnd?.();
-  });
+  panel.onClose(onClose);
   track('desk_talk', { repo: repo.name, worker: isRec ? 'reception' : w!.id, isAgent: !!w?.isAgent });
-  ask();
   return panel;
 }

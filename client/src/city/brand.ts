@@ -58,6 +58,6 @@ export function installBrandChips() {
   const style = document.createElement('style');
   style.id = 'brand-chips';
   style.textContent = (Object.keys(BRANDS) as BotFamily[])
-    .map((f) => `body :is(.bot-chip, .owc-face)[data-kind="${f}"] { background: ${BRANDS[f].tile} url("${brandUrl(f)}") center / 68% no-repeat; }`).join('\n');
+    .map((f) => `body :is(.bot-chip, .oww-face)[data-kind="${f}"] { background: ${BRANDS[f].tile} url("${brandUrl(f)}") center / 68% no-repeat; }`).join('\n');
   document.head.append(style);
 }

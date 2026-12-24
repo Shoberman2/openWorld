@@ -56,7 +56,6 @@ interface Avatar {
   dist: number;
   label: string;
   labelAt: number;
-  say: { html: string; until: number } | null;
   skip: number;
 }
 
@@ -191,12 +190,6 @@ export class Avatars {
     });
   }
 
-  /** A speech bubble over their head for a few seconds. */
-  say(id: string, text: string) {
-    const a = this.list.get(id);
-    if (a) a.say = { html: esc(text.length > 140 ? `${text.slice(0, 139)}…` : text), until: performance.now() + 7000 };
-  }
-
   private make(m: TeamMember): Avatar {
     const robot = makeRobot();
     robot.root.name = 'teammate';
@@ -206,7 +199,7 @@ export class Avatars {
     for (const c of [...robot.root.children]) if ((c as THREE.PointLight).isLight) c.removeFromParent();
     const merged = slim(robot.root);
     robot.root.traverse((o) => { o.castShadow = false; });
-    const a: Avatar = { id: m.id, robot, color: m.color, vehicle: null, vehicleId: 'foot', exhaust: null, merged, far: standIn(safeColor(m.color)), shadows: false, netState: '', shown: false, dist: Infinity, label: '', labelAt: 0, say: null, skip: 0 };
+    const a: Avatar = { id: m.id, robot, color: m.color, vehicle: null, vehicleId: 'foot', exhaust: null, merged, far: standIn(safeColor(m.color)), shadows: false, netState: '', shown: false, dist: Infinity, label: '', labelAt: 0, skip: 0 };
     this.list.set(m.id, a);
     return a;
   }
@@ -333,14 +326,12 @@ export class Avatars {
       }
       }
 
-      // Name tag (and what they're doing), and anything they just said.
-      // While they're talking, the tag becomes the speech bubble (two labels on one head would hide each other).
-      if (a.say && now >= a.say.until) a.say = null;
+      // Name tag, and what they're doing.
       const doing = workLine(m) || (st === 'wave' ? 'Waving' : '');
       const dot = `<i class="tm-dot" style="background:${safeColor(m.color)}"></i>`;
-      const html = a.say ? `<b>${dot}${esc(m.name)}</b>${a.say.html}` : `${dot}${esc(m.name)}${doing ? `<small>${esc(doing)}</small>` : ''}`;
+      const html = `${dot}${esc(m.name)}${doing ? `<small>${esc(doing)}</small>` : ''}`;
       head.y += HEAD + (a.vehicle && near ? 0.25 : 0);
-      if (html !== a.label || now - a.labelAt > 500) { deps.labels.set(`tm:${a.id}`, head, html, { cls: a.say ? 'speech team-say' : 'team', maxDist: Math.min(far, a.say ? 200 : 420) }); a.label = html; a.labelAt = now; }
+      if (html !== a.label || now - a.labelAt > 500) { deps.labels.set(`tm:${a.id}`, head, html, { cls: 'team', maxDist: Math.min(far, 420) }); a.label = html; a.labelAt = now; }
       else deps.labels.move(`tm:${a.id}`, head);
     }
     for (const a of [...this.list.values()]) if (!live.has(a.id)) this.drop(a);

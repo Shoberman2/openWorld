@@ -1,5 +1,5 @@
-// Work as things you can walk up to inside an HQ: a parcel for every open pull request, a crate for
-// every agent run waiting on your review, and sticky notes for open issues on the work floor board.
+// Work as things you can walk up to inside an HQ: a parcel for every open pull request, and sticky notes
+// for open issues on the work floor board.
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { PulseIssue, PulsePr } from '../../../shared/types.ts';
@@ -10,7 +10,7 @@ import { openPanel } from '../ui/panel.ts';
 const FONT = 'Inter, system-ui, sans-serif';
 
 /** Cardboard for people's PRs; Claude's clay with teal tape for anything an agent made. */
-export type CrateKind = 'pr' | 'agent-pr' | 'review';
+export type CrateKind = 'pr' | 'agent-pr';
 
 const CRATE_GEO = new RoundedBoxGeometry(0.56, 0.4, 0.44, 2, 0.02);
 const TAPE_GEO = new THREE.BoxGeometry(0.1, 0.405, 0.445);
@@ -22,20 +22,20 @@ const crateMats: Record<'card' | 'clay' | 'tapeBrown' | 'tapeTeal', THREE.MeshSt
   tapeTeal: new THREE.MeshStandardMaterial({ color: 0x2ee6c9, roughness: 0.4, emissive: 0x0d5a4f, emissiveIntensity: 0.6 }),
 };
 
-/** A shipping label: "#123" (or the agent's name) over the title. */
+/** A shipping label: "#123" over the title. */
 function tagTexture(head: string, title: string, kind: CrateKind) {
   const { c, g } = canvas(320, 160);
   g.fillStyle = '#fbfaf6';
   g.fillRect(0, 0, 320, 160);
   g.fillStyle = kind === 'pr' ? '#1f2328' : '#c15f3c';
   g.fillRect(0, 0, 320, 8);
-  g.fillStyle = kind === 'review' ? '#0f766e' : '#1f2328';
+  g.fillStyle = '#1f2328';
   g.font = `800 40px ${FONT}`;
   g.fillText(head, 16, 52);
   if (kind !== 'pr') {
     g.fillStyle = '#0f766e';
     g.font = `700 18px ${FONT}`;
-    g.fillText(kind === 'review' ? 'READY FOR REVIEW' : 'AI AGENT', 320 - 16 - g.measureText(kind === 'review' ? 'READY FOR REVIEW' : 'AI AGENT').width, 46);
+    g.fillText('AI AGENT', 320 - 16 - g.measureText('AI AGENT').width, 46);
   }
   g.fillStyle = '#3a3f45';
   g.font = `500 22px ${FONT}`;
@@ -60,16 +60,6 @@ export function makeCrate(kind: CrateKind, head: string, title: string) {
   tag.position.set(0.0, 0.2, 0.223);
   g.add(body, tape, tag);
   g.userData.dispose = () => { tex.dispose(); (tag.material as THREE.Material).dispose(); };
-  return g;
-}
-
-/** The parcel an agent carries down to the lobby. */
-export function makeCarryBox() {
-  const g = new THREE.Group();
-  const body = new THREE.Mesh(CRATE_GEO, crateMats.clay);
-  const tape = new THREE.Mesh(TAPE_GEO, crateMats.tapeTeal);
-  g.add(body, tape);
-  g.scale.setScalar(0.82);
   return g;
 }
 
@@ -138,7 +128,7 @@ export function drawIssueBoard(c: HTMLCanvasElement, repo: string, issues: Pulse
   }
 }
 
-/** A small hanging sign over the parcel shelf / review table. */
+/** A small hanging sign over the parcel shelf. */
 export function drawShelfSign(c: HTMLCanvasElement, title: string, sub: string, accent: string) {
   const g = c.getContext('2d')!;
   const W = c.width, H = c.height;

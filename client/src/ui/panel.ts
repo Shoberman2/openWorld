@@ -1,4 +1,5 @@
 import { esc } from '../interact.ts';
+import { loading } from '../loading.ts';
 
 export interface Panel {
   el: HTMLDivElement;
@@ -64,45 +65,13 @@ export function openPanel(opts: { title: string; subtitle?: string; avatar?: str
   return panel;
 }
 
-/** A streaming chat transcript with an input box in the panel footer. */
-export function chatUI(panel: Panel, npcName: string, onSend: (text: string) => void) {
-  panel.footer.innerHTML = `<input type="text" placeholder="Ask ${esc(npcName)} something…" /><button class="btn primary">Send</button>`;
-  const input = panel.footer.querySelector('input')!;
-  const btn = panel.footer.querySelector('button')!;
-  const send = () => {
-    const t = input.value.trim();
-    if (!t || btn.disabled) return;
-    input.value = '';
-    onSend(t);
-  };
-  btn.addEventListener('click', send);
-  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') send(); });
-  setTimeout(() => input.focus(), 50);
-
-  return {
-    addUser(text: string) {
-      const m = document.createElement('div');
-      m.className = 'msg user';
-      m.innerHTML = `<span class="who">You</span>${esc(text)}`;
-      panel.body.appendChild(m);
-      panel.body.scrollTop = panel.body.scrollHeight;
-    },
-    /** Start a streaming NPC message; returns append/finish handles. */
-    startNpc(who = npcName) {
-      const m = document.createElement('div');
-      m.className = 'msg npc typing';
-      m.innerHTML = `<span class="who">${esc(who)}</span><span class="t"></span>`;
-      panel.body.appendChild(m);
-      const t = m.querySelector('.t')!;
-      btn.disabled = true;
-      return {
-        append(delta: string) { t.textContent += delta; panel.body.scrollTop = panel.body.scrollHeight; },
-        finish() { m.classList.remove('typing'); btn.disabled = false; input.focus(); },
-        text: () => t.textContent ?? '',
-      };
-    },
-  };
+/** A message about work on this computer. It goes as soon as private projects are hidden (dropWorkToasts). */
+export function workToast(html: string, ms?: number) {
+  const el = toast(html, ms);
+  el.dataset.work = '';
+  return el;
 }
+export function dropWorkToasts() { for (const el of document.querySelectorAll('#toasts [data-work]')) el.remove(); }
 
 export function toast(html: string, ms = 5000) {
   const root = document.getElementById('toasts')!;
@@ -110,6 +79,7 @@ export function toast(html: string, ms = 5000) {
   el.className = 'toast';
   el.innerHTML = html;
   root.appendChild(el);
-  setTimeout(() => el.remove(), ms);
+  // Its time starts when it can be seen: not while the loading screen covers it.
+  loading.afterwards(() => setTimeout(() => el.remove(), ms));
   return el;
 }

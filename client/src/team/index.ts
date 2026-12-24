@@ -1,7 +1,7 @@
 // Teammates in the game: reports the player's own robot to the local server ten times a second,
 // draws everyone else (avatars.ts), puts them on the map, and handles the moments between people:
-// toasts when someone joins, leaves, waves or walks into your building, speech bubbles, "come here"
-// markers, teleport and waypoints. main.ts owns the world; it hands this what it needs in TeamDeps.
+// toasts when someone joins, leaves, waves or walks into your building, "come here" markers, teleport and
+// waypoints. main.ts owns the world; it hands this what it needs in TeamDeps.
 import * as THREE from 'three';
 import type { Repo, TeamMember } from '../../../shared/types.ts';
 import { sendLive, track } from '../api.ts';
@@ -115,11 +115,6 @@ export function installTeam(deps: TeamDeps): Team {
     if (e.kind === 'join') toast(`<b>${esc(e.name)}</b> is online.`, 5000);
     else if (e.kind === 'leave') toast(`<b>${esc(e.name)}</b> left.`, 4000);
     else toast(`<b>${esc(e.name)}</b> waved${avatars.distance(e.id) < 200 ? '' : ' from far away'}.`, 4000);
-  };
-  store.onChat = (m) => {
-    if (m.mine) return;
-    avatars.say(m.from, m.text);
-    if (!phone.chatOnScreen()) toast(`<b>${esc(m.name)}</b> ${esc(m.text.length > 120 ? `${m.text.slice(0, 119)}…` : m.text)}`, 6000);
   };
   store.onPing = (p) => {
     if (p.mine) { toast('Marker dropped. Your teammates can see it for a minute and a half.', 4000); return; }

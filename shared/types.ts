@@ -20,6 +20,8 @@ export interface GeoPlace {
 export type Tier = 'landmark' | 'tower' | 'midrise' | 'small';
 
 export interface Repo {
+  /** GitHub's own id of it (the GraphQL node id). A name can go to another repo, also one of another account. Only your repos have it. */
+  id?: string;
   name: string;
   owner: string;
   fullName: string;
@@ -51,7 +53,7 @@ export interface Repo {
 
 export interface Me {
   connected: boolean;
-  /** True when at least one coding agent (Claude Code, Codex, Gemini, Grok, OpenCode) is ready to take tasks. */
+  /** True when at least one AI app (Claude Code, Codex, Gemini, Grok, OpenCode) is on this computer. */
   agentsReady?: boolean;
   login: string | null;
   name: string | null;
@@ -98,98 +100,52 @@ export interface RepoDetail {
   agents: AgentInfo[];
 }
 
-// ---------- Live agents (Claude Code running in a clone of the repo) ----------
+// ---------- Agent Lab's saved runs ----------
+// Runs that earlier versions started. They are read from ~/.openworld/agents.json, which is never written, and only these
+// fields leave the server: not what a run was asked, what it asked back, its summary or its files.
 
-export type AgentStatus = 'preparing' | 'running' | 'needs_input' | 'done' | 'error' | 'stopped';
-
-/** What the user decided at the lobby review station. null = not reviewed yet. */
-export type ReviewState = 'pending' | 'approved' | 'changes_requested' | 'discarded';
+/** 'needs_input': it ended with a question for you. */
+export type AgentStatus = 'needs_input' | 'done' | 'error' | 'stopped';
 
 export interface AgentInfo {
   id: string;
   repo: string;
-  task: string;
-  name: string; // human-ish name e.g. "Agent Nova"
+  name: string; // "Agent Nova"
   status: AgentStatus;
-  branch: string;
   startedAt: string;
   endedAt: string | null;
-  lastAction: string;
-  filesChanged: string[];
-  prUrl: string | null;
-  costUsd: number | null;
-  /** Set while status is 'needs_input': the question the agent is blocked on. */
-  question?: string | null;
-  /** Agent's own final summary of what it did (last result text). */
-  summary?: string | null;
-  /** `git diff --stat` one-liner, e.g. "3 files changed, +40 −12". */
-  diffStat?: string | null;
-  /** Review lifecycle; 'pending' once a run finishes with changes. */
-  review?: ReviewState | null;
-  /** Schedule that started this run, if any. */
-  scheduleId?: string | null;
-  /** Claude Code session, so answers and change requests resume the same conversation. */
-  sessionId?: string | null;
-  /** Which coding agent runs this (claude | codex | gemini | grok | opencode). Older runs have none and were Claude. */
-  provider?: AgentProviderId;
+  /** 'needs_input': the time at which its question was found to be still open. */
+  openAt: string | null;
+  /** The app that ran it. */
+  provider: AgentProviderId;
+  /** Its session in that app. */
+  sessionId: string | null;
+  /** Its folder, inside the folder OpenWorld keeps its data in ("workspaces/Calendar-agents/ab12cd"). null when it is gone. */
+  folder: string | null;
 }
-
-export type AgentEvent =
-  | { kind: 'status'; status: AgentStatus; message?: string }
-  | { kind: 'text'; text: string }
-  | { kind: 'tool'; tool: string; summary: string; input?: unknown }
-  | { kind: 'tool_result'; summary: string; isError: boolean }
-  | { kind: 'diff'; stat: string; diff: string; files: string[] }
-  | { kind: 'result'; text: string; costUsd: number | null };
 
 // ---------- Boardroom ----------
 
-export interface BoardMember {
-  id: string; // "chair" | "cto" | "product" | "design" | "growth"
-  name: string;
-  role: string;
-  color: string;
-}
-
-export interface BoardMessage {
-  memberId: string;
-  text: string;
-  stance: 'for' | 'against' | 'neutral';
-}
-
+/** What the board of an earlier version decided. What it was asked, and what was said, stays in its file. */
 export interface BoardDecision {
   id: string;
-  repo: string;
-  question: string;
-  messages: BoardMessage[];
   resolution: string;
-  createdAt: string;
+  /** null when the record does not say. */
+  createdAt: string | null;
 }
 
 // ---------- WebSocket messages, server -> client ----------
 
 export type ServerMsg =
-  | { type: 'agent:update'; agent: AgentInfo }
-  | { type: 'agent:event'; agentId: string; event: AgentEvent; ts: number }
-  | { type: 'office:message'; message: OfficeMessage }
-  | { type: 'office:typing'; on: boolean; channel: OfficeChannel }
-  | { type: 'master:message'; repo: string; message: MasterMessage }
-  | { type: 'master:typing'; repo: string; on: boolean }
   | { type: 'pulse:update'; pulse: RepoPulse }
-  | { type: 'schedule:update'; schedule: Schedule }
   | { type: 'team:state'; state: TeamState }
   | { type: 'team:poses'; poses: Record<string, TeamPose> }
-  | { type: 'team:chat'; message: TeamChatMessage }
   | { type: 'team:emote'; id: string; name: string; kind: 'wave' }
   | { type: 'team:ping'; ping: TeamPing }
   | { type: 'team:event'; kind: 'join' | 'leave'; id: string; name: string }
-  | { type: 'chat:thread'; thread: ChatThreadInfo }
-  | { type: 'chat:removed'; threadId: string }
-  | { type: 'chat:message'; threadId: string; message: ChatMessage }
-  | { type: 'chat:part'; threadId: string; messageId: string; index: number; part: ChatPart }
-  /** `at` is where this text starts in the part, so a repeated or missed piece is noticed instead of garbling the reply. */
-  | { type: 'chat:delta'; threadId: string; messageId: string; index: number; at: number; text: string }
-  | { type: 'chat:projects'; projects: ChatProject[] };
+  | { type: 'chat:projects'; projects: ChatProject[]; hidden: boolean }
+  /** Which repos are public by the server's newest list: on connecting, and each time that list is replaced or forgotten (none). */
+  | { type: 'clips:public'; repos: { id: string; name: string }[] };
 
 // ---------- Work pulse: the live state of each repo, drawn onto its building ----------
 // GET /api/pulse            -> RepoPulse[]   (refreshed in the background ~every 2 min; WS pulse:update on change)
@@ -234,43 +190,11 @@ export interface RepoPulse {
   pushedAt: string;
   /** No push in 30+ days. */
   stale: boolean;
-  /** Agents in this repo with status preparing|running|needs_input. */
+  /** Saved agent runs in this repo with status needs_input. */
   activeAgents: number;
-  /** Things waiting on the user: agent runs pending review + agents needing input + open PRs by agents. */
+  /** Things waiting on the user: saved agent runs that ended with a question + open PRs by agents. */
   needsYou: number;
   updatedAt: string;
-}
-
-// ---------- Agent review + questions ----------
-// GET  /api/agents/:id/diff                      -> {stat: string, diff: string, files: string[]}
-// POST /api/agents/:id/review {action, note?}    -> AgentInfo
-//      action 'approve' = commit+push+open PR (same as /pr), 'changes' = resume the agent with note,
-//      'discard' = mark discarded and remove the worktree
-// POST /api/agents/:id/answer {text}             -> AgentInfo  (resumes a needs_input agent)
-// Env OPENWORLD_FAKE_AGENTS=1: agents are simulated (no claude, no clone) with a fake diff, for tests/tutorials.
-// Env OPENWORLD_DRY_PR=1: "approve" never pushes; it records a fake prUrl.
-
-export type ReviewAction = 'approve' | 'changes' | 'discard';
-
-// ---------- Schedules: project leads that work while you're away ----------
-// GET    /api/schedules                 -> Schedule[]
-// POST   /api/schedules {repo, task, cadence, hour, weekday?} -> Schedule
-// PATCH  /api/schedules/:id {enabled?, task?, cadence?, hour?, weekday?} -> Schedule
-// DELETE /api/schedules/:id             -> {ok:true}
-// POST   /api/schedules/:id/run         -> AgentInfo   (run now)
-
-export interface Schedule {
-  id: string;
-  repo: string;
-  task: string;
-  cadence: 'daily' | 'weekly';
-  hour: number; // local hour 0-23
-  weekday?: number; // 0=Sun, weekly only
-  enabled: boolean;
-  lastRunAt: string | null;
-  lastAgentId: string | null;
-  nextRunAt: string | null;
-  createdAt: string;
 }
 
 // ---------- Briefing: what happened while you were away (apartment desk, phone "Today") ----------
@@ -280,28 +204,10 @@ export interface Schedule {
 export interface Briefing {
   since: string;
   finished: AgentInfo[]; // runs that ended since `since`
-  needsReview: AgentInfo[]; // review === 'pending'
   needsInput: AgentInfo[]; // status === 'needs_input'
   failingCi: { repo: string; since: string | null }[];
   newPrs: (PulsePr & { repo: string })[];
-  scheduled: Schedule[]; // enabled schedules, soonest first
-  headline: string; // one-sentence plain summary, e.g. "3 runs finished overnight, 2 need your review."
-}
-
-// ---------- SSE streams ----------
-// POST /api/talk       body TalkRequest       -> SSE events: {delta:string} ... {done:true}
-// POST /api/boardroom  body BoardroomRequest  -> SSE events:
-//      {type:'turn', memberId}  {type:'delta', memberId, delta}
-//      {type:'message', message: BoardMessage}  {type:'resolution', text}  {type:'done', decision}
-export interface TalkRequest {
-  repo: string;
-  workerId: string; // a Worker id, or "reception" for the lobby receptionist
-  messages: { role: 'user' | 'assistant'; content: string }[];
-}
-
-export interface BoardroomRequest {
-  repo: string;
-  question: string;
+  headline: string; // one-sentence plain summary, e.g. "3 runs finished overnight, and 1 agent has a question."
 }
 
 // ---------- REST summary ----------
@@ -313,93 +219,12 @@ export interface BoardroomRequest {
 // GET  /api/showcase                -> {on, connected, repos: Repo[]}  (famous public projects; empty when off)
 // POST /api/settings/showcase {on}  -> {showcase}     (show them next to your own repos; loopback only)
 // GET  /api/agents                  -> AgentInfo[]
-// POST /api/agents {repo, task}     -> AgentInfo
-// GET  /api/agents/:id/log          -> {events: {event:AgentEvent, ts:number}[]}
-// POST /api/agents/:id/stop         -> AgentInfo
-// POST /api/agents/:id/pr           -> AgentInfo (commits, pushes branch, opens PR)
 // POST /api/events {name, props}    -> {ok:true}     (local-only product analytics)
 // GET  /api/stats                   -> learning metrics summary
 
-// ---------- Office / phone ----------
-// The office ("HQ") is one orchestrator agent that owns every repo and dispatches worker agents.
-// POST /api/office/message {channel, text, subject?} -> SSE: {type:'me', message} {type:'delta', delta}
-//      {type:'message', message} (HQ's final message, with dispatched agents) {type:'error', error} {type:'done'}
-// GET  /api/office/thread  -> {messages: OfficeMessage[], unread: number}
-// POST /api/office/read {channel?} -> {unread}   (marks HQ messages read, optionally for one channel)
-
-export type OfficeChannel = 'text' | 'email';
-
-export interface OfficeDispatch {
-  agentId: string;
-  agentName: string;
-  repo: string;
-  task: string;
-}
-
-export interface OfficeMessage {
-  id: string;
-  from: 'me' | 'hq';
-  channel: OfficeChannel;
-  subject?: string;
-  text: string;
-  ts: string;
-  /** Worker agents HQ started because of this message. */
-  dispatched?: OfficeDispatch[];
-  /** Repos whose project lead HQ handed this to (see masters). */
-  delegated?: string[];
-  /** Agents this message is about (stops, PRs, finish reports). */
-  refs?: { agentId: string; action: 'stopped' | 'pr' | 'report' }[];
-  read?: boolean;
-}
-
-export interface OfficeRequest {
-  channel: OfficeChannel;
-  text: string;
-  subject?: string;
-  /** Client session id, for local analytics only. */
-  session?: string;
-}
-
-// ---------- Project masters (phone "Projects" app) ----------
-// Every repo has a master agent: the lead for that building, reachable by text from anywhere.
-// It knows the repo (README, recent PRs/commits, agents in the building), answers questions and
-// dispatches worker agents into that repo. HQ sits above the masters and can delegate to them.
-// GET  /api/masters                 -> {threads: MasterThreadSummary[]}  (only repos with messages)
-// GET  /api/masters/:repo           -> {messages: MasterMessage[]}
-// POST /api/masters/:repo/message {text} -> SSE, same events as /api/office/message
-// POST /api/masters/:repo/read      -> {unread}
-
-export interface MasterMessage {
-  id: string;
-  repo: string;
-  /** 'hq' when HQ delegated work to this master. */
-  from: 'me' | 'master' | 'hq';
-  text: string;
-  ts: string;
-  dispatched?: OfficeDispatch[];
-  refs?: { agentId: string; action: 'stopped' | 'pr' | 'report' }[];
-  read?: boolean;
-}
-
-export interface MasterThreadSummary {
-  repo: string;
-  unread: number;
-  last: MasterMessage | null;
-}
-
-// ---------- Project control (phone project page): act on a repo's PRs, issues and CI ----------
+// ---------- One PR or issue in detail (read only) ----------
 // GET  /api/projects/:repo/prs/:n                 -> PrDetail
-// POST /api/projects/:repo/prs/:n/merge           -> ControlResult   (squash merge)
-// POST /api/projects/:repo/prs/:n/close           -> ControlResult
-// POST /api/projects/:repo/prs/:n/comment {body}  -> ControlResult
 // GET  /api/projects/:repo/issues/:n              -> IssueDetail
-// POST /api/projects/:repo/issues {title, body?}  -> ControlResult  (number/url of the new issue)
-// POST /api/projects/:repo/issues/:n/close        -> ControlResult
-// POST /api/projects/:repo/issues/:n/comment {body} -> ControlResult
-// POST /api/projects/:repo/issues/:n/agent        -> AgentInfo      (an agent takes the issue as its task)
-// POST /api/projects/:repo/ci/rerun               -> ControlResult  (re-runs the failed jobs of the latest failed Actions run)
-// Every write refreshes that repo's pulse. Env OPENWORLD_DRY_GITHUB=1 (implied by OPENWORLD_DRY_PR=1): writes are
-// logged, never sent, and answered with a fake success.
 
 export interface PrDetail {
   number: number;
@@ -434,23 +259,12 @@ export interface IssueDetail {
   comments: number;
 }
 
-export interface ControlResult {
-  ok: true;
-  message: string;
-  number?: number;
-  url?: string;
-  /** True when OPENWORLD_DRY_GITHUB kept the write from reaching GitHub. */
-  dry?: boolean;
-}
-
-// ---------- Agent providers + your own keys (Settings → Agents & keys) ----------
-// Keys live only on this machine, in ~/.openworld/config.json (mode 0600). The API never returns a key, only its last 4.
+// ---------- AI apps on this computer, and keys saved by earlier versions (Settings) ----------
+// OpenWorld uses no key. Saved ones live only on this machine, in ~/.openworld/config.json (mode 0600), until they are
+// removed. The API never returns a key, only its last 4.
 // GET    /api/providers                      -> ProvidersState
-// POST   /api/providers/:id/key {key}        -> ProvidersState   (validated with a cheap API call; loopback only)
 // DELETE /api/providers/:id/key              -> ProvidersState   (loopback only)
-// POST   /api/providers/default {provider}   -> ProvidersState   (default agent for new tasks)
-// POST   /api/providers/chat {provider, model} -> ProvidersState (who voices HQ, the leads and the desks)
-// POST /api/agents accepts an optional {provider}.
+// DELETE /api/providers/compat               -> ProvidersState   (loopback only)
 
 export type AgentProviderId = 'claude' | 'codex' | 'gemini' | 'grok' | 'opencode';
 
@@ -458,33 +272,28 @@ export interface ProviderStatus {
   id: AgentProviderId;
   label: string; // "Claude Code"
   vendor: string; // "Anthropic"
-  /** CLI found on PATH (and new enough). */
+  /** Its command was found on PATH. */
   installed: boolean;
   version: string | null;
   /** Signed in through the CLI's own login (no key needed). */
   signedIn: boolean;
-  /** A key is stored in config (or set by env). */
+  /** The key there is for its vendor: the one in the environment, else a saved one. */
   key: { set: boolean; last4: string | null; fromEnv: boolean };
-  /** Can take a task right now. */
-  ready: boolean;
-  /** What to do when not ready, e.g. "Install Codex CLI: npm i -g @openai/codex". */
-  hint: string | null;
-  installCmd: string;
-  keyUrl: string; // where to create a key
-  keyPrefix: string; // "sk-ant-", "sk-", "AIza", "xai-"; "" when it borrows the other keys (OpenCode)
+  /** The key an earlier version saved, whether or not the environment has one too: this is what can be removed. */
+  saved: { set: boolean; last4: string | null };
 }
 
 export interface ProvidersState {
   providers: ProviderStatus[];
+  /** The one that was picked in an earlier version, else the first one here: the Chairman wears its colors. */
   defaultProvider: AgentProviderId | null;
-  chat: { provider: ChatProviderId | null; model: string | null; models: string[]; options: ChatProviderId[] };
-  /** Any OpenAI-compatible endpoint (OpenRouter, Ollama, LM Studio, Groq…), or null when none is set up. */
+  /** The OpenAI-compatible endpoint there is: the one in the environment, else a saved one. */
   compat: CompatStatus | null;
-  /** Keys can only be changed from this computer (not from a headset on the network). */
+  /** The one an earlier version saved, whether or not the environment has one too: this is what can be removed. */
+  savedCompat: CompatStatus | null;
+  /** Keys can only be removed from this computer (not from a headset on the network). */
   canEdit: boolean;
 }
-
-export type ChatProviderId = 'anthropic' | 'claude-cli' | 'codex-cli' | 'openai' | 'gemini' | 'xai' | 'grok-cli' | 'compat';
 
 export interface CompatStatus {
   preset: string | null; // "openrouter", "ollama"… or null for a custom URL
@@ -493,11 +302,6 @@ export interface CompatStatus {
   key: { set: boolean; last4: string | null };
   fromEnv: boolean;
 }
-
-// POST   /api/providers/compat/test {preset?, baseUrl, key?, model?} -> CompatTest (loopback only)
-// POST   /api/providers/compat      {preset?, baseUrl, key?, model}  -> ProvidersState (tested first; loopback only)
-// DELETE /api/providers/compat                                       -> ProvidersState
-export interface CompatTest { ok: boolean; message: string; models: string[] }
 
 // ---------- Building history (the "Replay history" film at an HQ) ----------
 // GET /api/repos/:name/history -> RepoHistory   (cached on disk; GitHub's stats can take a few seconds the first time)
@@ -523,32 +327,39 @@ export interface RepoHistory {
 }
 
 // ---------- Clips (photo mode / an HQ's "Record clip") ----------
-// POST /api/clips?repo=&kind=&aspect=&seconds=  body: the video bytes (video/mp4 or video/webm) -> ClipInfo
+// POST /api/clip-takes?repo=&repoId=            -> { take }     (before the first frame; empty: that repo is not known to be public)
+// POST /api/clip-takes/:take/end                -> { public }   (after the last one: whether it was public all the while, by the server's own lists)
+// POST /api/clips?repo=&repoId=&take=&kind=&aspect=&seconds=  body: the video bytes (video/mp4 or video/webm) -> ClipInfo
+//   repoId: Repo.id. It is kept when the take says that this repo was public all the while it was filmed, or, saved without a take
+//   at all, when it is known to be public now. Without it nobody can tell later which repo it is of.
 // GET  /api/clips                               -> ClipInfo[]   (newest first)
 // GET  /api/clips/:name                         -> the video
+// While private repos are hidden, the last two only know the clips whose repo, by its id and its name, is known to be public.
 export interface ClipInfo {
   name: string;
   url: string;
-  /** Where it is on this computer, e.g. "~/.openworld/clips/2026-…-orbit.mp4". */
+  /** Where it is on this computer, e.g. "~/.openworld/clips/2026-…-orbit.mp4". Empty while private repos are hidden: a folder can have a private name. */
   path: string;
   repo: string;
   kind: string;
   aspect: string;
   bytes: number;
   takenAt: string;
+  /** It was saved, and may not be shown while private repos are hidden: neither what it is of nor where it is is said. */
+  hidden?: true;
+  /** Only in the answer to saving it: it was saved without a repo that anybody can tell, so it is never shown while they are hidden. (Without this, `hidden` is for now: its repo is not known to be public at this moment.) */
+  unclassified?: true;
 }
 
 // ---------- Teammates (server/team, client/src/team) ----------
 // People on the same team see each other in the world. Each player's own server holds one outbound
-// connection to a small team relay (presence and chat only) and bridges it to the page: `team:*`
+// connection to a small team relay (presence only) and bridges it to the page: `team:*`
 // messages on /ws, and these routes. Settings routes are loopback only, like keys.
 // GET  /api/team                      -> TeamState  (invites only when asked from this computer)
-// GET  /api/team/chat                 -> {messages: TeamChatMessage[]}
 // POST /api/team/host {name?, port?}  -> TeamState  (start a relay inside this server and join it)
 // POST /api/team/join {invite, name?} -> TeamState
 // POST /api/team/leave                -> TeamState
 // POST /api/team/settings {name?, shareLocation?, shareWork?, sharePrivate?} -> TeamState
-// POST /api/team/chat {text}          -> {ok:true}
 // POST /api/team/emote {kind:'wave'}  -> {ok:true}
 // POST /api/team/ping {lat, lon, alt, label} -> {ok:true}   (a "come here" marker for everyone)
 // The page reports its own robot over /ws: {type:'team:pose', pose: TeamPoseReport}.
@@ -587,7 +398,7 @@ export interface TeamWork {
   private: boolean;
   branch: string | null;
   file: string | null;
-  agents: { name: string; task: string; status: string }[];
+  agents: { name: string; status: string }[];
   agentCount: number;
 }
 
@@ -631,7 +442,6 @@ export interface TeamState {
   invites: { label: string; url: string }[];
 }
 
-export interface TeamChatMessage { id: string; from: string; name: string; text: string; ts: number; mine: boolean }
 export interface TeamPing { from: string; name: string; lat: number; lon: number; alt: number; label: string; ts: number; mine: boolean }
 
 /** Page -> its own server, over /ws. */
@@ -645,7 +455,8 @@ export interface SshcodeProject {
 export interface SshcodeRun {
   id: string;
   threadId?: string;
-  controlRunId?: string;
+  /** A session of another app on this computer (server/local-sessions.ts): it is seen here, and answered only there. */
+  sessionId?: string;
   href?: string | null;
   parentResidentId?: string;
   startedAt?: string;
@@ -653,6 +464,8 @@ export interface SshcodeRun {
   residentId: string;
   projectId: string;
   title: string;
+  /** Its latest step in plain words, while it works (shared/steps.ts). */
+  doing?: string;
   provider: string;
   model: string | null;
   status: string;
@@ -663,189 +476,43 @@ export interface SshcodeActivity {
   projects: SshcodeProject[];
   active: SshcodeRun[];
   recent: SshcodeRun[];
-  inbox: SshcodeInboxItem[];
+  /** Who is waiting for you, and for which kind of answer. What was asked is not in here. */
+  inbox: SshcodeWaiting[];
 }
 
-export interface CityQuestion {
-  id: string;
-  text: string;
-  choices: string[];
-  freeText: boolean;
-}
-
-export interface SshcodeInboxItem {
+export interface SshcodeWaiting {
   id: string;
   threadId: string;
   projectId: string;
-  title: string;
   kind: 'question' | 'approval';
-  createdAt: string;
-  questions: CityQuestion[];
-  prompt?: string;
-  decisions?: ('accept' | 'decline')[];
-  href: string | null;
 }
 
-export interface CityControlCatalog {
-  projects: { id: string; name: string }[];
-  models: { instanceId: string; model: string }[];
-}
-
-export interface CityTranscriptEntry {
-  role: 'user' | 'assistant';
-  text: string;
-}
-
-// ---------- City chat: OpenWorld's own conversations, with any model, saved on this computer ----------
-// GET    /api/chat                         -> ChatState
-// GET    /api/chat/search?q=               -> {hits: ChatSearchHit[]}
-// GET    /api/chat/projects/:id/files?q=   -> {files: string[]}
-// GET    /api/chat/threads/:id             -> ChatThread
-// POST   /api/chat/threads {projectId, model?, access?, mode?, options?, text}  -> ChatThread   (starts the first turn)
-// POST   /api/chat/threads/:id/messages {text, model?, access?, mode?, options?} -> ChatThreadInfo
-//        (while the agent is still working, the message waits in the thread's queue and is sent when it finishes)
-// DELETE /api/chat/threads/:id/queue/:qid  -> ChatThreadInfo   (take a waiting message back)
-// POST   /api/chat/threads/:id/stop        -> ChatThreadInfo   (also drops what was waiting)
-// PATCH  /api/chat/threads/:id {title?, model?, access?, mode?, options?, read?} -> ChatThreadInfo
-// DELETE /api/chat/threads/:id             -> {ok}
-// GET    /api/chat/folders                 -> ChatFolder[]   (folders on this computer that look like projects)
-// POST   /api/chat/projects {dir, name?}   -> ChatProject
-// PATCH  /api/chat/projects/:id {instructions} -> ChatProject
-// DELETE /api/chat/projects/:id            -> {ok}
-// PUT    /api/chat/instructions {text}     -> {instructions}   (what every agent is told, in every chat)
-// Live: chat:thread, chat:message, chat:part, chat:delta, chat:removed, chat:projects over /ws.
-
-/** Who answers: a signed-in coding CLI (works in the project's folder) or a vendor API key (talks only). */
-export type ChatEngineId = 'claude' | 'codex' | 'grok' | 'gemini-cli' | 'opencode' | 'anthropic' | 'openai' | 'gemini' | 'xai' | 'compat';
-
-/** What the model may do in the project's folder: look, edit files and run safe commands, or anything. */
-export type ChatAccess = 'read' | 'edit' | 'full';
-
-/** Whether the agent does the work, or only lays out a plan and changes nothing until you say go. */
-export type ChatMode = 'work' | 'plan';
-
-/** Settings a model takes beyond its name: how hard it thinks (`effort`), and a faster service tier (`fast`). */
-export type ChatOptions = { effort?: string; fast?: boolean };
-
-/** One such setting, as a model offers it: a pick among levels, or a switch. */
-export interface ChatModelSetting {
-  id: 'effort' | 'fast';
-  label: string; // "Effort"
-  /** Levels to pick from, lowest first. Absent for a switch. */
-  choices?: { id: string; label: string }[];
-  /** What the model uses when nothing is picked. */
-  fallback?: string;
-  /** One line on what a switch does. */
-  note?: string;
-}
-
-export interface ChatModelOption {
-  /** `${engine}:${model}`; the model part is empty for "whatever that CLI is set to". */
-  id: string;
-  engine: ChatEngineId;
-  model: string;
-  label: string; // "Opus"
-  group: string; // "Claude"
-  /** Reads and edits files and runs commands in the project's folder (a coding CLI), not just talk. */
-  agent: boolean;
-  /** What can be set on this model. Empty when it has nothing to set. */
-  settings: ChatModelSetting[];
-}
+// ---------- Your projects (/api/local) ----------
+// These answer pages on this computer only. No answer has more of a saved project than ChatProject says.
+// GET    /api/local/projects               -> {projects, hidden, chairName, welcomed, tour}   (hidden: private projects are, so only General is listed)
+// PUT    /api/local/chair {name?, welcomed?, how?, tour?} -> {chairName, welcomed, tour}
+// GET    /api/local/folders                -> ChatFolder[]   (folders on this computer that look like projects)
+// POST   /api/local/projects {dir, name?}  -> ChatProject   (while hidden: its id, and neither name nor folder)
+// DELETE /api/local/projects/:id           -> {ok}
+// Live: chat:projects over /ws. (The names are from the versions that had chats.)
 
 export interface ChatProject {
   id: string;
   name: string;
-  /** The folder its agents work in. null for General (no files). */
+  /** Its folder. null for General (no files). */
   dir: string | null;
   /** The folder has gone since it was added. */
   missing?: boolean;
-  /** What every agent in this project is told, on top of the instructions for every chat. */
-  instructions?: string;
-  /** When you marked the project finished. Its chats are kept; a new message reopens it. */
+  /** When it was marked finished, in an earlier version. */
   finishedAt?: string;
+  /** An answer given while private projects are hidden: it was saved, and this is not its name. */
+  hidden?: boolean;
+  /** In the answer to adding a folder: it is a project since now, and was not one before. */
+  made?: boolean;
 }
 
 /** `repo`: the name of the repository the folder was cloned from, when it has one (the name its building carries in the city). */
 export interface ChatFolder { dir: string; name: string; added: boolean; repo?: string }
-
-export type ChatPart =
-  | { t: 'text'; text: string }
-  | { t: 'tool'; label: string; state: 'run' | 'ok' | 'err' };
-
-export interface ChatMessage {
-  id: string;
-  role: 'user' | 'assistant';
-  ts: number;
-  parts: ChatPart[];
-  /** Assistant messages: the model that wrote it, as shown ("Claude Opus"). */
-  model?: string;
-  error?: string;
-  stopped?: boolean;
-  /** Assistant messages: what the turn took, as far as its engine said. */
-  usage?: ChatTurnUsage;
-}
-
-/** What one turn took: how long, and the tokens and dollars its engine reported (a plan may already cover the dollars). */
-export interface ChatTurnUsage { ms?: number; inputTokens?: number; outputTokens?: number; costUsd?: number }
-
-export type ChatStatus = 'idle' | 'running' | 'error';
-
-export interface ChatThreadInfo {
-  id: string;
-  title: string;
-  projectId: string;
-  /** The resident who works this thread in the city ("Nova"). */
-  agent: string;
-  /** ChatModelOption.id for the next turn. */
-  model: string;
-  access: ChatAccess;
-  mode: ChatMode;
-  /** The model settings for the next turn. */
-  options: ChatOptions;
-  /** Messages sent while the agent was still working: each is sent when the turn before it ends. */
-  queue: { id: string; text: string }[];
-  status: ChatStatus;
-  /** What it is doing right now ("Editing src/app.ts"), while running. */
-  lastAction: string | null;
-  createdAt: string;
-  updatedAt: string;
-  /** When the current (or last) turn started and ended. */
-  startedAt: string | null;
-  finishedAt: string | null;
-  /** A reply arrived that hasn't been opened yet. */
-  unread: boolean;
-  preview: string;
-}
-
-export interface ChatThread extends ChatThreadInfo {
-  messages: ChatMessage[];
-}
-
-export interface ChatSearchHit {
-  threadId: string;
-  title: string;
-  messageId?: string;
-  role?: ChatMessage['role'];
-  snippet?: string;
-}
-
-export interface ChatState {
-  projects: ChatProject[];
-  threads: ChatThreadInfo[];
-  models: ChatModelOption[];
-  /** Model for a brand-new chat. null when nothing is set up yet. */
-  defaultModel: string | null;
-  /** What to do when no model is ready, in plain words. */
-  setupHint: string | null;
-  /** What every agent is told, in every chat (your own standing instructions). */
-  instructions: string;
-  /** The name you gave the Chairman ('' until he has one: he is "the Chairman"). */
-  chairName: string;
-  /** The Chairman has shown you around: his tour at the first launch is over, or was passed up. */
-  welcomed: boolean;
-  /** Where that tour was left, so it goes on from there after a restart or a move to another city. null: not begun, or over. */
-  tour: TourProgress | null;
-}
 
 /** How far the Chairman's first-launch setup got. */
 export interface TourProgress {

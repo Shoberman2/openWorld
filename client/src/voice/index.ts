@@ -1,7 +1,6 @@
 // Voice: press Speak, say it, and the city does it. A sentence the city knows (the view, the time, the weather,
-// a place to go, a window to open) is done at once. Anything else goes to the Chairman, and his answer is read
-// aloud. Hearing happens on this computer (voice/worker.ts); speaking uses the system's own voice.
-import { theChair } from '../chat/chairName.ts';
+// a place to go, a window to open) is done at once. Nothing said here is sent to an agent: they are answered in
+// their own app. Hearing happens on this computer (voice/worker.ts); speaking uses the system's own voice.
 import { prefs } from '../prefs.ts';
 import { EXAMPLES, isNothing, understand, type Intent, type Known } from './commands.ts';
 import { Ear, micProblem, type Take } from './ear.ts';
@@ -16,7 +15,7 @@ export interface VoiceState {
   level: number;
   /** A voice is being heard right now. */
   hearing: boolean;
-  /** The reply is being read aloud. */
+  /** What was done is being read aloud. */
   talking: boolean;
   /** The microphone stays on between sentences. */
   keeping: boolean;
@@ -29,39 +28,12 @@ export interface Outcome {
 export interface VoiceHooks {
   known(): Known;
   run(intent: Intent): Promise<Outcome> | Outcome;
-  /**
-   * Words that are not a command: for the chat that is open, or for the Chairman when none is, or when he was
-   * named ("Chairman, …"). Absent where there is no chat (the web demo).
-   */
-  ask?(text: string, chairman: boolean): void;
-  /** Words for a new chat in one project. */
-  askProject?(project: string, text: string): boolean;
   /** One line on screen. */
   note(html: string, ms?: number): void;
   track?(event: string, props: Record<string, string | number | boolean>): void;
 }
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
-
-/** A reply as it should be spoken: no markup, no code, no addresses, and not all night. */
-export function forSpeech(text: string, limit = 700): string {
-  let s = text
-    .replace(/```[\s\S]*?```/g, ' The code is in the chat. ')
-    .replace(/`([^`]+)`/g, '$1')
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-    .replace(/https?:\/\/\S+/g, 'a link')
-    .replace(/^\s*\|.*\|\s*$/gm, ' ')
-    .replace(/^\s{0,3}(?:#{1,6}|[-*+]|\d+[.)])\s+/gm, '')
-    .replace(/[*_~>#|]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (s.length > limit) {
-    const cut = s.slice(0, limit), stop = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('? '), cut.lastIndexOf('! '));
-    s = `${stop > limit / 2 ? cut.slice(0, stop + 1) : cut.slice(0, cut.lastIndexOf(' '))} The rest is in the chat.`;
-  }
-  return s;
-}
 
 /** Short stretches: some browsers cut a long one off in the middle. */
 function stretches(text: string): string[] {
@@ -275,11 +247,13 @@ export class Voice {
     if (intent?.do === 'deaf') { this.h.note('Stopped listening.'); this.end(); return; }
     if (intent?.do === 'quiet') { this.hush(); return; }
     if (intent?.do === 'help') {
-      this.h.note(`<b>Try saying</b> ${EXAMPLES.map(esc).join(' · ')}${this.h.ask ? ` · or ask ${esc(theChair())} anything` : ''}`, 12000);
-      this.say(`Try: ${EXAMPLES.slice(0, 3).join('. ')}.${this.h.ask ? ' Or ask me anything.' : ''}`);
+      this.h.note(`<b>Try saying</b> ${EXAMPLES.map(esc).join(' · ')}`, 12000);
+      this.say(`Try: ${EXAMPLES.slice(0, 3).join('. ')}.`);
       return;
     }
-    if (intent && intent.do !== 'ask') {
+    // With the microphone left on, a room has other voices in it: only a command, or words for the Chairman by name, count.
+    if (open && !heard.addressed && (!intent || intent.do === 'ask')) return;
+    if (intent) {
       let out: Outcome;
       try { out = await this.h.run(intent); } catch { out = { ok: false, say: 'That did not work.' }; }
       this.h.note(`<b>${esc(text)}</b>${out.say ? ` · ${esc(out.say)}` : ''}`);
@@ -287,30 +261,12 @@ export class Voice {
       this.h.track?.('voice_command', { do: intent.do, ok: out.ok });
       return;
     }
-    // From here on the words are for a model. With the microphone left on, a room has other voices in it:
-    // nothing reaches any model, in any chat, unless it was addressed to the Chairman by name.
-    if (open && !heard.addressed) return;
-    if (intent && intent.project !== null) {
-      const ok = this.h.askProject?.(intent.project, intent.text) ?? false;
-      this.h.note(ok ? `<b>${esc(intent.project)}</b> · ${esc(intent.text)}` : `<b>${esc(text)}</b> · Chats start in the app.`);
-      if (ok) this.say(`Sent to ${intent.project}.`);
-      this.h.track?.('voice_command', { do: 'ask', ok });
-      return;
-    }
-    const words = intent ? intent.text : heard.text;
-    if (!words) return;
-    if (!this.h.ask) {
-      this.h.note(`<b>${esc(text)}</b> · On this page, voice moves around the city and changes its time, weather and look. In the app, the Chairman answers everything else.`, 9000);
-      return;
-    }
-    this.h.ask(words, heard.addressed || !!intent);
+    if (!heard.text) return;
+    this.h.note(`<b>${esc(text)}</b> · That is not something the city does. Agents are answered in their own app.`, 9000);
     this.h.track?.('voice_ask', { keeping: open });
   }
 
-  /** An answer to what was asked aloud: read it. */
-  reply(text: string) { this.say(forSpeech(text)); }
-
-  /** Read something aloud (when spoken replies are on). */
+  /** Read something aloud (when Say it aloud is on). */
   say(text: string) {
     if (!prefs.voiceReplies || prefs.muted || typeof speechSynthesis === 'undefined' || typeof SpeechSynthesisUtterance === 'undefined') return;
     const parts = stretches(text);

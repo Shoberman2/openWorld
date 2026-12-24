@@ -8,10 +8,11 @@ import type { MeetupKind, ResidentInfo } from './residents.ts';
 import type { CityTimeline } from './timeline.ts';
 import { prefs, onPrefs } from '../prefs.ts';
 import './overlook.css';
+import './bubbles.css';
 
 /** A place picked on the map: a point on the ground or a roof, and the project building there, if any. */
 export interface MapSpot { point: THREE.Vector3; site: Site | null }
-/** What the card over a picked place says (a street, or a building that is not one of your projects: those open in the chat window). */
+/** What the card over a picked place says (a street, or a building that is not one of your projects: those open in Activity). */
 export interface MapCard {
   title: string; sub: string;
   /** A project's mark, as HTML (city/marks.ts). */
@@ -29,8 +30,10 @@ interface ViewActions {
   describe(spot: MapSpot): MapCard;
   /** Land there and look around at street level. */
   dropIn(spot: MapSpot): void;
-  /** The chat window takes this building: picking it opens the project there, with no card over the map. */
-  claim?(site: Site): boolean;
+  /** What else can be done with a picked place: the buttons on its card before Drop in, the likeliest first. */
+  acts?(spot: MapSpot): { label: string; run(): void }[];
+  /** An agent, or its speech bubble, was picked. */
+  picked?(id: string): void;
 }
 
 /** How close and how far the map camera goes, in meters from the spot it looks at. */
@@ -96,6 +99,8 @@ export class CityOverlook {
   private ride = 0;
   private rideSide = RIDE_SIDES[0];
   private rideCheck = 0;
+  /** How far back the camera is allowed while it rides along, as a part of the way: a wall behind it brings it closer. */
+  private rideRoom = 1;
   /** Seconds since the view was turned by hand (the ride-along camera leaves it alone for a while). */
   private turned = 99;
   /** They were out on the street last frame, and the zoom to come back to when they come out again. */
@@ -244,7 +249,7 @@ export class CityOverlook {
     // The card over a picked place, and a line of help the first few times.
     this.card = document.createElement('div');
     this.card.className = 'city-map-card';
-    // The panels on the map are the chat's own surfaces: white, or dark when the chat is.
+    // The panels on the map are white, or dark when that was chosen.
     const theme = () => { this.section.dataset.theme = this.card.dataset.theme = prefs.chatTheme === 'dark' ? 'dark' : 'light'; };
     theme();
     onPrefs(theme);
@@ -263,6 +268,7 @@ export class CityOverlook {
       const spot = this.spot;
       if (!b || !spot || this.diving) return;
       if (b.dataset.map === 'drop') actions.dropIn(spot);
+      else this.cardActs[Number(b.dataset.map)]?.run();
     });
     // Typing in the card is not driving the map.
     for (const type of ['keydown', 'keyup', 'keypress', 'wheel', 'pointerdown'] as const) this.card.addEventListener(type, (event) => { this.idle = 0; event.stopPropagation(); });
@@ -274,7 +280,7 @@ export class CityOverlook {
       ? (coarse ? 'Drag to move · Pinch to zoom · Tap an agent to follow them' : 'Drag to move · Scroll to zoom · Click an agent to follow them')
       : (coarse ? 'Drag to move · Pinch to zoom · Tap a place to drop in' : 'Drag to move · Scroll to zoom · Click a place to drop in');
     host.append(this.card, this.hint);
-    // Someone at the controls, anywhere in the window (typing in the chat counts): the camera does not leave by itself.
+    // Someone at the controls, anywhere in the window (a window over the map counts): the camera does not leave by itself.
     for (const type of ['pointerdown', 'pointermove', 'keydown', 'wheel'] as const) {
       window.addEventListener(type, () => { this.quiet = 0; }, { capture: true, passive: true });
     }
@@ -364,7 +370,7 @@ export class CityOverlook {
 
   get miniature() { return !this.active ? 0 : (1 - this.ride) * THREE.MathUtils.smoothstep(this.distance, 70, 240); }
 
-  /** The residents list is put away until asked for (from the chat, or by picking someone on the map). */
+  /** The residents list is put away until asked for (from Activity, or by picking someone on the map). */
   private folded = true;
   private setFolded(folded: boolean) {
     this.folded = folded;
@@ -533,7 +539,7 @@ export class CityOverlook {
     this.rate = 4;
   }
 
-  /** Glide to a spot in the city (a project picked in the chat, say) without leaving the map. */
+  /** Glide to a spot in the city (a project picked in a list, say) without leaving the map. */
   focusOn(point: THREE.Vector3, zoom = 150) {
     if (!this.active) return;
     this.idle = 0;
@@ -619,6 +625,20 @@ export class CityOverlook {
       if (Math.hypot(this.probe.x - x, this.probe.z - z) > .05) return false;
     }
     return true;
+  }
+
+  /** How much of the way from someone back to the camera is out in the open (1: all of it). A trunk or a lamp post in between does not count, a building does. */
+  private openWay(from: THREE.Vector3, azimuth: number, radius: number, low: number, high: number) {
+    let hits = 0;
+    for (let i = 2; i <= 12; i++) {
+      const k = i / 12, x = from.x + Math.sin(azimuth) * radius * k, z = from.z + Math.cos(azimuth) * radius * k;
+      this.probe.set(x, from.y + low + (high - low) * k, z);
+      this.world.colliders.resolve(this.probe, .5);
+      hits = Math.hypot(this.probe.x - x, this.probe.z - z) > .05 ? hits + 1 : 0;
+      // (In the open but on a building's ground, a forecourt or an arcade, there is no telling where its walls are: halfway, looking down.)
+      if (hits === 3 || (hits && i === 12)) return Math.max(.45, (i - hits) / 12);
+    }
+    return 1;
   }
 
   /** Zoom by a factor, keeping the ground under the cursor (when given) where it is on screen. */
@@ -722,10 +742,10 @@ export class CityOverlook {
     return null;
   }
 
-  /** The agent under a screen position: their tag, or their figure (drawn larger than life from far up). */
+  /** The agent under a screen position: their tag or speech bubble, or their figure (drawn larger than life from far up). */
   private agentAt(clientX: number, clientY: number) {
     if (this.rewindAt !== null) return null;
-    for (const chip of document.querySelectorAll<HTMLElement>('#labels .resident-label [data-agent]')) {
+    for (const chip of document.querySelectorAll<HTMLElement>('#labels :is(.resident-label, .task-bubble) [data-agent]')) {
       const tag = chip.parentElement;
       if (!tag || tag.style.display === 'none') continue;
       const b = tag.getBoundingClientRect();
@@ -757,13 +777,13 @@ export class CityOverlook {
     if (agent) {
       this.pickNothing();
       this.setAuto(false);
-      this.follow(agent);
+      if (this.roster.some((r) => r.id === agent)) this.follow(agent);
       this.lastRoster = '';
+      this.actions.picked?.(agent);
       return;
     }
     const spot = this.spotAt(clientX, clientY);
     if (!spot) { this.pickNothing(); return; }
-    if (spot.site && this.actions.claim?.(spot.site)) { this.pickNothing(); this.picked = spot.site; return; }
     this.openSpot(spot);
   }
 
@@ -776,19 +796,12 @@ export class CityOverlook {
     const whole = lean > .08 ? tall / lean : tall * 3;
     this.focusOn(site.top, Math.min(this.far, Math.max(THREE.MathUtils.clamp(this.zoom, 110, 210), whole)));
     this.lastRoster = '';
-    if (this.actions.claim?.(site)) { this.pickNothing(); this.picked = site; }
-    else this.openSpot({ point: site.top.clone(), site });
+    this.openSpot({ point: site.top.clone(), site });
   }
 
-  /** The building picked on the map that the chat window has open (it takes buildings, not streets); null when none is. */
-  private picked: Site | null = null;
-  /** The project building picked (its card, or the chat window, has it open): the list of projects opens the same one. */
-  get pickedSite() { return !this.active ? null : this.picked ?? (this.spot?.site && !this.card.hidden ? this.spot.site : null); }
-  /** Put the picked building away (the list of projects, when the open project is picked again). */
-  clearPick() { this.pickNothing(); }
   /** Whether the one followed was chosen by the camera itself (the tour of a city left alone), not by you. */
   get touring() { return this.selected !== null && this.selected === this.tourPick; }
-  /** Whether picking someone on the map opens the residents panel beside it (off when the chat window shows them). */
+  /** Whether picking someone on the map opens the residents panel beside it (off when Activity shows them). */
   autoRoster = true;
   /** How much of the right edge of the screen is taken by the list of projects, in pixels: the card keeps out of it. */
   rightInset = 0;
@@ -805,7 +818,6 @@ export class CityOverlook {
   /** The card over a place: what it is, and the way in. */
   private openSpot(spot: MapSpot) {
     this.spot = spot;
-    this.picked = null;
     const words = this.actions.describe(spot);
     this.card.replaceChildren();
     const title = document.createElement('strong');
@@ -816,14 +828,27 @@ export class CityOverlook {
     sub.textContent = words.sub;
     const row = document.createElement('div');
     row.className = 'city-map-card-actions';
-    const drop = document.createElement('button');
-    drop.type = 'button';
-    drop.dataset.map = 'drop';
-    drop.textContent = 'Drop in';
-    row.append(drop);
     this.card.append(title, sub, row);
+    this.drawActs();
     this.card.hidden = false;
     this.placeCard();
+  }
+
+  private cardActs: { label: string; run(): void }[] = [];
+  /** The buttons on the card. Drawn again only when they change, so one is never swapped out from under the pointer. */
+  private drawActs() {
+    const row = this.card.querySelector<HTMLElement>('.city-map-card-actions');
+    if (!row || !this.spot) return;
+    this.cardActs = this.actions.acts?.(this.spot) ?? [];
+    const labels = [...this.cardActs.map((act) => act.label), 'Drop in'];
+    if ([...row.children].map((b) => b.textContent).join() === labels.join()) return;
+    row.replaceChildren(...labels.map((label, i) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.dataset.map = i < this.cardActs.length ? String(i) : 'drop';
+      b.textContent = label;
+      return b;
+    }));
   }
 
   /** The card keeps up with the place it is about. */
@@ -833,11 +858,24 @@ export class CityOverlook {
     const sub = this.card.querySelector<HTMLElement>('[data-sub]');
     const words = this.actions.describe(spot);
     if (sub && sub.textContent !== words.sub) sub.textContent = words.sub;
+    this.drawActs();
   }
 
+  /**
+   * Work on this computer may not be shown any more (its people and its timeline are gone already): the card over a building,
+   * the list of residents, a replay and its events let go of it now, also while they are folded away.
+   */
+  revoke() {
+    this.pickNothing();
+    if (this.rewindAt !== null) this.live();
+    this.selected = this.tourPick = null;
+    this.roster = [];
+    this.lastRoster = '';
+    this.render(this.actions);
+    this.updateHistory();
+  }
   private pickNothing() {
     this.spot = null;
-    this.picked = null;
     this.card.hidden = true;
   }
 
@@ -858,9 +896,8 @@ export class CityOverlook {
     this.card.style.top = `${above ? y - tall - 18 : Math.min(h - tall - 12, y + 18)}px`;
   }
 
-  placing = false;
   update(dt: number, liveRoster: () => ResidentInfo[]) {
-    if (!this.active || this.placing) return;
+    if (!this.active) return;
     if (this.rewindAt !== null) {
       this.rewindAt = Math.max(this.timeline.start, this.rewindAt + (this.playing ? dt * 1000 : 0));
       if (this.playing && this.rewindAt >= this.timeline.end - 100) this.live();
@@ -922,7 +959,10 @@ export class CityOverlook {
       if ((this.rideCheck -= dt) <= 0) {
         this.rideCheck = .45;
         if (!this.clearSide(focus.position, focus.heading + this.rideSide, radius, height)) {
-          this.rideSide = RIDE_SIDES.find((side) => this.clearSide(focus.position, focus.heading! + side, radius, height)) ?? this.rideSide;
+          // (Nowhere all clear: the side with the most room, once it is worth going there.)
+          const room = (side: number) => this.openWay(focus.position, focus.heading! + side, radius, 1.1, height);
+          const widest = RIDE_SIDES.reduce((best, side) => (room(side) > room(best) + .15 ? side : best), this.rideSide);
+          this.rideSide = RIDE_SIDES.find((side) => this.clearSide(focus.position, focus.heading! + side, radius, height)) ?? widest;
         }
       }
       const want = focus.heading + this.rideSide;
@@ -964,11 +1004,14 @@ export class CityOverlook {
     this.eye = Math.max(this.distance, Math.min(this.distance * long, sky));
     const fov = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(this.wide) / 2) * this.distance / this.eye));
     if (Math.abs(this.camera.fov - fov) > .01) { this.camera.fov = fov; this.camera.updateProjectionMatrix(); }
-    const radius = Math.cos(incline) * this.eye;
+    // Riding along it never backs into a building: it comes in at once, up over their head instead of into their face, and eases out again.
+    const open = this.ride > .5 && focus ? this.openWay(this.center, this.azimuth, Math.cos(incline) * this.eye, 1.05, 1.05 + Math.sin(incline) * this.eye) : 1;
+    this.rideRoom = open < this.rideRoom ? THREE.MathUtils.damp(this.rideRoom, open, 14, dt) : THREE.MathUtils.damp(this.rideRoom, open, 2, dt);
+    const radius = Math.cos(incline) * this.eye * this.rideRoom;
     const xCam = this.center.x + Math.sin(this.azimuth) * radius;
     const zCam = this.center.z + Math.cos(this.azimuth) * radius;
     const lift = this.ride * 1.05;
-    const eyeY = this.center.y + lift + Math.sin(incline) * this.eye;
+    const eyeY = this.center.y + lift + Math.sin(incline) * this.eye + (1 - this.rideRoom) * this.eye * .45;
     const roof = this.world.colliders.topBelow(xCam, zCam, this.ride > .5 ? eyeY + 1 : Infinity);
     this.eyePosition.set(xCam, Math.max(eyeY, THREE.MathUtils.lerp(roof + 9, Math.max(roof, this.world.groundY(xCam, zCam)) + .6, this.ride)), zCam);
     this.cameraLook.copy(this.center);
@@ -1002,7 +1045,7 @@ export class CityOverlook {
     this.selectedCard.hidden = !selected || this.rewindAt !== null;
     this.selectedCard.replaceChildren();
     if (selected && this.rewindAt === null) {
-      // Someone picked on the map shows up here too, so their actions are in reach (unless the chat window has them).
+      // Someone picked on the map shows up here too, so their actions are in reach (unless Activity has them).
       if (this.folded && this.autoRoster) this.setFolded(false);
       const title = document.createElement('p');
       title.textContent = selected.title;

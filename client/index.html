@@ -4,7 +4,39 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>OpenWorld HQ</title>
-    <link rel="icon" href="data:," />
+    <meta name="description" content="A 3D city in your browser where every project is a building and AI coding agents go to work inside. The web demo follows sample agents, with no sign-up. Free and open source." />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <!-- The card a link to the web demo unfolds into (X, Slack, iMessage). -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="OpenWorld HQ" />
+    <meta property="og:title" content="OpenWorld HQ: Watch Your AI Team Work" />
+    <meta property="og:description" content="A 3D city where every project is a building and AI coding agents go to work inside. Follow a sample agent in your browser. Free and open source." />
+    <meta property="og:url" content="https://openworld-phi.vercel.app/" />
+    <meta property="og:image" content="https://openworld-phi.vercel.app/landing/share.jpg" />
+    <meta property="og:image:type" content="image/jpeg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="A 3D city from above, its buildings marked with the logos of open-source projects, under the words Watch Your AI Team Work" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <!-- The landing page is drawn by a script: its picture is asked for before that. -->
+    <link rel="preload" as="image" href="/landing/city-sm.webp" media="(max-width: 700px)" fetchpriority="high" />
+    <link rel="preload" as="image" href="/landing/city.webp" media="(min-width: 700.02px)" fetchpriority="high" />
+    <!-- What is in the page until the landing page's script has run. It shows itself when that script (or anything it
+         needs) can't be fetched, when it takes very long, and at once where JavaScript is off. -->
+    <style>
+      .boot { visibility: hidden; animation: boot-help 0s 8s forwards; max-width: 460px; text-align: center; color: #eef2f8; font: 400 17px/1.55 Inter, system-ui, sans-serif; }
+      .no-boot .boot { visibility: visible; animation: none; }
+      .boot h1 { margin: 0 0 14px; font-size: 40px; font-weight: 600; line-height: 1.05; letter-spacing: -.04em; }
+      .boot p { margin: 0 0 14px; }
+      .boot a { display: inline-block; margin: 6px 5px; padding: 12px 24px; border-radius: 999px; font-weight: 600; text-decoration: none; color: #eef2f8; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .4); }
+      .boot a:first-child { background: #fff; color: #1a1a18; box-shadow: none; }
+      .boot a:focus-visible { outline: 3px solid #4fd1ff; outline-offset: 3px; }
+      @keyframes boot-help { to { visibility: visible; } }
+    </style>
+    <noscript><style>.boot { visibility: visible; animation: none; } .boot .js { display: none; }</style></noscript>
+    <script>
+      addEventListener('error', function (e) { if (e.target && e.target.tagName === 'SCRIPT' && e.target.type === 'module') document.documentElement.classList.add('no-boot'); }, true);
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet" />
     <link rel="stylesheet" href="/src/style.css" />
@@ -13,15 +45,25 @@
     <canvas id="game"></canvas>
 
     <!-- Landing page: filled in by src/landing (concept, destinations, GitHub connect) -->
-    <section id="title" class="screen"></section>
-
-    <!-- Loading -->
-    <section id="loading" class="screen hidden">
-      <div class="loading-inner">
-        <div class="spinner"></div>
-        <div id="loading-text">Building your city…</div>
+    <section id="title" class="screen">
+      <div class="boot">
+        <h1>OpenWorld HQ</h1>
+        <p>A 3D city where every project is a building and AI coding agents go to work inside.</p>
+        <noscript><p>The city is drawn by JavaScript, which is turned off here. Turn it on, then reload.</p></noscript>
+        <p class="js">This page has not finished loading. Check your connection and reload.</p>
+        <div><a href="">Reload</a><a href="https://github.com/Shoberman2/openWorld">Source on GitHub</a></div>
       </div>
     </section>
+
+    <!-- Between the landing page and the city (src/loading.ts) -->
+    <dialog id="loading" class="hidden" tabindex="-1" closedby="none" aria-labelledby="loading-title" aria-describedby="loading-text">
+      <div class="ld">
+        <h2 id="loading-title">Opening the city</h2>
+        <ul id="loading-steps"></ul>
+        <p id="loading-text" role="status"></p>
+        <div id="loading-actions" class="lp-cta"></div>
+      </div>
+    </dialog>
 
     <!-- HUD -->
     <div id="hud" class="hidden">
@@ -38,6 +80,6 @@
     <div id="fade"></div>
     <div id="panel-root"></div>
     <div id="labels"></div>
-    <script type="module" src="/src/main.ts"></script>
+    <script type="module" src="/src/boot.ts"></script>
   </body>
 </html>

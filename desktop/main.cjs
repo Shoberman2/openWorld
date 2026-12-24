@@ -1,7 +1,7 @@
 // OpenWorld as a desktop app. It starts the OpenWorld server on this computer (the one `npx openworld`
 // runs) and shows the city in a window of its own.
-// On a Mac, closing the window leaves OpenWorld running: agents keep working, replies still raise a
-// notification, and the Dock icon counts the replies that wait. Quitting stops the server and its agents.
+// On a Mac, closing the window leaves OpenWorld running: an agent that needs you still raises a notification, and the
+// Dock icon counts them. Quitting stops the server. The sessions it shows run in their own apps and go on.
 const { app, BrowserWindow, Menu, dialog, session, shell, systemPreferences, utilityProcess } = require('electron');
 const { execFile } = require('node:child_process');
 const { createWriteStream, mkdirSync } = require('node:fs');
@@ -138,10 +138,15 @@ function boot(port, env) {
 
 const outside = (url) => /^(https?|mailto):/i.test(url);
 const ours = (url) => url === origin || url.startsWith(`${origin}/`);
+// One existing SSHCode thread, and nothing after its id: SSHCode reads a prompt from "?…", and
+// sshcode://new starts a thread. Ids hold ":", encoded once more for every id they were made from.
+const threadLink = /^sshcode:\/\/threads\/[\w-][\w.-]{5,127}\/[\w-](?:[\w.-]|%(?:25)*3A){0,999}$/;
+// One task of the Codex app by its whole id. Only followed when an app on this computer takes such links.
+const codexLink = /^codex:\/\/threads\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 function setBadge(title) {
   if (!mac || !app.dock) return;
-  // The page title starts with "(2)" while two replies wait (client/src/background.ts).
+  // The page title starts with "(2)" while two agents need you (client/src/background.ts).
   const waiting = /^\((\d+)\)/.exec(title);
   app.dock.setBadge(waiting ? waiting[1] : '');
 }
@@ -192,6 +197,14 @@ function createWindow() {
   page.on('will-navigate', (e, url) => {
     if (ours(url)) return;
     e.preventDefault();
+    if (ours(page.getURL()) && threadLink.test(url)) {
+      void shell.openExternal(url).catch(() => {});
+      return;
+    }
+    if (ours(page.getURL()) && codexLink.test(url)) {
+      if (app.getApplicationNameForProtocol(url)) void shell.openExternal(url).catch(() => {});
+      return;
+    }
     if (outside(url)) void shell.openExternal(url);
   });
   void win.loadURL(origin);
@@ -248,7 +261,7 @@ async function main() {
   app.on('before-quit', (e) => {
     quitting = true;
     if (!server) return;
-    // Let the server stop its agents before the app goes.
+    // Let the server close before the app goes.
     e.preventDefault();
     const child = server;
     server = null;

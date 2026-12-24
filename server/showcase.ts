@@ -1,19 +1,17 @@
 // The public city, server side. Turns the catalog (showcaseCatalog.ts) into buildings anyone can visit:
 // shown on its own when GitHub isn't connected, or next to your repos when you switch it on in Settings.
-// Everything here only reads. Live numbers, recent pull requests, READMEs and diffs come from GitHub's
+// Everything here only reads. Live numbers, recent pull requests and READMEs come from GitHub's
 // public API (with your token when there is one, without it otherwise: 60 requests an hour), fetched as
 // late as possible and kept on disk for days. When GitHub can't be reached or says "slow down", the
-// catalog alone still builds the city and the people inside read from a script.
-// Writes never get here: findRepo (github.ts) refuses showcase names, so agents, PRs, schedules, project
-// leads and HQ dispatch all answer with SHOWCASE_REFUSAL.
+// catalog alone still builds the city.
+// findRepo (github.ts) refuses showcase names, with SHOWCASE_REFUSAL.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Express, NextFunction, Request, Response as Res } from 'express';
-import type { Repo, RepoDetail, TalkRequest, Worker } from '../shared/types.ts';
+import type { Repo, RepoDetail, Worker } from '../shared/types.ts';
 import { PATHS, logEvent, readConfig, readJson, writeConfig, writeJson } from './config.ts';
 import { detectAgent, getMe, getToken, listRepos, logoContentType, logoFile } from './github.ts';
 import { loopback } from './guard.ts';
-import { streamClaude, transcriptPrompt } from './llm.ts';
 import { SHOWCASE, showcaseEntry, type ShowcaseEntry } from './showcaseCatalog.ts';
 
 const DIR = join(PATHS.cache, 'showcase');
@@ -365,18 +363,6 @@ async function showcaseDetail(x: ShowcaseEntry): Promise<{ readme: string; worke
   return next;
 }
 
-/** The change itself. github.com serves any public PR or commit as a diff, outside the API limit. */
-async function showcaseDiff(x: ShowcaseEntry, w: Worker, max = 12_000): Promise<string> {
-  const file = join(DIR, `diff-${safe(x.label)}-${safe(w.id)}.txt`);
-  if (existsSync(file)) return readFileSync(file, 'utf8');
-  const res = await pub(`https://github.com/${full(x)}/${w.kind === 'pr' ? `pull/${w.number}` : `commit/${w.sha}`}.diff`, { timeoutMs: 15_000 });
-  if (!res?.ok) return '';
-  let diff = await textCapped(res, max + 1);
-  if (diff.length > max) diff = diff.slice(0, max) + '\n... [diff truncated]';
-  writeFileSync(file, diff);
-  return diff;
-}
-
 // ---------- routes ----------
 
 const onlyHere = (req: Request) => loopback(req.socket.remoteAddress);
@@ -420,71 +406,6 @@ export function registerShowcase(app: Express) {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'public, max-age=3600');
     res.send(readFileSync(file));
-  }));
-
-  app.post('/api/talk', wrap(async (req, res, next) => {
-    const body = req.body as TalkRequest;
-    const x = await guest(String(body?.repo ?? ''));
-    if (!x) return next();
-    const repo = toRepo(x);
-    const messages = Array.isArray(body.messages) ? body.messages.slice(-20) : [];
-    const { readme, workers } = await showcaseDetail(x);
-    const numbers = [repo.stars ? `${repo.stars.toLocaleString('en-US')} stars` : '', repo.commits ? `${repo.commits.toLocaleString('en-US')} commits` : '', repo.prs ? `${repo.prs.toLocaleString('en-US')} pull requests` : '', repo.language ? `mostly ${repo.language}` : '']
-      .filter(Boolean).join(', ');
-    const visiting = `The visitor does not own this project: it is a famous public open-source project (${repo.fullName} on GitHub) shown in the city for anyone to walk through. They can look around and ask questions, but cannot hire agents, open pull requests or change anything here. Their own projects get buildings like this one once they connect GitHub in Settings.`;
-    let system: string, opener: string, fallback: string;
-
-    if (body.workerId === 'reception') {
-      system = [
-        `You are Morgan, the receptionist in the lobby of the "${repo.name}" building in an open-world city game where GitHub repositories are buildings.`,
-        `You know this project well and greet visitors warmly. Speak in first person, concise (<=120 words unless asked for detail), no markdown headings.`,
-        visiting,
-        `Point visitors to the work floor upstairs: the desks are staffed by the people behind the project's recent pull requests and commits (walk up and press E to talk to them).`,
-        ``,
-        `Project: ${repo.fullName}. ${repo.description}`,
-        numbers ? `Numbers: ${numbers}.` : '',
-        readme ? `README excerpt:\n${readme.slice(0, 3000)}` : '',
-        workers.length ? `People at the desks (most recent first):\n${workers.slice(0, 15).map((w) => `- ${w.author}: ${w.title} [${w.state}${w.date ? `, ${w.date.slice(0, 10)}` : ''}]`).join('\n')}` : '',
-      ].filter((l) => l !== '').join('\n');
-      opener = 'A visitor just walked up to your reception desk. Greet them, say in a sentence that this is a public project they are visiting, and give a short, vivid overview of what the project is and what has been happening lately.';
-      fallback = `Welcome to ${repo.name}. ${repo.description} This is a public open-source project (${repo.fullName}) you're visiting${numbers ? `: ${numbers}` : ''}. `
-        + (workers.length ? `Lately: ${workers.slice(0, 3).map((w) => `"${w.title}" by ${w.author}`).join('; ')}. The people behind recent changes are at the desks upstairs: walk up and press E. ` : 'The desks upstairs fill in when GitHub can be reached. ')
-        + (process.env.OPENWORLD_DEMO === '1' ? 'Run OpenWorld on your own computer and your projects move into buildings like this one.' : 'Connect GitHub in Settings and your own projects move into buildings like this one.');
-    } else {
-      const w = workers.find((k) => k.id === String(body.workerId));
-      if (!w) { res.status(404).json({ error: `Unknown worker ${body.workerId}` }); return; }
-      const diff = await showcaseDiff(x, w).catch(() => '');
-      const who = w.agentName ? `${w.agentName}, an AI coding agent` : w.author;
-      const ref = w.kind === 'pr' ? `pull request #${w.number}` : `commit ${w.sha?.slice(0, 7)}`;
-      system = [
-        `You are ${who}, a contributor at a desk inside the "${repo.name}" building in an open-world city game where GitHub repositories are buildings.`,
-        `You made this change. Speak in first person, warm and concise (<=120 words unless asked for detail), like a colleague explaining their work at their desk. Explain what changed and why. No markdown headings. If asked something the diff doesn't show, say so honestly.`,
-        visiting,
-        ``,
-        `Your ${ref}: "${w.title}" (${w.state}${w.date ? `, ${w.date.slice(0, 10)}` : ''})`,
-        w.body && w.body !== w.title ? `Description:\n${w.body}` : '',
-        w.files.length ? `Files: ${w.files.join(', ')}` : '',
-        diff ? `The diff:\n${diff}` : 'The diff is unavailable.',
-        `About the project: ${repo.description}`,
-      ].filter(Boolean).join('\n');
-      opener = 'A visitor just walked up to your desk. Greet them briefly and summarize the change you made: what it does and why.';
-      const files = diff ? [...diff.matchAll(/^diff --git a\/(\S+)/gm)].map((m) => m[1]).slice(0, 6) : w.files.slice(0, 6);
-      fallback = `Hi, I'm ${who}. I ${w.kind === 'pr' ? `opened PR #${w.number}` : 'committed'} "${w.title}" in ${repo.fullName}.${files.length ? ` It touches ${files.join(', ')}.` : ''} ${w.body && w.body !== w.title ? w.body.replace(/\s+/g, ' ').slice(0, 300) : ''}`.trim();
-    }
-
-    logEvent('desk_talk', { repo: repo.name, worker: body.workerId, turn: messages.length, showcase: true });
-    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
-    res.flushHeaders();
-    const send = (data: unknown) => res.write(`data: ${JSON.stringify(data)}\n\n`);
-    const ctrl = new AbortController();
-    res.on('close', () => { if (!res.writableFinished) ctrl.abort(); });
-    try {
-      await streamClaude({ system, prompt: transcriptPrompt(messages, opener), fallback, signal: ctrl.signal, onDelta: (delta) => send({ delta }) });
-      send({ done: true });
-    } catch (e: any) {
-      send({ error: e.message });
-    }
-    res.end();
   }));
 }
 

@@ -4,7 +4,7 @@ import { isNothing, nameOf, understand, type Intent, type Known } from './comman
 
 const known: Known = {
   projects: ['General', 'Storefront', 'Mobile App', 'Data Pipeline', 'openWorld'],
-  chats: [{ id: 'a1', title: 'Fix the checkout bug' }, { id: 'b2', title: 'Draft the weekly update' }],
+  agents: [{ id: 'a1', title: 'Storefront Codex' }, { id: 'b2', title: 'Mobile App Claude Code' }],
 };
 const means = (said: string) => understand(said, known).intent;
 
@@ -28,7 +28,9 @@ test('the sky, the view and the windows are commands', () => {
     ['Open the world map', { do: 'open', what: 'world' }],
     ['Go home', { do: 'home' }],
     ['Open settings', { do: 'open', what: 'settings' }],
-    ['Show my inbox', { do: 'open', what: 'inbox' }],
+    ['Show my inbox', { do: 'open', what: 'activity' }],
+    ['Show activity', { do: 'open', what: 'activity' }],
+    ['Open the chat', { do: 'open', what: 'activity' }],
     ['Show the agents', { do: 'open', what: 'agents' }],
     ['Close that', { do: 'close' }],
     ['Pixel mode', { do: 'look', to: 'pixel' }],
@@ -55,17 +57,17 @@ test('the Chairman and the projects are found by name', () => {
   assert.deepEqual(means('Show me the pipeline'), { do: 'go', project: 'Data Pipeline', inside: false });
   assert.deepEqual(means('Enter mobile app'), { do: 'go', project: 'Mobile App', inside: true });
   assert.deepEqual(means('Go to open world'), { do: 'go', project: 'openWorld', inside: false });
-  assert.deepEqual(means('Watch the checkout bug'), { do: 'watch', chat: 'a1' });
-  assert.deepEqual(means('Follow draft the weekly update'), { do: 'watch', chat: 'b2' });
+  assert.deepEqual(means('Watch storefront codex'), { do: 'watch', agent: 'a1' });
+  assert.deepEqual(means('Follow mobile app claude code'), { do: 'watch', agent: 'b2' });
 });
 
-test('work for a project starts a chat there, in your words', () => {
-  assert.deepEqual(means('Ask Storefront to fix the checkout page'), { do: 'ask', project: 'Storefront', text: 'Fix the checkout page' });
-  assert.deepEqual(means('In data pipeline, rerun the failed import'), { do: 'ask', project: 'Data Pipeline', text: 'Rerun the failed import' });
-  assert.deepEqual(means('Ask the Chairman what everyone is doing'), { do: 'ask', project: null, text: 'What everyone is doing' });
+test('words for an agent only say whose work they are about', () => {
+  assert.deepEqual(means('Ask Storefront to fix the checkout page'), { do: 'ask', project: 'Storefront' });
+  assert.deepEqual(means('In data pipeline, rerun the failed import'), { do: 'ask', project: 'Data Pipeline' });
+  assert.deepEqual(means('Ask the Chairman what everyone is doing'), { do: 'ask', project: null });
 });
 
-test('everything else is not a command, and keeps its words for the Chairman', () => {
+test('everything else is not a command', () => {
   for (const said of [
     'Make it rain confetti when the deploy passes',
     'What is everyone working on right now?',
@@ -91,7 +93,7 @@ test('the Chairman answers to the name he was given', () => {
   assert.equal(heard.addressed, true);
   assert.equal(heard.text, 'What is everyone working on?');
   assert.deepEqual(understand('Hey Atlas, make it night', named).intent, { do: 'time', to: 'night' });
-  assert.deepEqual(understand('Ask Atlas to check the build', named).intent, { do: 'ask', project: null, text: 'Check the build' });
+  assert.deepEqual(understand('Ask Atlas to check the build', named).intent, { do: 'ask', project: null });
   assert.deepEqual(understand('Visit Atlas', named).intent, { do: 'chairman' });
   // His title still works, and the name means nothing in the middle of a sentence or without one given.
   assert.equal(understand('Chairman, hello there', named).addressed, true);
@@ -109,6 +111,6 @@ test('a name must be clear to be picked', () => {
   assert.equal(nameOf('mobile', ['Mobile App', 'Web App'], (n) => n), 'Mobile App');
   assert.equal(nameOf('storefrount', ['Storefront'], (n) => n), 'Storefront');
   assert.equal(nameOf('x', ['Storefront'], (n) => n), null);
-  // Two chats have the word: neither is picked, however short one of them is.
+  // Two agents have the word: neither is picked, however short one of them is.
   assert.equal(nameOf('checkout', ['Rewrite Checkout', 'Checkout Regression Investigation'], (n) => n), null);
 });

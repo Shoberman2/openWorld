@@ -2,9 +2,9 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import type { AgentEvent, AgentInfo, BoardMessage, Repo, RepoDetail, Worker } from '../../shared/types.ts';
+import type { Repo, RepoDetail, Worker } from '../../shared/types.ts';
 import type { GameCtx, Scene3D } from './ctx.ts';
-import { api, onLive, track } from './api.ts';
+import { api, track } from './api.ts';
 import { shared } from './engine.ts';
 import { CLOTHES, disposeNpc, makeNpc, type Character } from './characters.ts';
 import { botAccent, makeBot, type Bot } from './city/bot.ts';
@@ -15,14 +15,12 @@ import { planarUV, surfaceMaterial } from './rooms/surfaces.ts';
 import { quality } from './engine.ts';
 import { esc } from './interact.ts';
 import {
-  canvas, drawAgentMonitor, drawDecisions, drawFeed, drawIdleMonitor, drawLogoWall, drawPlate, drawSign,
+  canvas, drawDecisions, drawFeed, drawIdleMonitor, drawLogoWall, drawPlate, drawSign,
   drawWorkerMonitor, hashStr, rng, skylineTexture, texFrom,
 } from './interiorArt.ts';
 import { openWorkerPanel } from './ui/workerPanel.ts';
-import { openAgentLivePanel, openHireAgentPanel } from './ui/agentPanel.ts';
-import { openReview } from './ui/review.ts';
 import { pulse } from './pulse.ts';
-import { drawIssueBoard, drawShelfSign, makeCarryBox, makeCrate, openPrShelf } from './rooms/work.ts';
+import { drawIssueBoard, drawShelfSign, makeCrate, openPrShelf } from './rooms/work.ts';
 import { BOARD, openBoardroomPanel } from './ui/boardroomPanel.ts';
 import { keymap } from './keymap.ts';
 import { openVisitingPanel } from './showcase.ts';
@@ -35,10 +33,10 @@ export interface Interior extends Scene3D {
   detail: RepoDetail;
   /** Testing: jump straight to floor f (0 lobby .. 3 boardroom), standing by the lifts. */
   debugFloor?(f: number): void;
-  /** Stand at the head of the boardroom table (and, with `open`, convene the board straight away). */
-  toBoardroom?(open?: boolean): void;
-  /** Testing: put n made-up running agents in the Agent Lab (they get up and talk like real ones). */
-  debugBusy?(n: number): void;
+  /** Stand at the head of the boardroom table. */
+  toBoardroom?(): void;
+  /** What may be shown changed (ctx.masked): what is drawn of this computer's own work goes at once, or is asked for again. */
+  privacy(): void;
 }
 
 // ---------- helpers ----------
@@ -104,45 +102,26 @@ function gesture(ch: Character, name: string) {
   a.setEffectiveWeight(1);
   a.play();
 }
-function setPose(ch: Character, name: string, on: boolean) {
-  const a = additive(ch, name);
-  if (!a) return;
-  if (on && !a.isRunning()) { a.reset(); a.setLoop(THREE.LoopRepeat, Infinity); a.setEffectiveWeight(1); a.fadeIn(0.4).play(); }
-  if (!on && a.isRunning()) a.fadeOut(0.4);
-}
-
 interface Npc {
   id: string;
   ch: Character;
   base: number; // resting facing
-  look: number | null; // override facing (toward speaker/player)
   turnToPlayer: boolean;
   nextGesture: number;
-  kind: 'worker' | 'reception' | 'agent' | 'board';
+  kind: 'worker' | 'reception' | 'board';
   floor: number;
 }
 
 const angleTo = (from: THREE.Vector3, to: THREE.Vector3) => Math.atan2(to.x - from.x, to.z - from.z);
 const lerpAngle = (a: number, b: number, t: number) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * t;
 
-const handDir = new THREE.Vector3();
-const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _q = new THREE.Quaternion(), _qp = new THREE.Quaternion(), _qw = new THREE.Quaternion();
-/** Turn `bone` (in world space) so the direction from it to `child` points along `dir`. */
-function aimBone(bone: THREE.Object3D | undefined, child: THREE.Object3D | undefined, dir: THREE.Vector3) {
-  if (!bone || !child || !bone.parent) return;
-  bone.updateWorldMatrix(true, true);
-  const cur = child.getWorldPosition(_b).sub(bone.getWorldPosition(_a)).normalize();
-  _q.setFromUnitVectors(cur, dir);
-  bone.getWorldQuaternion(_qw);
-  bone.parent.getWorldQuaternion(_qp).invert();
-  bone.quaternion.copy(_qp.multiply(_q.multiply(_qw)));
-}
-
 // ---------- build ----------
 
 export async function buildInterior(ctx: GameCtx, repo: Repo, view?: CityViewPlacement): Promise<Interior> {
   const detail: RepoDetail = await api.repo(repo.name).catch(() => ({ repo, readme: '', workers: [], decisions: [], agents: [] }));
   track('building_entered', { repo: repo.name, tier: repo.tier });
+  // It may have been hidden while GitHub answered.
+  if (ctx.masked()) { detail.decisions = []; detail.agents = []; }
   // A showcase project's numbers are only read from GitHub when someone walks in: use them from here on.
   if (repo.showcase && detail.repo?.showcase) Object.assign(repo, detail.repo);
 
@@ -566,7 +545,7 @@ export async function buildInterior(ctx: GameCtx, repo: Repo, view?: CityViewPla
     BF = floor;
     solid(x - 0.25, z - 0.25, x + 0.25, z + 0.25, 2);
     BF = keep;
-    const n: Npc = { id, ch, base: facing, look: null, turnToPlayer, nextGesture: 3 + Math.random() * 10, kind, floor };
+    const n: Npc = { id, ch, base: facing, turnToPlayer, nextGesture: 3 + Math.random() * 10, kind, floor };
     npcs.push(n);
     return n;
   };
@@ -697,10 +676,10 @@ export async function buildInterior(ctx: GameCtx, repo: Repo, view?: CityViewPla
     solid(x - 0.7, z - 0.15, x + 0.7, z + 0.15, 3);
     const { c } = canvas(560, 1000);
     drawSign(c, repo.name, [
-      ['L  Lobby', 'Front desk · ask about the project'],
+      ['L  Lobby', 'Front desk · about the project'],
       ['2  Work floor', `${detail.workers.length} desks · past PRs & commits`],
-      ['3  Agent Lab', 'Hire Claude agents'],
-      ['4  Boardroom', 'Big decisions'],
+      ['3  Agent Lab', 'Who is working here now'],
+      ['4  Boardroom', 'Past decisions'],
       ['R  Roof terrace', 'Out on top of the tower · lifts behind the logo wall'],
     ]);
     const g = new THREE.PlaneGeometry(1.2, 2.14);
@@ -716,10 +695,8 @@ export async function buildInterior(ctx: GameCtx, repo: Repo, view?: CityViewPla
     lobbyGlow.position.set(0, 2, LOBBY - 1.5);
     root.add(lobbyGlow);
   }
-  // The work, waiting for you: a parcel shelf of open pull requests on the right, and on the left
-  // the table where agents drop what they finished for your review. (Parcels are rebuilt live below.)
+  // A parcel shelf of open pull requests on the right. (Parcels are rebuilt live below.)
   const shelf = { x: 7.4, z: 7.2, w: 3.3, tiers: [0.05, 0.62, 1.19] };
-  const desk2 = { x: -4.6, z: 7.0, w: 2.5, h: 0.76 };
   {
     const { x, z, w } = shelf;
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) b.box(mat.metal, 0.04, 1.78, 0.04, [x + sx * (w / 2 - 0.02), 0.89, z + sz * 0.26]);
@@ -737,24 +714,6 @@ export async function buildInterior(ctx: GameCtx, repo: Repo, view?: CityViewPla
     root.add(m);
     b.box(mat.metal, 0.01, H - 2.46, 0.01, [x - 0.7, 2.46 + (H - 2.46) / 2, z - 0.05]);
     b.box(mat.metal, 0.01, H - 2.46, 0.01, [x + 0.7, 2.46 + (H - 2.46) / 2, z - 0.05]);
-  }
-  {
-    const { x, z, w, h } = desk2;
-    b.rounded(mat.darkWood, w, 0.05, 0.8, 0.012, [x, h, z]);
-    b.box(mat.stone, w - 0.1, h - 0.03, 0.06, [x, (h - 0.03) / 2, z - 0.34]);
-    for (const sx of [-1, 1]) b.box(mat.stone, 0.06, h - 0.03, 0.74, [x + sx * (w / 2 - 0.05), (h - 0.03) / 2, z]);
-    b.box(mat.light, w - 0.2, 0.02, 0.02, [x, 0.05, z - 0.38]);
-    solid(x - w / 2, z - 0.42, x + w / 2, z + 0.42, 1.2);
-    const { c } = canvas(640, 128);
-    drawShelfSign(c, 'Ready for review', `Finished agent runs · press ${keymap.label('interact')}`, '#2ee6c9');
-    const g = new THREE.PlaneGeometry(1.6, 0.32);
-    geos.push(g);
-    const m = new THREE.Mesh(g, M(new THREE.MeshBasicMaterial({ map: T(texFrom(c)), toneMapped: false })));
-    m.position.set(x, 2.3, z);
-    m.rotation.y = Math.PI;
-    root.add(m);
-    b.box(mat.metal, 0.01, H - 2.46, 0.01, [x - 0.7, 2.46 + (H - 2.46) / 2, z]);
-    b.box(mat.metal, 0.01, H - 2.46, 0.01, [x + 0.7, 2.46 + (H - 2.46) / 2, z]);
   }
   const lobbyWork = new THREE.Group();
   root.add(lobbyWork);
@@ -841,7 +800,7 @@ export async function buildInterior(ctx: GameCtx, repo: Repo, view?: CityViewPla
     const ref = w.kind === 'pr' ? `PR #${w.number}` : w.sha?.slice(0, 7) ?? '';
     const name = w.isAgent ? (w.agentName ?? w.author) : w.author;
     addLabel(`lbl-${w.id}`, new THREE.Vector3(nx, 2.12, nz), `${esc(name)} <small>${esc(ref)}</small>${w.isAgent ? ' <span class="tag agent">AI agent</span>' : ''}`, { cls: w.isAgent ? 'agent' : '', maxDist: 14 });
-    addInteract(`w-${w.id}`, new THREE.Vector3(nx, 0, nz), 2.1, `Talk to ${name}`, `${ref} · ${w.title.slice(0, 48)}`, () => talkTo(n, w));
+    addInteract(`w-${w.id}`, new THREE.Vector3(nx, 0, nz), 2.1, `See what ${name} did`, `${ref} · ${w.title.slice(0, 48)}`, () => meet(n, w));
   }
   endFloor();
 
@@ -856,13 +815,13 @@ export async function buildInterior(ctx: GameCtx, repo: Repo, view?: CityViewPla
   for (const z of [9]) { column(-(W / 2 - 3), z); column(W / 2 - 3, z); }
   plant(-W / 2 + 1.2, 1.2, 1.3); plant(W / 2 - 1.2, 1.2, 1.3);
   plant(-W / 2 + 0.9, DEPTH[LAB_F] - 0.9); plant(W / 2 - 0.9, DEPTH[LAB_F] - 0.9);
-  const labSlots: { x: number; z: number; c: HTMLCanvasElement; t: THREE.CanvasTexture; agentId: string | null }[] = [];
+  const labSlots: { x: number; z: number; c: HTMLCanvasElement; t: THREE.CanvasTexture }[] = [];
   for (const z of [17.6, 21.6]) for (const dx of [-4, 0, 4]) {
     const x = labCx + dx;
     const { c, t } = desk(x, z);
-    drawIdleMonitor(c, Math.floor(x * 13 + z), 'Free desk — hire an agent');
+    drawIdleMonitor(c, Math.floor(x * 13 + z), 'Free desk');
     t.needsUpdate = true;
-    labSlots.push({ x, z, c, t, agentId: null });
+    labSlots.push({ x, z, c, t });
   }
   // Kiosk
   const kiosk = new THREE.Vector3(labCx - 4.6, 0, 14.8);
@@ -872,8 +831,8 @@ export async function buildInterior(ctx: GameCtx, repo: Repo, view?: CityViewPla
     solid(kiosk.x - 0.35, kiosk.z - 0.25, kiosk.x + 0.35, kiosk.z + 0.25, 2);
     const { c, g } = canvas(400, 300);
     g.fillStyle = '#071a14'; g.fillRect(0, 0, 400, 300);
-    g.fillStyle = '#3ddc97'; g.font = '800 44px Inter, sans-serif'; g.fillText('Hire an', 30, 110); g.fillText('agent', 30, 160);
-    g.fillStyle = '#9aa6b8'; g.font = '500 24px Inter, sans-serif'; g.fillText(`Claude Code · press ${keymap.label('interact')}`, 30, 220);
+    g.fillStyle = '#3ddc97'; g.font = '800 44px Inter, sans-serif'; g.fillText('Who is', 30, 110); g.fillText('working', 30, 160);
+    g.fillStyle = '#9aa6b8'; g.font = '500 24px Inter, sans-serif'; g.fillText(`Activity · press ${keymap.label('interact')}`, 30, 220);
     const geo = new THREE.PlaneGeometry(0.7, 0.52);
     geos.push(geo);
     const m = new THREE.Mesh(geo, M(new THREE.MeshBasicMaterial({ map: T(texFrom(c)), toneMapped: false })));
@@ -881,12 +840,12 @@ export async function buildInterior(ctx: GameCtx, repo: Repo, view?: CityViewPla
     m.rotation.set(0.5, Math.PI, 0);
     root.add(m);
     b.box(mat.black, 0.76, 0.58, 0.05, [kiosk.x, 1.35, kiosk.z + 0.09]);
-    addLabel('lbl-kiosk', new THREE.Vector3(kiosk.x, 1.95, kiosk.z), 'Hire an agent', { cls: 'agent', maxDist: 12 });
-    addInteract('kiosk', new THREE.Vector3(kiosk.x, 0, kiosk.z - 0.4), 2, repo.showcase ? 'Agent Lab' : 'Hire an agent', repo.showcase ? 'Not available in a public project' : `Claude Code works on ${repo.name}`, () =>
-      // A showcase building is someone else's project: no agents here, just the reason why.
-      repo.showcase ? openVisitingPanel(repo, 'The Agent Lab', 'kiosk') : openHireAgentPanel(ctx, repo, detail, (a) => upsertAgent(a)));
+    addLabel('lbl-kiosk', new THREE.Vector3(kiosk.x, 1.95, kiosk.z), 'Who is working', { cls: 'agent', maxDist: 12 });
+    addInteract('kiosk', new THREE.Vector3(kiosk.x, 0, kiosk.z - 0.4), 2, repo.showcase ? 'Agent Lab' : 'See who is working', repo.showcase ? 'A public project' : `Every session in ${repo.name}, and the way back to it`, () =>
+      // A showcase building is someone else's project: nobody of yours works in it, and this says why.
+      repo.showcase ? openVisitingPanel(repo, 'The Agent Lab', 'kiosk') : ctx.openWork?.(repo.name));
   }
-  // Live feed wall screen
+  // The wall screen: who is at work on this project
   const feedC = canvas(1600, 620).c;
   const feedT = T(texFrom(feedC));
   {
@@ -937,8 +896,6 @@ export async function buildInterior(ctx: GameCtx, repo: Repo, view?: CityViewPla
   }
   const decC = canvas(1400, 520).c;
   const decT = T(texFrom(decC));
-  drawDecisions(decC, detail.decisions);
-  decT.needsUpdate = true;
   {
     const Db = DEPTH[BOARD_F];
     const g = new THREE.PlaneGeometry(5.6, 2.08);
@@ -949,7 +906,6 @@ export async function buildInterior(ctx: GameCtx, repo: Repo, view?: CityViewPla
     root.add(m);
     b.box(mat.black, 5.8, 2.25, 0.1, [brdCx, 2.85, Db - 0.22]);
   }
-  const boardNpcs = new Map<string, Npc>();
   const seats: Record<string, [number, number, number]> = {
     chair: [brdCx, brdCz + 4.25, Math.PI],
     cto: [brdCx - 1.75, brdCz - 1.35, Math.PI / 2],
@@ -960,12 +916,18 @@ export async function buildInterior(ctx: GameCtx, repo: Repo, view?: CityViewPla
   for (const m of BOARD) {
     const [x, z, f] = seats[m.id];
     const col = new THREE.Color(m.color);
-    const n = spawnNpc(`b-${m.id}`, 'board', makeNpc(col.clone().multiplyScalar(0.28).getHex(), col.getHex(), { glow: true }), x, z, f, false);
-    boardNpcs.set(m.id, n);
+    spawnNpc(`b-${m.id}`, 'board', makeNpc(col.clone().multiplyScalar(0.28).getHex(), col.getHex(), { glow: true }), x, z, f, false);
     addLabel(`lbl-b-${m.id}`, new THREE.Vector3(x, 2.12, z), `${m.name} <small>${m.role}</small>`, { maxDist: 13 });
   }
   const headSpot = new THREE.Vector3(brdCx, 0, brdCz - 4.4);
-  addInteract('boardroom', headSpot, 2.2, repo.showcase ? 'The boardroom' : 'Convene the board', repo.showcase ? 'Not available in a public project' : `${detail.decisions.length} past decisions`, () => (repo.showcase ? void openVisitingPanel(repo, 'The boardroom', 'boardroom') : convene()));
+  const drawBoard = () => {
+    const hidden = ctx.masked() && !repo.showcase, n = detail.decisions.length;
+    drawDecisions(decC, detail.decisions, hidden);
+    decT.needsUpdate = true;
+    addInteract('boardroom', headSpot, 2.2, repo.showcase ? 'The boardroom' : 'Past decisions', repo.showcase ? 'A public project' : hidden ? 'Hidden' : n ? `${n} saved` : 'None saved',
+      () => { if (repo.showcase) openVisitingPanel(repo, 'The boardroom', 'boardroom'); else openBoardroomPanel(repo, detail.decisions, ctx.masked()); }, BOARD_F);
+  };
+  drawBoard();
   endFloor();
 
   // ---------- the lift: lobby, work floor, lab, boardroom, roof ----------
@@ -974,8 +936,8 @@ export async function buildInterior(ctx: GameCtx, repo: Repo, view?: CityViewPla
     stops: [
       { y: fy(LOBBY_F), label: 'L', title: 'Lobby · reception' },
       { y: fy(WORK_F), label: '2', title: `Work floor · ${detail.workers.length} desks` },
-      { y: fy(LAB_F), label: '3', title: 'Agent Lab · hire agents' },
-      { y: fy(BOARD_F), label: '4', title: 'Boardroom · big decisions' },
+      { y: fy(LAB_F), label: '3', title: 'Agent Lab · who is working here' },
+      { y: fy(BOARD_F), label: '4', title: 'Boardroom · past decisions' },
       { y: fy(FLOORS), label: 'R', title: 'Roof terrace · step outside on top of the tower' },
     ],
     onDepart: (to) => { if (to < FLOORS) showFloor(to); },
@@ -1032,188 +994,20 @@ export async function buildInterior(ctx: GameCtx, repo: Repo, view?: CityViewPla
   }
   showFloor(LOBBY_F);
 
-  // ---------- speech bubbles ----------
-  const speechTokens = new Map<string, number>();
-  const speak = (n: Npc, text: string) => {
-    const t = text.replace(/\s+/g, ' ').trim();
-    if (!t) return;
-    const show = t.length > 120 ? `…${t.slice(-120)}` : t;
-    speechTokens.set(n.id, (speechTokens.get(n.id) ?? 0) + 1);
-    addLabel(`speech-${n.id}`, new THREE.Vector3(n.ch.root.position.x, 2.5, n.ch.root.position.z), esc(show), { cls: 'speech', maxDist: 20 }, n.floor);
-  };
-  const hush = (n: Npc, delay = 3500) => {
-    const tok = (speechTokens.get(n.id) ?? 0) + 1;
-    speechTokens.set(n.id, tok);
-    setTimeout(() => { if (speechTokens.get(n.id) === tok) removeLabel(`speech-${n.id}`); }, delay);
-  };
-
+  /** Someone at a desk: what they did here, on a card. */
   let talking: Npc | null = null;
-  function talkTo(n: Npc, w: Worker | 'reception') {
+  function meet(n: Npc, w: Worker | 'reception') {
     talking = n;
     gesture(n.ch, 'agree');
-    openWorkerPanel(ctx, repo, w, {
-      onSpeak: (t) => speak(n, t),
-      onEnd: () => { hush(n); if (talking === n) talking = null; },
-    });
+    openWorkerPanel(repo, w, () => { if (talking === n) talking = null; });
   }
-  addInteract('reception', new THREE.Vector3(0, 0, recZ - 0.8), 2.2, 'Talk to the receptionist', `Overview of ${repo.name}`, () => talkTo(receptionist, 'reception'), LOBBY_F);
+  addInteract('reception', new THREE.Vector3(0, 0, recZ - 0.8), 2.2, 'Reception', `Overview of ${repo.name}`, () => meet(receptionist, 'reception'), LOBBY_F);
 
-  // ---------- boardroom debate ----------
-  let debating = false;
-  function convene() {
-    debating = true;
-    const all = [...boardNpcs.values()];
-    openBoardroomPanel(ctx, repo, detail, {
-      onTurn: (id) => {
-        const sp = boardNpcs.get(id);
-        if (!sp) return;
-        for (const n of all) n.look = n === sp ? angleTo(n.ch.root.position, ctx.player.position) : angleTo(n.ch.root.position, sp.ch.root.position);
-      },
-      onDelta: (id, text) => { const n = boardNpcs.get(id); if (n) speak(n, text); },
-      onMessage: (m: BoardMessage) => {
-        const n = boardNpcs.get(m.memberId);
-        if (!n) return;
-        hush(n, 6000);
-        if (m.stance === 'for') gesture(n.ch, 'agree');
-        else if (m.stance === 'against') gesture(n.ch, 'headShake');
-        // Listeners react to strong positions.
-        for (const o of all) if (o !== n && Math.random() < 0.35) gesture(o.ch, m.stance === 'against' ? 'headShake' : 'agree');
-      },
-      onEnd: () => {
-        debating = false;
-        for (const n of all) { n.look = null; hush(n, 5000); }
-        api.repo(repo.name).then((d) => { detail.decisions = d.decisions; drawDecisions(decC, d.decisions); decT.needsUpdate = true; }).catch(() => {});
-      },
-    });
-  }
-
-  // ---------- live agents ----------
-  interface AgentSlot {
-    info: AgentInfo; npc: Npc; slot: (typeof labSlots)[number]; diff: string; recent: string[]; dirty: boolean; leaving?: boolean;
-    /** Up from the desk: walking over to someone (or the activity wall), talking, walking back. */
-    round?: Round;
-    /** Someone who came over to talk to this agent (it stays at its desk, turned to them). */
-    host?: AgentSlot | null;
-    /** Seconds until this agent next gets up (while its task is running). */
-    nextOut?: number;
-  }
-  interface Round { phase: 'out' | 'talk' | 'back'; partner: AgentSlot | null; t: number; step: number; script: { at: number; run: () => void }[] }
-  const agentSlots = new Map<string, AgentSlot>();
-  /** Agents with a hand up (they're blocked on a question for you). */
-  const hands = new Map<Npc, boolean>();
-  const feed: { who: string; text: string; color: string }[] = [];
-  let feedDirty = true;
-  const isActive = (a: AgentInfo) => a.status === 'running' || a.status === 'preparing' || a.status === 'needs_input';
-
-  function agentLabel(s: AgentSlot) {
-    const a = s.info;
-    addLabel(`lbl-a-${a.id}`, new THREE.Vector3(s.npc.ch.root.position.x, 2.12, s.npc.ch.root.position.z),
-      `🤖 ${esc(a.name)} <small>${esc(a.status)}</small><br><small>${esc((a.lastAction || a.task).slice(0, 60))}</small>`, { cls: 'agent', maxDist: 16 }, LAB_F);
-  }
-
-  /** Walk up to an agent: watch it work, answer its question, or review what it finished. */
-  function agentInteract(s: AgentSlot) {
-    const a = s.info;
-    const asking = a.status === 'needs_input';
-    const review = a.review === 'pending';
-    addInteract(`a-${a.id}`, new THREE.Vector3(s.slot.x, 0, s.slot.z - 0.78), 2.1,
-      asking ? `Answer ${a.name}` : review ? `Review ${a.name}'s work` : `Watch ${a.name}`,
-      asking ? `Asks: ${(a.question ?? '').slice(0, 60)}` : review ? `${a.diffStat ?? 'Finished'} · ${a.task.slice(0, 40)}` : `${a.status} · ${a.task.slice(0, 50)}`,
-      () => (s.info.status === 'needs_input' || s.info.review === 'pending' ? openReview(s.info.id) : openAgentLivePanel(ctx, s.info)), LAB_F);
-  }
-
-  function upsertAgent(a: AgentInfo) {
-    if (a.repo !== repo.name) return;
-    const existing = agentSlots.get(a.id);
-    if (existing) {
-      const was = existing.info.status;
-      existing.info = a;
-      existing.dirty = true;
-      if (was !== a.status) {
-        setPose(existing.npc.ch, 'sad', a.status === 'error');
-        if (a.status === 'done') gesture(existing.npc.ch, 'agree');
-      }
-      if (existing.leaving) return;
-      agentLabel(existing);
-      agentInteract(existing);
-      askBubble(existing);
-      // The run is over: the agent packs up (carrying its work down to the lobby when there is some).
-      if (!isActive(a)) leave(existing);
-      return;
-    }
-    // Desks are for agents at work; finished runs live on as parcels in the lobby.
-    if (!isActive(a)) return;
-    let slot = labSlots.find((s) => !s.agentId);
-    if (!slot) {
-      // Evict the oldest finished agent.
-      const victim = [...agentSlots.values()].filter((s) => !isActive(s.info)).sort((x, y) => x.info.startedAt.localeCompare(y.info.startedAt))[0];
-      if (!victim) return;
-      removeAgent(victim.info.id);
-      slot = victim.slot;
-    }
-    slot.agentId = a.id;
-    const ch = makeNpc(0xe2e8ef, 0x34e0c8, { glow: true });
-    const n = spawnNpc(`a-${a.id}`, 'agent', ch, slot.x, slot.z - 0.78, 0, true, LAB_F);
-    const s: AgentSlot = { info: a, npc: n, slot, diff: '', recent: [], dirty: true };
-    agentSlots.set(a.id, s);
-    if (a.status === 'error') setPose(ch, 'sad', true);
-    agentLabel(s);
-    agentInteract(s);
-    askBubble(s);
-    api.agentLog(a.id).then(({ events }) => { events.forEach((e) => onAgentEvent(a.id, e.event, false)); feedDirty = true; }).catch(() => {});
-  }
-
-  function removeAgent(id: string) {
-    const s = agentSlots.get(id);
-    if (!s) return;
-    cancelRound(s);
-    s.npc.ch.root.parent?.remove(s.npc.ch.root);
-    disposeNpc(s.npc.ch);
-    npcs.splice(npcs.indexOf(s.npc), 1);
-    removeLabel(`lbl-a-${id}`);
-    ctx.interactions.remove(`a-${id}`);
-    s.slot.agentId = null;
-    drawIdleMonitor(s.slot.c, 3, 'Free desk — hire an agent');
-    s.slot.t.needsUpdate = true;
-    agentSlots.delete(id);
-  }
-
-  function onAgentEvent(id: string, ev: AgentEvent, live = true) {
-    const s = agentSlots.get(id);
-    if (!s) return;
-    let line = '';
-    let color = '#4fd1ff';
-    if (ev.kind === 'tool') line = ev.summary || ev.tool;
-    else if (ev.kind === 'text') { line = ev.text.split('\n')[0]; color = '#e6edf3'; }
-    else if (ev.kind === 'result') { line = `Finished: ${ev.text.split('\n')[0]}`; color = '#3ddc97'; }
-    else if (ev.kind === 'status') { line = `Status → ${ev.status}${ev.message ? ` (${ev.message})` : ''}`; color = '#ffcc33'; }
-    else if (ev.kind === 'diff') { s.diff = ev.diff; line = `${ev.files.length} files changed`; color = '#a78bfa'; }
-    else if (ev.kind === 'tool_result' && ev.isError) { line = `Error: ${ev.summary.slice(0, 80)}`; color = '#ff5d6c'; }
-    if (line) {
-      s.recent.push(line);
-      if (s.recent.length > 30) s.recent.shift();
-      feed.push({ who: s.info.name.replace(/^Agent\s+/, ''), text: line, color });
-      if (feed.length > 60) feed.shift();
-      feedDirty = true;
-    }
-    s.dirty = true;
-    if (live && ev.kind === 'tool' && Math.random() < 0.3) gesture(s.npc.ch, 'agree');
-  }
-
-  const initial = new Map<string, AgentInfo>();
-  for (const a of detail.agents) initial.set(a.id, a);
-  for (const a of ctx.agents.values()) if (a.repo === repo.name) initial.set(a.id, a);
-  [...initial.values()].filter(isActive).sort((x, y) => y.startedAt.localeCompare(x.startedAt)).slice(0, labSlots.length).reverse().forEach(upsertAgent);
-
-  const offLive = onLive((msg) => {
-    if (msg.type === 'agent:update') { if (msg.agent.repo === repo.name) { upsertAgent(msg.agent); rebuildParcels(); } }
-    else if (msg.type === 'agent:event') onAgentEvent(msg.agentId, msg.event);
-  });
-
+  // ---------- who is at work here ----------
   // The city's agents are small bots: at a desk built for people each stands on a step, so its hands reach the keys.
   const STEP = 0.24;
-  const residentDesks = new Map<string, { slot: (typeof labSlots)[number]; npc: Bot; step: THREE.Mesh; waiting: boolean }>();
-  let residentTick = 0;
+  const residentDesks = new Map<string, { slot: (typeof labSlots)[number]; npc: Bot; step: THREE.Mesh; waiting: boolean | null; status: string }>();
+  let residentTick = 0, wallDrawn = '';
   function removeResidentDesk(id: string) {
     const entry = residentDesks.get(id);
     if (!entry) return;
@@ -1223,21 +1017,24 @@ export async function buildInterior(ctx: GameCtx, repo: Repo, view?: CityViewPla
     (entry.step.material as THREE.Material).dispose();
     removeLabel(`resident-desk:${id}`);
     ctx.interactions.remove(`resident-desk:${id}`);
-    if (!entry.slot.agentId) {
-      drawIdleMonitor(entry.slot.c, 3, 'Free desk for a new agent');
-      entry.slot.t.needsUpdate = true;
-    }
+    drawIdleMonitor(entry.slot.c, 3, 'Free desk');
+    entry.slot.t.needsUpdate = true;
     residentDesks.delete(id);
   }
   function refreshResidentDesks() {
     const residents = ctx.residentOffice?.(repo.name) ?? [];
-    for (const [id, entry] of residentDesks) {
-      if (entry.slot.agentId || !residents.some((r) => r.id === id)) removeResidentDesk(id);
+    // Everyone at work here goes up on the wall too, also when the desks are full.
+    const wall = residents.map((r) => ({ who: r.name, text: r.status, color: r.waiting ? '#ffcc33' : '#3ddc97' })), sign = JSON.stringify(wall);
+    if (sign !== wallDrawn) {
+      wallDrawn = sign;
+      drawFeed(feedC, `Who is working on ${repo.name}`, wall, repo.showcase ? 'A public project: none of your sessions is in it.' : 'Nobody is at work here right now.');
+      feedT.needsUpdate = true;
     }
+    for (const id of [...residentDesks.keys()]) if (!residents.some((r) => r.id === id)) removeResidentDesk(id);
     for (const resident of residents) {
       let entry = residentDesks.get(resident.id);
       if (!entry) {
-        const slot = labSlots.find((s) => !s.agentId && ![...residentDesks.values()].some((r) => r.slot === s));
+        const slot = labSlots.find((s) => ![...residentDesks.values()].some((r) => r.slot === s));
         if (!slot) break;
         const npc = makeBot({ accent: resident.accent ?? botAccent(resident.name), seed: resident.seed, name: resident.name });
         npc.root.position.set(slot.x, STEP, slot.z - .7);
@@ -1245,359 +1042,25 @@ export async function buildInterior(ctx: GameCtx, repo: Repo, view?: CityViewPla
         step.position.set(slot.x, STEP / 2, slot.z - .7);
         step.castShadow = step.receiveShadow = true;
         floorGroups[LAB_F].add(npc.root, step);
-        entry = { slot, npc, step, waiting: !resident.waiting };
+        entry = { slot, npc, step, waiting: null, status: '' };
         residentDesks.set(resident.id, entry);
       }
-      if (entry.waiting === resident.waiting) continue;
+      if (entry.waiting === resident.waiting && entry.status === resident.status) continue;
       entry.waiting = resident.waiting;
+      entry.status = resident.status;
       entry.npc.typing = !resident.waiting;
       entry.npc.signal = resident.waiting ? 'wait' : 'work';
       const { slot } = entry;
       const key = `resident-desk:${resident.id}`;
-      const status = resident.status ?? (resident.waiting ? 'Waiting for input' : 'Working in SSHCode');
+      const { status } = resident;
       drawIdleMonitor(slot.c, resident.seed % 100, status);
       slot.t.needsUpdate = true;
-      addLabel(key, new THREE.Vector3(slot.x, 2.1, slot.z - .78), `${esc(resident.name)}<small>${status}</small>`, { cls: 'agent', maxDist: 16 }, LAB_F);
-      addInteract(key, new THREE.Vector3(slot.x, 0, slot.z - .78), 2.1, `Talk to ${resident.name}`, status, resident.open, LAB_F);
+      addLabel(key, new THREE.Vector3(slot.x, 2.1, slot.z - .78), `${esc(resident.name)}<small>${esc(status)}</small>`, { cls: 'agent', maxDist: 16 }, LAB_F);
+      addInteract(key, new THREE.Vector3(slot.x, 0, slot.z - .78), 2.1, `See what ${resident.name} is doing`, status, resident.open, LAB_F);
     }
   }
 
-  // ---------- agents with a question: a raised hand and a speech bubble ----------
-  function askBubble(s: AgentSlot) {
-    const a = s.info;
-    const asking = a.status === 'needs_input' && !s.leaving;
-    hands.set(s.npc, asking);
-    if (asking) {
-      addLabel(`q-${a.id}`, new THREE.Vector3(s.npc.ch.root.position.x, 2.6, s.npc.ch.root.position.z),
-        `✋ <b>${esc(a.name.replace(/^Agent\s+/, ''))} has a question</b><br><small>${esc((a.question ?? 'Needs your input').slice(0, 110))}</small>`, { cls: 'speech', maxDist: 24 }, LAB_F);
-    } else removeLabel(`q-${a.id}`);
-  }
-
-  // ---------- walking: finished agents carry their work down to the lobby ----------
-  interface Walk { n: Npc; pts: THREE.Vector3[]; i: number; done: () => void }
-  const walks: Walk[] = [];
-  const walk = (n: Npc, pts: [number, number][], done: () => void) => {
-    n.turnToPlayer = false;
-    n.ch.play('walk', 0.3);
-    walks.push({ n, pts: pts.map(([x, z]) => new THREE.Vector3(x, 0, z)), i: 0, done });
-  };
-  /** Someone who is only passing through (no desk, no collider). */
-  const passerby = (id: string, floor: number, x: number, z: number) => {
-    const ch = makeNpc(0xe2e8ef, 0x34e0c8, { glow: true });
-    ch.root.position.set(x, 0, z);
-    floorGroups[floor].add(ch.root);
-    const n: Npc = { id, ch, base: Math.PI, look: null, turnToPlayer: false, nextGesture: 99, kind: 'agent', floor };
-    npcs.push(n);
-    return n;
-  };
-  const dropNpc = (n: Npc) => { n.ch.root.parent?.remove(n.ch.root); disposeNpc(n.ch); const i = npcs.indexOf(n); if (i >= 0) npcs.splice(i, 1); ctx.labels.remove(`speech-${n.id}`); };
-  const liftDoor = LIFT_FRONT - 0.2;
-  const wantsReview = (a: AgentInfo) => a.review === 'pending' || (a.review == null && a.status === 'done' && a.filesChanged.length > 0 && !a.prUrl);
-  /** Agent ids still on their way down with a parcel (it lands on the table when they get there). */
-  const arriving = new Set<string>();
-
-  function leave(s: AgentSlot) {
-    if (s.leaving) return;
-    s.leaving = true;
-    const a = s.info;
-    const carrying = wantsReview(a);
-    hands.set(s.npc, false);
-    removeLabel(`q-${a.id}`);
-    removeLabel(`lbl-a-${a.id}`);
-    ctx.interactions.remove(`a-${a.id}`);
-    setPose(s.npc.ch, 'sad', false);
-    if (carrying) {
-      arriving.add(a.id);
-      const box = makeCarryBox();
-      box.position.set(0, 1.02, 0.34);
-      s.npc.ch.root.add(box);
-    }
-    // Out from behind the desk (or from wherever they were talking), round the lift shaft, into the lift.
-    const away = cancelRound(s);
-    const aisle = s.slot.x + (s.slot.x >= labCx ? 2 : -2);
-    const pos = s.npc.ch.root.position;
-    const out: [number, number][] = away ? (findPath(pos.x, pos.z, 3.2, 15.2) ?? [[3.2, 15.2]]) : [[aisle, pos.z], [aisle, 15.2], [3.2, 15.2]];
-    walk(s.npc, [...out, [3.2, 10.0], [0, 10.0], [0, liftDoor]], () => {
-      dropNpc(s.npc);
-      agentSlots.delete(a.id);
-      s.slot.agentId = null;
-      drawIdleMonitor(s.slot.c, 3, 'Free desk — hire an agent');
-      s.slot.t.needsUpdate = true;
-      if (carrying) deliver(a);
-    });
-  }
-
-  /** Out of the lift in the lobby, round the logo wall, and the parcel goes on the review table. */
-  function deliver(a: AgentInfo) {
-    const n = passerby(`d-${a.id}`, LOBBY_F, 0, liftDoor);
-    const box = makeCarryBox();
-    box.position.set(0, 1.02, 0.34);
-    n.ch.root.add(box);
-    const behind = desk2.z + 0.85;
-    walk(n, [[0, 10.0], [-7.9, 10.0], [-7.9, behind], [desk2.x, behind]], () => {
-      n.ch.play('idle', 0.3);
-      n.look = Math.PI;
-      setTimeout(() => {
-        n.ch.root.remove(box);
-        arriving.delete(a.id);
-        rebuildParcels();
-        gesture(n.ch, 'agree');
-        setTimeout(() => walk(n, [[-7.9, behind], [-7.9, 10.0], [0, 10.0], [0, liftDoor]], () => dropNpc(n)), 1400);
-      }, 700);
-    });
-  }
-
-  // ---------- agents at work: a busy agent gets up, walks over to a teammate, talks it through, and goes back ----------
-  // Paths come from a grid over the Agent Lab rasterized from its colliders (desks, the kiosk, the lounge,
-  // the lift shaft, the other agents), searched with A* and pulled straight where the way is clear.
-  const NAV = 0.3, navX0 = -W / 2 + 0.5, navZ0 = 0.5;
-  const navW = Math.ceil((W - 1) / NAV), navH = Math.ceil((DEPTH[LAB_F] - 1) / NAV);
-  const blocked = new Uint8Array(navW * navH);
-  const gScore = new Float32Array(navW * navH), cameFrom = new Int32Array(navW * navH), closed = new Uint8Array(navW * navH);
-  const heap: number[] = [], heapF: number[] = [];
-  const cellOf = (x: number, z: number) => {
-    const i = THREE.MathUtils.clamp(Math.floor((x - navX0) / NAV), 0, navW - 1), j = THREE.MathUtils.clamp(Math.floor((z - navZ0) / NAV), 0, navH - 1);
-    return j * navW + i;
-  };
-  function rasterNav(free: number[]) {
-    blocked.fill(0);
-    const y0 = fy(LAB_F), R = 0.3;
-    for (const bx of colliders.near(0, DEPTH[LAB_F] / 2)) {
-      if ((bx.minY ?? -Infinity) > y0 + 1.6 || bx.maxY < y0 + 0.25) continue;
-      // The walker's own spot and the one it's going to are never in its way.
-      let skip = false;
-      for (let k = 0; k < free.length; k += 2) if (free[k] > bx.minX - R && free[k] < bx.maxX + R && free[k + 1] > bx.minZ - R && free[k + 1] < bx.maxZ + R) skip = true;
-      if (skip) continue;
-      const i0 = Math.max(0, Math.floor((bx.minX - R - navX0) / NAV)), i1 = Math.min(navW - 1, Math.floor((bx.maxX + R - navX0) / NAV));
-      const j0 = Math.max(0, Math.floor((bx.minZ - R - navZ0) / NAV)), j1 = Math.min(navH - 1, Math.floor((bx.maxZ + R - navZ0) / NAV));
-      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) blocked[j * navW + i] = 1;
-    }
-  }
-  const clearLine = (x0: number, z0: number, x1: number, z1: number) => {
-    const n = Math.ceil(Math.hypot(x1 - x0, z1 - z0) / (NAV * 0.4));
-    for (let k = 1; k < n; k++) if (blocked[cellOf(x0 + ((x1 - x0) * k) / n, z0 + ((z1 - z0) * k) / n)]) return false;
-    return true;
-  };
-  /** A walkable path (not including the start) from one spot on the lab floor to another, or null. */
-  function findPath(x0: number, z0: number, x1: number, z1: number): [number, number][] | null {
-    rasterNav([x0, z0, x1, z1]);
-    const start = cellOf(x0, z0), goal = cellOf(x1, z1);
-    blocked[start] = 0; blocked[goal] = 0;
-    if (clearLine(x0, z0, x1, z1)) return [[x1, z1]];
-    gScore.fill(Infinity); closed.fill(0);
-    heap.length = 0; heapF.length = 0;
-    const gi = goal % navW, gj = Math.floor(goal / navW);
-    const h = (c: number) => { const dx = Math.abs((c % navW) - gi), dz = Math.abs(Math.floor(c / navW) - gj); return Math.max(dx, dz) + 0.414 * Math.min(dx, dz); };
-    const push = (c: number, f: number) => {
-      let k = heap.length;
-      heap.push(c); heapF.push(f);
-      while (k > 0) { const p = (k - 1) >> 1; if (heapF[p] <= f) break; heap[k] = heap[p]; heapF[k] = heapF[p]; k = p; }
-      heap[k] = c; heapF[k] = f;
-    };
-    const pop = () => {
-      const top = heap[0], lc = heap.pop()!, lf = heapF.pop()!;
-      if (heap.length) {
-        let k = 0;
-        for (;;) {
-          const l = 2 * k + 1, r = l + 1;
-          let m = k, mf = lf;
-          if (l < heap.length && heapF[l] < mf) { m = l; mf = heapF[l]; }
-          if (r < heap.length && heapF[r] < mf) m = r;
-          if (m === k) break;
-          heap[k] = heap[m]; heapF[k] = heapF[m]; k = m;
-        }
-        heap[k] = lc; heapF[k] = lf;
-      }
-      return top;
-    };
-    gScore[start] = 0; cameFrom[start] = -1; push(start, h(start));
-    let found = false;
-    while (heap.length) {
-      const c = pop();
-      if (c === goal) { found = true; break; }
-      if (closed[c]) continue;
-      closed[c] = 1;
-      const ci = c % navW, cj = Math.floor(c / navW);
-      for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
-        if (!di && !dj) continue;
-        const ni = ci + di, nj = cj + dj;
-        if (ni < 0 || nj < 0 || ni >= navW || nj >= navH) continue;
-        const nc = nj * navW + ni;
-        if (blocked[nc] || closed[nc]) continue;
-        // No cutting corners past a desk.
-        if (di && dj && (blocked[cj * navW + ni] || blocked[nj * navW + ci])) continue;
-        const g = gScore[c] + (di && dj ? 1.414 : 1);
-        if (g < gScore[nc]) { gScore[nc] = g; cameFrom[nc] = c; push(nc, g + h(nc)); }
-      }
-    }
-    if (!found) return null;
-    const cells: [number, number][] = [];
-    for (let c = goal; c !== -1 && c !== start; c = cameFrom[c]) cells.push([navX0 + ((c % navW) + 0.5) * NAV, navZ0 + (Math.floor(c / navW) + 0.5) * NAV]);
-    cells.reverse();
-    if (!cells.length) return [[x1, z1]];
-    cells[cells.length - 1] = [x1, z1];
-    // Straighten it: from each corner, on to the farthest point in plain sight.
-    const out: [number, number][] = [];
-    let fx = x0, fz = z0, k = 0;
-    while (k < cells.length) {
-      let far = k;
-      for (let m = cells.length - 1; m > k; m--) if (clearLine(fx, fz, cells[m][0], cells[m][1])) { far = m; break; }
-      out.push(cells[far]);
-      [fx, fz] = cells[far];
-      k = far + 1;
-    }
-    return out;
-  }
-
-  const isBusy = (s: AgentSlot) => !s.leaving && (s.info.status === 'running' || s.info.status === 'preparing');
-  const short = (t: string, n = 84) => { const x = t.replace(/\s+/g, ' ').trim(); return x.length > n ? `${x.slice(0, n - 1)}…` : x; };
-  /** What they'd say about where their task is: from the run's latest step. */
-  function statusLine(s: AgentSlot) {
-    let raw = s.info.lastAction ?? '';
-    for (let k = s.recent.length - 1; k >= 0; k--) if (!/^Status →/.test(s.recent[k])) { raw = s.recent[k]; break; }
-    raw = raw.trim();
-    const cmd = /^Running (.*)$/.exec(raw)?.[1] ?? '';
-    if (/\b(test|tests|vitest|jest|pytest|mocha|spec)\b/i.test(cmd)) return 'Running the tests now…';
-    if (/\b(tsc|build|lint|eslint|typecheck)\b/i.test(cmd)) return 'Checking the build…';
-    if (/\bgh pr\b|git push/i.test(cmd)) return 'The PR is going up for review.';
-    if (/\bgit (commit|add)\b/i.test(cmd)) return 'Committing the changes.';
-    if (/^Planning/i.test(raw)) return 'Planning the next steps.';
-    if (/^Error:/i.test(raw)) return `Hit an error, looking into it: ${short(raw.slice(6), 60)}`;
-    if (raw && !/^(Finished|Status|Starting)/i.test(raw)) return `${short(raw)}${/[.…!?]$/.test(raw) ? '' : '…'}`;
-    return `Working on: ${short(s.info.task, 60)}`;
-  }
-  const replies = (p: AgentSlot) => [`Nice. I'm on ${short(p.info.task, 46)}. ${statusLine(p)}`, `Makes sense. ${statusLine(p)}`, `Good call. Over here: ${statusLine(p)}`];
-  const closers = ['Great, back to it.', 'Sounds good, I\'ll pick it up from there.', 'Perfect. Ping me when it\'s green.', 'Thanks, that helps.'];
-  const pick = <T,>(a: T[]) => a[Math.floor(Math.random() * a.length)];
-  const followLabel = (id: string, x: number, y: number, z: number) => {
-    const l = labelDefs.get(id);
-    if (!l) return;
-    l.pos.set(x, fy(l.floor) + y, z);
-    if (l.floor === cur) ctx.labels.move(id, l.pos);
-  };
-  const standSpot = (s: AgentSlot): [number, number] => [s.slot.x, s.slot.z - 0.78];
-
-  function startRound(s: AgentSlot) {
-    const pos = s.npc.ch.root.position;
-    const mates = [...agentSlots.values()].filter((o) => o !== s && isBusy(o) && !o.round && !o.host);
-    const far = (o: AgentSlot) => Math.hypot(o.slot.x - pos.x, o.slot.z - pos.z) + Math.random() * 3;
-    mates.sort((a, b) => far(a) - far(b));
-    const partner = mates[0] ?? null;
-    let goal: [number, number];
-    if (partner) {
-      const side = Math.sign(pos.x - partner.slot.x) || (partner.slot.x >= labCx ? -1 : 1);
-      goal = [partner.slot.x + side * 1.05, partner.slot.z - 1.05];
-    } else goal = [THREE.MathUtils.clamp(s.slot.x, -2.6, 2.6) + (Math.random() - 0.5) * 1.2, DEPTH[LAB_F] - 2.1]; // the activity wall
-    const path = findPath(pos.x, pos.z, goal[0], goal[1]);
-    if (!path) return;
-    if (partner) partner.host = s;
-    s.round = { phase: 'out', partner, t: 0, step: 0, script: [] };
-    s.npc.ch.life!.away = true;
-    walk(s.npc, path, () => arrive(s));
-  }
-
-  function arrive(s: AgentSlot) {
-    const r = s.round;
-    if (!r) return;
-    r.phase = 'talk'; r.t = 0; r.step = 0;
-    const me = s.npc, life = me.ch.life!;
-    me.ch.play('idle', 0.3);
-    const p = r.partner;
-    if (p) {
-      const them = p.npc;
-      life.partner = them.ch.root.position;
-      them.ch.life!.partner = me.ch.root.position;
-      me.look = angleTo(me.ch.root.position, them.ch.root.position);
-      them.look = angleTo(them.ch.root.position, me.ch.root.position);
-      r.script = [
-        { at: 0.5, run: () => { life.talking = true; speak(me, statusLine(s)); } },
-        { at: 2.6, run: () => gesture(them.ch, 'agree') },
-        { at: 4.4, run: () => { life.talking = false; hush(me, 300); them.ch.life!.talking = true; speak(them, pick(replies(p))); } },
-        { at: 6.4, run: () => gesture(me.ch, Math.random() < 0.8 ? 'agree' : 'headShake') },
-        { at: 8.6, run: () => { them.ch.life!.talking = false; hush(them, 300); life.talking = true; speak(me, pick(closers)); } },
-        { at: 10.8, run: () => { hush(me, 200); goBack(s); } },
-      ];
-    } else {
-      // Nobody else is busy: over to the activity wall to read the feed, thinking out loud.
-      me.look = 0;
-      life.partner = new THREE.Vector3(me.ch.root.position.x, 0.75, DEPTH[LAB_F] - 0.3);
-      r.script = [
-        { at: 0.8, run: () => { life.talking = false; speak(me, `Checking the feed. ${statusLine(s)}`); } },
-        { at: 4.2, run: () => gesture(me.ch, 'agree') },
-        { at: 6.5, run: () => { hush(me, 200); goBack(s); } },
-      ];
-    }
-  }
-
-  function goBack(s: AgentSlot) {
-    const r = s.round;
-    if (!r) return;
-    endTalk(s);
-    r.phase = 'back';
-    const pos = s.npc.ch.root.position, [hx, hz] = standSpot(s);
-    walk(s.npc, findPath(pos.x, pos.z, hx, hz) ?? [[hx, hz]], () => {
-      s.round = undefined;
-      s.npc.ch.life!.away = false;
-      s.npc.ch.play('idle', 0.3);
-      s.npc.look = null;
-      s.npc.turnToPlayer = true;
-      followLabel(`lbl-a-${s.info.id}`, hx, 2.12, hz);
-    });
-  }
-
-  /** The conversation is over (both sides): voices off, eyes back to the work. */
-  function endTalk(s: AgentSlot) {
-    const r = s.round;
-    const life = s.npc.ch.life!;
-    life.partner = null; life.talking = false;
-    s.npc.look = null;
-    const p = r?.partner;
-    if (p) {
-      p.host = null;
-      p.npc.ch.life!.partner = null; p.npc.ch.life!.talking = false;
-      p.npc.look = null;
-      hush(p.npc, 200);
-      if (r) r.partner = null;
-    }
-  }
-
-  const tmpV = new THREE.Vector3();
-  /** Stop whatever round s is on, or is hosting. True if s is away from its desk. */
-  function cancelRound(s: AgentSlot) {
-    if (s.host) { const v = s.host; s.host = null; if (v.round?.phase === 'talk') goBack(v); else if (v.round) v.round.partner = null; }
-    if (!s.round) return false;
-    endTalk(s);
-    hush(s.npc, 100);
-    const k = walks.findIndex((w) => w.n === s.npc);
-    if (k >= 0) walks.splice(k, 1);
-    s.round = undefined;
-    s.npc.ch.life!.away = false;
-    return s.npc.ch.root.position.distanceTo(tmpV.set(s.slot.x, 0, s.slot.z - 0.78)) > 0.3;
-  }
-
-  function tickRounds(dt: number) {
-    for (const s of agentSlots.values()) {
-      const r = s.round;
-      if (r) {
-        const pos = s.npc.ch.root.position;
-        if (r.phase !== 'talk') followLabel(`lbl-a-${s.info.id}`, pos.x, 2.12, pos.z);
-        else {
-          // Walked over to someone who has since packed up: back to the desk.
-          if (r.partner && (r.partner.leaving || !agentSlots.has(r.partner.info.id))) { goBack(s); continue; }
-          r.t += dt;
-          while (r.step < r.script.length && r.t >= r.script[r.step].at) r.script[r.step++].run();
-        }
-        continue;
-      }
-      if (!isBusy(s) || s.host) continue;
-      s.nextOut = (s.nextOut ?? 3 + Math.random() * 7) - dt;
-      if (s.nextOut > 0) continue;
-      s.nextOut = 12 + Math.random() * 16;
-      startRound(s);
-    }
-  }
-
-  // ---------- parcels in the lobby (open PRs, runs to review) and issues on the work floor ----------
+  // ---------- parcels in the lobby (open PRs) and issues on the work floor ----------
   const parcelIds: string[] = [];
   function rebuildParcels() {
     for (const c of lobbyWork.children) (c.userData.dispose as (() => void) | undefined)?.();
@@ -1621,32 +1084,30 @@ export async function buildInterior(ctx: GameCtx, repo: Repo, view?: CityViewPla
       addInteract(id, new THREE.Vector3(x, 0, shelf.z - 0.75), 0.7, `Pull requests · ${prs.length} open`, `#${pick.number} ${pick.title.slice(0, 44)}`, () => openPrShelf(repo.name, prs, pick.number), LOBBY_F);
       parcelIds.push(id);
     }
-    const runs = [...ctx.agents.values()]
-      .filter((a) => a.repo === repo.name && wantsReview(a) && !arriving.has(a.id))
-      .sort((x, y) => (y.endedAt ?? '').localeCompare(x.endedAt ?? ''))
-      .slice(0, 4);
-    runs.forEach((a, i) => {
-      const x = desk2.x - desk2.w / 2 + 0.34 + i * 0.6;
-      const crate = makeCrate('review', a.name.replace(/^Agent\s+/, ''), a.task);
-      crate.position.set(x, desk2.h + 0.025, desk2.z);
-      crate.rotation.y = Math.PI;
-      lobbyWork.add(crate);
-      const id = `rv-${a.id}`;
-      addInteract(id, new THREE.Vector3(x, 0, desk2.z - 0.85), 0.75, `Review ${a.name}'s work`, a.diffStat ?? `${a.filesChanged.length} file${a.filesChanged.length === 1 ? '' : 's'} changed · ${a.task.slice(0, 40)}`, () => openReview(a.id), LOBBY_F);
-      parcelIds.push(id);
-    });
     addLabel('lbl-prs', new THREE.Vector3(shelf.x, 2.75, shelf.z), `Pull requests <small>${prs.length ? `${prs.length} open` : 'none open'}</small>`, { maxDist: 14 }, LOBBY_F);
-    addLabel('lbl-review', new THREE.Vector3(desk2.x, 2.75, desk2.z), `Ready for review <small>${runs.length ? `${runs.length} waiting` : 'nothing yet'}</small>`, { cls: runs.length ? 'agent' : '', maxDist: 14 }, LOBBY_F);
     drawIssueBoard(issueC, repo.name, p?.openIssues ?? []);
     issueT.needsUpdate = true;
   }
   rebuildParcels();
+  let boardTurn = 0;
+  function privacy() {
+    const turn = ++boardTurn;
+    // Also on another floor, and before the next frame: who is at work, on the wall and at the desks.
+    refreshResidentDesks();
+    if (repo.showcase) return;
+    if (ctx.masked()) { detail.decisions = []; detail.agents = []; drawBoard(); return; }
+    void api.repo(repo.name).then((now) => {
+      if (turn !== boardTurn || ctx.masked()) return;
+      detail.decisions = now.decisions;
+      detail.agents = now.agents;
+      drawBoard();
+    }, () => {});
+  }
   const offPulse = pulse.onChange((next) => { if (next.repo === repo.name) rebuildParcels(); });
 
   // ---------- per-frame ----------
   const prevExposure = ctx.engine.renderer.toneMappingExposure;
   const prevBloom = ctx.engine.bloom.strength;
-  let redrawClock = 0;
   const tmp = new THREE.Vector3();
 
   const interior: Interior = {
@@ -1660,23 +1121,12 @@ export async function buildInterior(ctx: GameCtx, repo: Repo, view?: CityViewPla
       ctx.player.position.set(0, fy(f), LIFT_FRONT - 2.5);
       ctx.player.vel.set(0, 0, 0);
     },
-    toBoardroom(open = false) {
+    privacy,
+    toBoardroom() {
       showFloor(BOARD_F);
       ctx.player.placeAt(headSpot.x, headSpot.z, 0);
       ctx.player.position.y = fy(BOARD_F);
       ctx.player.vel.set(0, 0, 0);
-      if (open && !repo.showcase) convene();
-    },
-    debugBusy(n: number) {
-      const tasks = ['Fix the flaky login test', 'Add dark mode to settings', 'Speed up the search index', 'Write docs for the API', 'Upgrade the build to Vite 6', 'Clean up unused CSS'];
-      const steps = ['Running npm test', 'Editing src/auth/session.ts', 'Reading src/search/index.ts', 'Writing docs/api.md', 'Running npx tsc --noEmit', 'Searching for "unused"'];
-      const names = ['Nova', 'Atlas', 'Iris', 'Orion', 'Vega', 'Lyra'];
-      for (let k = 0; k < Math.min(n, labSlots.length); k++) {
-        upsertAgent({
-          id: `debug-${k}`, repo: repo.name, task: tasks[k % tasks.length], name: `Agent ${names[k % names.length]}`, status: 'running', branch: '',
-          startedAt: new Date(Date.now() - k * 60_000).toISOString(), endedAt: null, lastAction: steps[k % steps.length], filesChanged: [], prUrl: null, costUsd: null,
-        });
-      }
     },
     world: {
       colliders,
@@ -1698,69 +1148,29 @@ export async function buildInterior(ctx: GameCtx, repo: Repo, view?: CityViewPla
         if (d > 45) continue;
         n.ch.mixer.update(dt);
         let want = n.base;
-        if (n.look !== null) want = n.look;
-        else if (talking === n || (n.turnToPlayer && d < 3.2)) want = angleTo(pos, pp);
+        if (talking === n || (n.turnToPlayer && d < 3.2)) want = angleTo(pos, pp);
         n.ch.root.rotation.y = lerpAngle(n.ch.root.rotation.y, want, Math.min(1, dt * 4));
         n.nextGesture -= dt;
         if (n.nextGesture <= 0) {
-          const s = n.kind === 'agent' ? agentSlots.get(n.id.slice(2)) : null;
-          if (n.kind === 'agent') { if (s && isActive(s.info)) gesture(n.ch, 'agree'); n.nextGesture = 3 + Math.random() * 3; }
-          else if (n.kind === 'board') { if (!debating && Math.random() < 0.3) gesture(n.ch, Math.random() < 0.7 ? 'agree' : 'headShake'); n.nextGesture = 6 + Math.random() * 10; }
+          if (n.kind === 'board') { if (Math.random() < 0.3) gesture(n.ch, Math.random() < 0.7 ? 'agree' : 'headShake'); n.nextGesture = 6 + Math.random() * 10; }
           else { if (Math.random() < 0.4) gesture(n.ch, 'agree'); n.nextGesture = 8 + Math.random() * 14; }
         }
       }
       if (cur === LAB_F) {
-        tickRounds(dt);
         residentTick -= dt;
         if (residentTick <= 0) { residentTick = .45; refreshResidentDesks(); }
         for (const { npc } of residentDesks.values()) npc.update(dt);
       }
-      // Walkers: along their path at an office pace, turning into each leg.
-      for (let k = walks.length - 1; k >= 0; k--) {
-        const w = walks[k], pos = w.n.ch.root.position, to = w.pts[w.i];
-        const dx = to.x - pos.x, dz = to.z - pos.z, d = Math.hypot(dx, dz), step = 1.35 * dt;
-        if (d <= step) {
-          pos.set(to.x, 0, to.z);
-          if (++w.i >= w.pts.length) { walks.splice(k, 1); w.done(); }
-          continue;
-        }
-        pos.x += (dx / d) * step; pos.z += (dz / d) * step;
-        w.n.look = Math.atan2(dx, dz);
-      }
-      // A raised hand on top of whatever the animation is doing: aim the upper arm and forearm up.
-      for (const [n, up] of hands) {
-        if (!up || n.floor !== cur) continue;
-        const f = n.ch.root.rotation.y, wave = Math.sin(performance.now() / 160) * 0.12;
-        handDir.set(-Math.cos(f) * (0.28 + wave) + Math.sin(f) * 0.12, 1, Math.sin(f) * (0.28 + wave) + Math.cos(f) * 0.12).normalize();
-        aimBone(n.ch.root.getObjectByName('mixamorigRightArm'), n.ch.root.getObjectByName('mixamorigRightForeArm'), handDir);
-        aimBone(n.ch.root.getObjectByName('mixamorigRightForeArm'), n.ch.root.getObjectByName('mixamorigRightHand'), handDir);
-      }
-      redrawClock -= dt;
-      if (redrawClock <= 0) {
-        redrawClock = 0.25;
-        for (const s of agentSlots.values()) {
-          if (!s.dirty) continue;
-          s.dirty = false;
-          drawAgentMonitor(s.slot.c, s.info, s.diff, s.recent);
-          s.slot.t.needsUpdate = true;
-        }
-        if (feedDirty) {
-          feedDirty = false;
-          drawFeed(feedC, `${repo.name} — agent activity`, feed);
-          feedT.needsUpdate = true;
-        }
-      }
     },
     dispose() {
-      offLive();
+      boardTurn = NaN;
       offPulse();
       for (const id of residentDesks.keys()) removeResidentDesk(id);
       for (const c of lobbyWork.children) (c.userData.dispose as (() => void) | undefined)?.();
       lift.dispose();
       for (const id of interactIds) ctx.interactions.remove(id);
       for (const id of labelIds) ctx.labels.remove(id);
-      for (const s of agentSlots.values()) ctx.labels.remove(`lbl-a-${s.info.id}`);
-      for (const n of npcs) { ctx.labels.remove(`speech-${n.id}`); disposeNpc(n.ch); }
+      for (const n of npcs) disposeNpc(n.ch);
       geos.forEach((g) => g.dispose());
       mats.forEach((m) => m.dispose());
       texs.forEach((t) => t.dispose());
@@ -1773,8 +1183,5 @@ export async function buildInterior(ctx: GameCtx, repo: Repo, view?: CityViewPla
     },
   };
   void screens;
-  // ?busyAgents=3: made-up running agents in the lab, to see them at work without a real task.
-  const busyN = Number(new URLSearchParams(location.search).get('busyAgents'));
-  if (busyN > 0) interior.debugBusy!(busyN);
   return interior;
 }

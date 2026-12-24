@@ -1,0 +1,39 @@
+/* What the agents say: a comic speech bubble over each one at work. Ink outline, white paper, a tail that points at
+   whoever is speaking. One who needs you calls out: the outline turns to a burst. Paper stays white at night.
+   How far the tail reaches down is known to the layout too (interact.ts). */
+#labels .task-bubble {
+  --ink: #1a1a18;
+  box-sizing: border-box; width: max-content; min-width: 128px; max-width: 240px; padding: 9px 17px 12px; overflow: visible;
+  border: 2.5px solid var(--ink); border-radius: 27px 30px 28px 31px / 27px 25px 30px 26px; background: #fff; color: var(--ink);
+  box-shadow: 0 10px 24px rgba(20, 20, 15, .26); font: 600 13px/18px Inter, system-ui, sans-serif; letter-spacing: 0; text-align: center; white-space: normal;
+  transform-origin: 50% 100%; animation: bubble-in .16s ease-out;
+}
+@keyframes bubble-in { from { scale: .9; } }
+#labels .task-bubble::before { display: none !important; }
+#labels .task-bubble::after {
+  content: ''; position: absolute; left: calc(50% + var(--tail, 0px) - 3px); bottom: -22px; width: 26px; height: 24px; margin: 0; border: 0; border-radius: 0; box-shadow: none;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 26 24'%3E%3Cpath d='M5 0C6 9 5.5 16 2 22 12 19 19.5 11 21 0' fill='%23fff' stroke='%231a1a18' stroke-width='2.5' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat;
+}
+#labels .task-bubble.curl::after { left: calc(50% + var(--tail, 0px) - 23px); transform: scaleX(-1); }
+/* No room above: it hangs under whoever speaks, and the tail points up at them. */
+#labels .task-bubble.under::after { top: -22px; bottom: auto; transform: scaleY(-1); }
+#labels .task-bubble.under.curl::after { transform: scale(-1, -1); }
+#labels .task-bubble b { display: inline; max-width: none; color: #5a574f; font-weight: 600; }
+#labels .task-bubble em { margin-left: 5px; color: #6d6b63; font-style: normal; font-weight: 500; }
+#labels .task-bubble .bot-chip {
+  display: inline-block; width: 17px; height: 17px; margin: -2px 6px -2px 0; border-radius: 5px; vertical-align: -3px;
+}
+#labels .task-bubble .task-copy {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; margin-top: 3px;
+  color: var(--ink); font-size: 16px; font-weight: 700; line-height: 20px; letter-spacing: -.01em; overflow-wrap: anywhere; text-wrap: balance;
+}
+#labels .task-bubble small { display: block; margin: 3px 0 0; color: #1f7a4d !important; font-size: 13px; font-weight: 600 !important; }
+/* The burst itself is drawn to size (taskBubble.ts). */
+#labels .task-bubble.shout { padding: 17px 23px 19px; border: 0; border-radius: 0; background-color: transparent; background-repeat: no-repeat; box-shadow: none; }
+#labels .task-bubble.shout::after {
+  bottom: -14px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 26 24'%3E%3Cpath d='M5 0 2 22 21 0' fill='%23ffe27a' stroke='%231a1a18' stroke-width='2.5' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+#labels .task-bubble.shout.under::after { top: -14px; }
+@media (max-width: 700px) { #labels .task-bubble { max-width: 206px; } }
+@media (prefers-reduced-motion: reduce) { #labels .task-bubble { animation: none; } }

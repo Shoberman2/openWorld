@@ -667,7 +667,7 @@ export function buildBoardroom(o: BoardroomOpts): GenericInterior {
       const at = new THREE.Vector3(seat.x, 0, seat.z);
       people.set(person.id, { npc, greeted: false, now: () => o.people().find((p) => p.id === person.id), inter: {
         id: `room-agent:${person.id}`, position: at, radius: person.lead ? 4.6 : 2.6, weight: person.lead ? 0.4 : 0.55,
-        label: person.label ?? 'Open this chat', sub: person.label ? person.task ?? '' : person.name, action: person.action,
+        label: person.label ?? 'See this work', sub: person.label ? person.task ?? '' : person.name, action: person.action,
       } });
     });
     api.onInteractionsChanged?.();

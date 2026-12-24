@@ -43,6 +43,8 @@ export interface Hud {
   /** Latest location lines (kept current even while the card is hidden), for Settings. */
   location: HudLocation;
   el: HTMLElement;
+  /** What it says of a place may name one that is gone from the city: it goes now, and is written again at the next turn. */
+  forget(): void;
 }
 
 export interface HudLocation { coord: string; alt: string; hdg: string; weather: string; place: string; time: string }
@@ -222,6 +224,13 @@ export function installHud(): Hud {
       wx.textContent = location.weather;
       place.textContent = location.place;
       time.textContent = location.time;
+    },
+    forget() {
+      for (const line of [place, navName, lookTitle, lookSub]) line.textContent = '';
+      location.place = lookKey = '';
+      nav.classList.add('hidden');
+      look.classList.remove('on');
+      slow = 0;
     },
   };
   return api;

@@ -7,7 +7,7 @@ import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 import type { Express, Request, Response, RequestHandler } from 'express';
 import { WebSocket, type WebSocketServer } from 'ws';
-import type { Repo, ServerMsg, TeamChatMessage, TeamMember, TeamPose, TeamPoseReport, TeamState, TeamStatus } from '../../shared/types.ts';
+import type { Repo, ServerMsg, TeamMember, TeamPose, TeamPoseReport, TeamState, TeamStatus } from '../../shared/types.ts';
 import { PATHS, readConfig, readJson, writeConfig, writeJson } from '../config.ts';
 import { getMe, hidingPrivate, listRepos } from '../github.ts';
 import { listAgents } from '../agents.ts';
@@ -17,7 +17,7 @@ import { startRelay, type Relay } from './relay.ts';
 import { localWork } from './work.ts';
 import {
   DEFAULT_RELAY_PORT, LIMITS, PROTOCOL, cleanInfo, cleanName, cleanPing, cleanPose, makeInvite, newCode, newId, parseInvite,
-  repoHash, roomKey, str, text, validId,
+  repoHash, roomKey, str, validId,
   type FromRelay, type ToRelay, type WireInfo, type WirePose, type WireRepo,
 } from './protocol.ts';
 
@@ -58,17 +58,17 @@ export function registerTeam(app: Express, h: Wrap, broadcast: (msg: ServerMsg) 
   let myRepos: Repo[] = [];
   let byHash = new Map<string, string>();
   const members = new Map<string, Member>();
-  let chat: TeamChatMessage[] = [];
-  let chatN = 0;
 
-  // ---------- what's remembered between runs: who was on the team, when they were last seen, recent chat ----------
+  // ---------- what's remembered between runs: who was on the team and when they were last seen ----------
+  // The messages of versions that had team chat are in the same file. They are not shown, and stay as they are.
+  type Saved = { key?: string; members?: { id: string; name: string; lastSeen: number; color: number }[]; chat?: unknown };
+  const saved = () => { const s = readJson<Saved>(FILE, {}); return s && typeof s === 'object' && !Array.isArray(s) ? s : {}; };
   const teamKey = () => (cfg().code ? roomKey(cfg().code!).slice(0, 16) : '');
   function load() {
-    members.clear(); chat = [];
-    const saved = readJson<{ key?: string; members?: { id: string; name: string; lastSeen: number; color: number }[]; chat?: TeamChatMessage[] }>(FILE, {});
-    if (!saved.key || saved.key !== teamKey()) return;
-    for (const m of saved.members ?? []) if (validId(m.id)) members.set(m.id, { id: m.id, name: cleanName(m.name), online: false, lastSeen: Number(m.lastSeen) || 0, color: Number(m.color) || 0 });
-    chat = (saved.chat ?? []).filter((m) => m && typeof m.text === 'string').slice(-200);
+    members.clear();
+    const last = saved();
+    if (!last.key || last.key !== teamKey()) return;
+    for (const m of last.members ?? []) if (validId(m.id)) members.set(m.id, { id: m.id, name: cleanName(m.name), online: false, lastSeen: Number(m.lastSeen) || 0, color: Number(m.color) || 0 });
   }
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
   function remember() {
@@ -77,7 +77,7 @@ export function registerTeam(app: Express, h: Wrap, broadcast: (msg: ServerMsg) 
       saveTimer = null;
       if (!configured()) return;
       try {
-        writeJson(FILE, { key: teamKey(), members: [...members.values()].map((m) => ({ id: m.id, name: m.name, lastSeen: m.lastSeen, color: m.color })), chat: chat.slice(-200) });
+        writeJson(FILE, { ...saved(), key: teamKey(), members: [...members.values()].map((m) => ({ id: m.id, name: m.name, lastSeen: m.lastSeen, color: m.color })) });
       } catch { /* not worth failing over */ }
     }, 1500);
   }
@@ -265,18 +265,6 @@ export function registerTeam(app: Express, h: Wrap, broadcast: (msg: ServerMsg) 
         if (JSON.stringify(i) !== before) changed();
         return;
       }
-      case 'chat': {
-        if (!validId(m.id)) return;
-        const body = text(m.text, LIMITS.chat);
-        if (!body) return;
-        const ts = Number.isFinite(m.ts) ? Math.min(Date.now() + 5000, Number(m.ts)) : Date.now();
-        const msg: TeamChatMessage = { id: `${ts}-${++chatN}`, from: m.id, name: m.id === me ? myName() : members.get(m.id)?.name ?? cleanName(m.name), text: body, ts, mine: m.id === me };
-        chat.push(msg);
-        if (chat.length > 200) chat.splice(0, chat.length - 200);
-        broadcast({ type: 'team:chat', message: msg });
-        remember();
-        return;
-      }
       case 'emote': {
         const x = validId(m.id) && m.id !== me ? members.get(m.id) : undefined;
         if (x && m.kind === 'wave') broadcast({ type: 'team:emote', id: x.id, name: x.name, kind: 'wave' });
@@ -337,8 +325,9 @@ export function registerTeam(app: Express, h: Wrap, broadcast: (msg: ServerMsg) 
     }
     if (work && repo && ref) {
       const open = !repo.isPrivate || details;
-      const live = listAgents(repo.name).filter((a) => a.status === 'preparing' || a.status === 'running' || a.status === 'needs_input');
-      i.work = { repo: ref, agents: open ? live.slice(0, LIMITS.agents).map((a) => ({ name: a.name, task: a.task.replace(/\s+/g, ' ').slice(0, LIMITS.task), status: a.status })) : [], n: live.length };
+      // How many of them and how they stand. What they were asked to do is not told.
+      const live = listAgents(repo.name).filter((a) => a.status === 'needs_input');
+      i.work = { repo: ref, agents: open ? live.slice(0, LIMITS.agents).map((a) => ({ name: a.name, status: a.status })) : [], n: live.length };
       if (open) {
         const w = await localWork(repo);
         if (w.branch) i.work.branch = w.branch;
@@ -414,7 +403,6 @@ export function registerTeam(app: Express, h: Wrap, broadcast: (msg: ServerMsg) 
   const online = () => { if (status !== 'online') throw fail(409, "You're not connected to a team right now"); };
 
   app.get('/api/team', h(async (req) => { hook(); return state(local(req)); }));
-  app.get('/api/team/chat', h(async () => ({ messages: chat })));
 
   app.post('/api/team/host', h(async (req) => {
     localOnly(req);
@@ -454,8 +442,8 @@ export function registerTeam(app: Express, h: Wrap, broadcast: (msg: ServerMsg) 
     localOnly(req);
     await stop();
     save({ relay: undefined, code: undefined, host: undefined, port: undefined });
-    members.clear(); chat = [];
-    try { writeJson(FILE, {}); } catch { /* fine */ }
+    members.clear();
+    try { const { key: _key, members: _members, ...rest } = saved(); writeJson(FILE, rest); } catch { /* fine */ }
     changed();
     return state(true);
   }));
@@ -473,13 +461,6 @@ export function registerTeam(app: Express, h: Wrap, broadcast: (msg: ServerMsg) 
     return state(true);
   }));
 
-  app.post('/api/team/chat', h(async (req) => {
-    online();
-    const body = text(req.body?.text, LIMITS.chat);
-    if (!body) throw fail(400, 'Type a message first');
-    send({ t: 'chat', text: body });
-    return { ok: true };
-  }));
   app.post('/api/team/emote', h(async () => { online(); send({ t: 'emote', kind: 'wave' }); return { ok: true }; }));
   app.post('/api/team/ping', h(async (req) => {
     online();

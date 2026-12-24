@@ -1,3 +1,4 @@
+import { DEMO } from '../demo.ts';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Layout, Lot, RepoSite } from './layout.ts';
@@ -123,6 +124,8 @@ export function loadLogo(name: string, hasLogo: boolean): Promise<HTMLImageEleme
       const img = new Image();
       img.onload = () => resolve(img.naturalWidth > 0 ? img : null);
       img.onerror = () => resolve(null);
+      // The web demo's city does not wait for a sign that never answers: it gets its initials instead.
+      if (DEMO) setTimeout(() => resolve(null), 8000);
       img.src = api.logoUrl(name);
     });
     logoCache.set(name, pr);

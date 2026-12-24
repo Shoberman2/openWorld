@@ -1,6 +1,5 @@
 import * as THREE from 'three';
-import type { AgentInfo, BoardDecision, Repo, Worker } from '../../shared/types.ts';
-import { keymap } from './keymap.ts';
+import type { BoardDecision, Repo, Worker } from '../../shared/types.ts';
 
 // Canvas-drawn textures for the office interior: screens, signs, logo wall, floors, skyline.
 
@@ -212,37 +211,6 @@ export function drawWorkerMonitor(c: HTMLCanvasElement, w: Worker) {
   }
 }
 
-export function drawAgentMonitor(c: HTMLCanvasElement, a: AgentInfo, diff: string, recent: string[]) {
-  const g = c.getContext('2d')!;
-  const W = c.width, H = c.height;
-  screenFrame(g, W, H);
-  const col = a.status === 'running' ? '#3ddc97' : a.status === 'error' ? '#ff5d6c' : a.status === 'preparing' ? '#ffcc33' : '#8b949e';
-  g.fillStyle = col;
-  g.font = `700 16px ${FONT}`;
-  g.fillText(`● ${a.status.toUpperCase()}`, W - 150, 29);
-  g.fillStyle = '#8b949e';
-  g.font = `600 17px ${MONO}`;
-  g.fillText(a.branch || 'claude-code', 90, 29);
-  g.fillStyle = '#e6edf3';
-  g.font = `700 26px ${FONT}`;
-  let y = wrapText(g, a.task, 20, 80, W - 40, 32, 2);
-  g.fillStyle = '#4fd1ff';
-  g.font = `600 18px ${MONO}`;
-  y = wrapText(g, `› ${a.lastAction || 'Thinking…'}`, 20, y + 4, W - 40, 24, 1);
-  const lines = diff ? diff.split('\n').filter((l) => !l.startsWith('index ') && !l.startsWith('diff --git')).slice(-18) : recent.slice(-10);
-  g.font = `14px ${MONO}`;
-  y += 6;
-  for (const l of lines) {
-    if (y > H - 10) break;
-    const add = l.startsWith('+') && !l.startsWith('+++');
-    const del = l.startsWith('-') && !l.startsWith('---');
-    if (add || del) { g.fillStyle = add ? 'rgba(63,185,80,0.22)' : 'rgba(248,81,73,0.2)'; g.fillRect(14, y - 13, W - 28, 18); }
-    g.fillStyle = add ? '#7ee787' : del ? '#ffa198' : l.startsWith('@@') ? '#58a6ff' : '#9da7b3';
-    g.fillText(l.slice(0, 70), 20, y);
-    y += 19;
-  }
-}
-
 export function drawIdleMonitor(c: HTMLCanvasElement, seed: number, label = 'Available desk') {
   const g = c.getContext('2d')!;
   const W = c.width, H = c.height;
@@ -259,7 +227,7 @@ export function drawIdleMonitor(c: HTMLCanvasElement, seed: number, label = 'Ava
   g.textAlign = 'left';
 }
 
-export function drawFeed(c: HTMLCanvasElement, title: string, lines: { who: string; text: string; color: string }[]) {
+export function drawFeed(c: HTMLCanvasElement, title: string, lines: { who: string; text: string; color: string }[], empty: string) {
   const g = c.getContext('2d')!;
   const W = c.width, H = c.height;
   g.fillStyle = '#070b12';
@@ -276,7 +244,7 @@ export function drawFeed(c: HTMLCanvasElement, title: string, lines: { who: stri
   g.font = `20px ${MONO}`;
   if (!lines.length) {
     g.fillStyle = '#6e7681';
-    g.fillText('No agents running yet. Use the kiosk to hire one.', 30, y);
+    g.fillText(empty, 30, y);
     return;
   }
   for (const l of lines.slice(-14)) {
@@ -289,9 +257,13 @@ export function drawFeed(c: HTMLCanvasElement, title: string, lines: { who: stri
   }
 }
 
+/** The day a decision was made, as far as its record says. */
+export const decidedOn = (d: BoardDecision) => (d.createdAt ? new Date(d.createdAt).toLocaleDateString() : 'Date not recorded');
+
 function fitStr(g: CanvasRenderingContext2D, s: string, maxW: number) { return fit(g, s.replace(/\s+/g, ' '), maxW); }
 
-export function drawDecisions(c: HTMLCanvasElement, decisions: BoardDecision[]) {
+/** What the board decided, and when. `hidden`: it may not be shown now, and the wall says so. */
+export function drawDecisions(c: HTMLCanvasElement, decisions: BoardDecision[], hidden = false) {
   const g = c.getContext('2d')!;
   const W = c.width, H = c.height;
   g.fillStyle = '#0a0d14';
@@ -303,17 +275,17 @@ export function drawDecisions(c: HTMLCanvasElement, decisions: BoardDecision[]) 
   if (!decisions.length) {
     g.fillStyle = '#8b949e';
     g.font = `500 24px ${FONT}`;
-    g.fillText(`No decisions yet — stand at the head of the table and press ${keymap.label('interact')}.`, 30, y);
+    g.fillText(hidden ? 'Hidden while private projects are hidden.' : 'No decisions were saved for this project.', 30, y);
     return;
   }
   for (const d of [...decisions].reverse().slice(0, 5)) {
     if (y > H - 40) break;
-    g.fillStyle = '#e6edf3';
-    g.font = `700 24px ${FONT}`;
-    y = wrapText(g, `“${d.question}”`, 30, y, W - 60, 30, 1);
     g.fillStyle = '#9aa6b8';
     g.font = `500 19px ${FONT}`;
-    y = wrapText(g, d.resolution, 30, y, W - 60, 25, 2) + 18;
+    y = wrapText(g, decidedOn(d), 30, y, W - 60, 25, 1);
+    g.fillStyle = '#e6edf3';
+    g.font = `600 22px ${FONT}`;
+    y = wrapText(g, d.resolution, 30, y, W - 60, 28, 2) + 18;
   }
 }
 
