@@ -57,13 +57,14 @@ const h = (fn: Handler) => (req: Request, res: Response, next: NextFunction) => 
 // ---------- account ----------
 
 // agentsReady (there is an AI app on this computer) is checked again each time; the GitHub part is cached.
-app.get('/api/me', h(async () => ({
+app.get('/api/me', h(async (req) => ({
   ...(await getMe()),
   agentsReady: (await providerStatuses()).some((p) => p.installed),
   hidePrivate: hidingPrivate(),
   hidePrivateFromEnv: process.env.OPENWORLD_PUBLIC_ONLY === '1',
   showcase: showcaseToggle(),
   githubLogin: !!githubClientId(),
+  canConnect: loopback(req.socket.remoteAddress),
 })));
 
 // Hide private repos (for streaming and recording): only from this computer, like keys.

@@ -41,17 +41,19 @@ globalThis.fetch = async (url, init) => {
   const config = () => JSON.parse(readFileSync(join(home, 'config.json'), 'utf8'));
   const cookie = `ow_key=${readFileSync(join(home, 'certs', 'access-key'), 'utf8').trim()}`;
   /** As a paired headset: over the network, with the access key it was given. */
-  const headset = (method: string, path: string, body?: unknown) => new Promise<{ status: number; error?: string }>((ok, no) => {
+  const headset = (method: string, path: string, body?: unknown) => new Promise<{ status: number; error?: string; canConnect?: boolean }>((ok, no) => {
     const req = request({ host: lan, port: httpsPort, path, method, rejectUnauthorized: false, headers: { cookie, 'content-type': 'application/json', origin: `https://${lan}:${httpsPort}` } }, (res) => {
       let text = '';
       res.on('data', (d) => { text += d; });
-      res.on('end', () => ok({ status: res.statusCode!, error: text && JSON.parse(text).error }));
+      res.on('end', () => ok({ status: res.statusCode!, ...(text ? JSON.parse(text) : {}) }));
     });
     req.once('error', no);
     req.end(body === undefined ? undefined : JSON.stringify(body));
   });
 
-  assert.equal((await headset('GET', '/api/me')).status, 200, 'a paired headset is let in');
+  const me = await headset('GET', '/api/me');
+  assert.deepEqual([me.status, me.canConnect], [200, false], 'a paired headset is let in, and the page there does not offer to connect GitHub');
+  assert.equal((await (await fetch(`http://127.0.0.1:${port}/api/me`)).json() as { canConnect: boolean }).canConnect, true);
   const before = existsSync(asked) ? readFileSync(asked, 'utf8') : '';
   // Refused before the token is looked at, or sent anywhere.
   for (const body of [{ token: 'ghp_hunter2' }, {}]) assert.deepEqual(await headset('POST', '/api/token', body), { status: 403, error: 'Connect GitHub on the computer running OpenWorld' });

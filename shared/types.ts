@@ -67,6 +67,8 @@ export interface Me {
   demo?: boolean;
   /** "Sign in with GitHub" (device flow) is set up in this copy. */
   githubLogin?: boolean;
+  /** False on a headset or another device: GitHub is connected on the computer running OpenWorld. */
+  canConnect?: boolean;
   /** Settings: also show famous open-source projects next to your own (without GitHub they always show). */
   showcase?: boolean;
 }
