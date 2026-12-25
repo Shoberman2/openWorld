@@ -67,6 +67,8 @@ export interface Me {
   demo?: boolean;
   /** "Sign in with GitHub" (device flow) is set up in this copy. */
   githubLogin?: boolean;
+  /** False on a headset or another device: GitHub is connected on the computer running OpenWorld. */
+  canConnect?: boolean;
   /** Settings: also show famous open-source projects next to your own (without GitHub they always show). */
   showcase?: boolean;
 }
@@ -212,7 +214,7 @@ export interface Briefing {
 
 // ---------- REST summary ----------
 // GET  /api/me                      -> Me
-// POST /api/token {token}           -> Me             (save a GitHub token when gh is not available)
+// POST /api/token {token}           -> Me             (save a GitHub token when gh is not available; loopback only)
 // GET  /api/repos                   -> Repo[]
 // GET  /api/repos/:name             -> RepoDetail
 // GET  /api/repos/:name/logo        -> image bytes (404 if none)

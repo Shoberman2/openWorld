@@ -57,13 +57,14 @@ const h = (fn: Handler) => (req: Request, res: Response, next: NextFunction) => 
 // ---------- account ----------
 
 // agentsReady (there is an AI app on this computer) is checked again each time; the GitHub part is cached.
-app.get('/api/me', h(async () => ({
+app.get('/api/me', h(async (req) => ({
   ...(await getMe()),
   agentsReady: (await providerStatuses()).some((p) => p.installed),
   hidePrivate: hidingPrivate(),
   hidePrivateFromEnv: process.env.OPENWORLD_PUBLIC_ONLY === '1',
   showcase: showcaseToggle(),
   githubLogin: !!githubClientId(),
+  canConnect: loopback(req.socket.remoteAddress),
 })));
 
 // Hide private repos (for streaming and recording): only from this computer, like keys.
@@ -77,7 +78,9 @@ app.post('/api/settings/hide-private', h(async (req, res) => {
   return { hidePrivate: hidingPrivate() };
 }));
 
+// A token is the account every page here then uses: only from this computer, like signing in.
 app.post('/api/token', h(async (req, res) => {
+  if (!loopback(req.socket.remoteAddress)) return res.status(403).json({ error: 'Connect GitHub on the computer running OpenWorld' });
   const token = String(req.body?.token || '').trim();
   if (!token) return res.status(400).json({ error: 'token is required' });
   const me = await validateToken(token);

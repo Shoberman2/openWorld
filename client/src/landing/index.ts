@@ -360,7 +360,7 @@ export function installLanding(opts: { onStart: (where: CityId | GeoPlace) => vo
     } else {
       status.innerHTML = '<span class="dot bad"></span>Not connected';
       $('lp-repos').innerHTML = 'Connect GitHub: run <code>gh auth login</code> in a terminal, or paste a token.';
-      form.classList.remove('hidden');
+      form.classList.toggle('hidden', me.canConnect === false);
     }
     // New here: a two-step card until GitHub is connected and there is an AI app on this computer.
     const setup = $('lp-setup');
@@ -378,8 +378,9 @@ export function installLanding(opts: { onStart: (where: CityId | GeoPlace) => vo
     }).catch(() => { /* an older server: the hero is fine without it */ });
     // Sign in with GitHub (device flow), where this copy has it set up.
     const login = $('gh-login'), loginBtn = $('gh-login-btn') as HTMLButtonElement, loginCode = $('gh-login-code');
-    login.classList.toggle('hidden', !!me.connected || !me.githubLogin);
-    if (!me.connected && me.githubLogin) $('lp-setup-gh').querySelector('small')!.innerHTML = 'Sign in above, run <code>gh auth login</code>, or paste a token.';
+    login.classList.toggle('hidden', !!me.connected || !me.githubLogin || me.canConnect === false);
+    if (me.canConnect === false) $('lp-setup-gh').querySelector('small')!.textContent = 'Do this on the computer running OpenWorld.';
+    else if (!me.connected && me.githubLogin) $('lp-setup-gh').querySelector('small')!.innerHTML = 'Sign in above, run <code>gh auth login</code>, or paste a token.';
     loginBtn.onclick = async () => {
       loginBtn.disabled = true;
       loginBtn.textContent = 'Waiting for GitHub';
