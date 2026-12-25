@@ -212,7 +212,7 @@ export interface Briefing {
 
 // ---------- REST summary ----------
 // GET  /api/me                      -> Me
-// POST /api/token {token}           -> Me             (save a GitHub token when gh is not available)
+// POST /api/token {token}           -> Me             (save a GitHub token when gh is not available; loopback only)
 // GET  /api/repos                   -> Repo[]
 // GET  /api/repos/:name             -> RepoDetail
 // GET  /api/repos/:name/logo        -> image bytes (404 if none)

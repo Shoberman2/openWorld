@@ -77,7 +77,9 @@ app.post('/api/settings/hide-private', h(async (req, res) => {
   return { hidePrivate: hidingPrivate() };
 }));
 
+// A token is the account every page here then uses: only from this computer, like signing in.
 app.post('/api/token', h(async (req, res) => {
+  if (!loopback(req.socket.remoteAddress)) return res.status(403).json({ error: 'Connect GitHub on the computer running OpenWorld' });
   const token = String(req.body?.token || '').trim();
   if (!token) return res.status(400).json({ error: 'token is required' });
   const me = await validateToken(token);
