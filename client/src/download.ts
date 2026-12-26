@@ -1,10 +1,12 @@
 // Keep the direct links on a published build even while the next version is being packaged.
-import { QUICK_START, REPO_URL, WINDOWS_RELEASE } from './demo.ts';
+import { countDemo, QUICK_START, REPO_URL, WINDOWS_RELEASE } from './demo.ts';
 
 export const RELEASE = '1.0.18';
 export const installer = (arch: 'arm64' | 'x64') =>
   `${REPO_URL}/releases/download/v${RELEASE}/OpenWorld-${RELEASE}-mac-${arch}.dmg`;
 export const windowsInstaller = `${REPO_URL}/releases/download/windows-v${WINDOWS_RELEASE}/OpenWorld-${WINDOWS_RELEASE}-windows-x64-setup.exe`;
+/** What the web demo counts a pressed link as. The other links lead to the source, its ZIPs and the releases page. */
+const INSTALLERS = { [installer('arm64')]: 'mac-arm64', [installer('x64')]: 'mac-x64', [windowsInstaller]: 'windows' } as const;
 export const sourceZip = `${REPO_URL}/archive/refs/tags/v${RELEASE}.zip`;
 
 /** Shared by the public landing page, the sample activity and demo Settings. */
@@ -33,6 +35,8 @@ export function showDownloads() {
     </div>`;
   sheet.addEventListener('close', () => sheet.remove(), { once: true });
   sheet.addEventListener('click', (event) => {
+    const link = (event.target as HTMLElement).closest('a');
+    if (link) countDemo('demo_get', { what: INSTALLERS[link.href] ?? 'source' });
     if (event.target !== sheet) return;
     const r = sheet.getBoundingClientRect();
     if (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom) sheet.close();

@@ -344,7 +344,7 @@ export function installWork(h: WorkHooks): WorkPanel {
     }
     foot.append(plan, acts(h.residents ? button('Residents', () => h.residents!()) : null, button('Projects', () => { page.quiet(); go('projects'); }), button('Setup', () => begin()), button('Settings', () => h.settings()), speak), heard);
   }
-  // The web demo: which way out was taken (the download, or the code). The demo's server keeps no events today.
+  // The web demo: which way out was taken (the download, or the code). The demo's server keeps no events: what is counted is the link pressed in the sheet (download.ts).
   root.addEventListener('click', (e) => { const got = (e.target as HTMLElement).closest<HTMLElement>('[data-get]'); if (DEMO && got) track('demo_get', { what: got.dataset.get }); });
 
   function draw(again = false) {

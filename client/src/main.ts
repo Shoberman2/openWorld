@@ -70,7 +70,7 @@ import { installWork, type WorkPanel } from './work/panel.ts';
 import type { WorkItem } from './work/items.ts';
 import { cityWork } from './work/cityWork.ts';
 import { SavedRuns } from './work/savedRuns.ts';
-import { demoFeed, SAMPLES, sampleOf } from './work/demoFeed.ts';
+import { countFollow, demoFeed, SAMPLES, sampleOf } from './work/demoFeed.ts';
 import { projects } from './work/projects.ts';
 import { knowRepos } from './work/publicRepos.ts';
 import { closedStep } from '../../shared/steps.ts';
@@ -988,6 +988,8 @@ export async function start(where: CityId | GeoPlace) {
 
   /** Watch an agent go about its day: the map rides along with it. */
   async function followWork(item: WorkItem) {
+    // The map counts whom it follows. Where it cannot go along you are taken to their building, and that counts too.
+    countFollow(item.id);
     const sample = DEMO ? sampleOf(item.id) : null;
     if (sample) {
       track('demo_sample', { id: sample.id });

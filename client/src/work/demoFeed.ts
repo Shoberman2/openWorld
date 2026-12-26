@@ -2,6 +2,7 @@
 // agents in sample projects go to work, take their steps and go home, on this clock, through the same code that shows
 // the real ones in the app. Every place that lists them says they are samples.
 import type { SshcodeActivity, SshcodeRun } from '../../../shared/types.ts';
+import { countDemo } from '../demo.ts';
 
 /** `works`: seconds at work, then as long again at home. `from`: when it first sets out (null: not before you follow it). */
 interface Sample { id: string; project: string; provider: string; model: string; steps: string[]; works: number; from: number | null; asks?: boolean }
@@ -50,3 +51,15 @@ export class DemoFeed {
 export const demoFeed = new DemoFeed(Date.now() / 1000);
 /** The sample an agent of the demo's city stands for. */
 export const sampleOf = (agent: string) => SAMPLES.find((s) => `sshcode:${s.id}` === agent) ?? null;
+/** The samples that somebody followed in this visit. */
+const followed = new Set<string>();
+/**
+ * Somebody chose an agent to follow. The web demo counts that once for each sample in a visit: one followed agent is one
+ * count, however often and in whichever way it was picked. (An agent of your own is no sample, and is not counted.)
+ */
+export function countFollow(agent: string) {
+  const sample = sampleOf(agent);
+  if (!sample || followed.has(sample.id)) return;
+  followed.add(sample.id);
+  countDemo('demo_sample', { id: sample.id });
+}
