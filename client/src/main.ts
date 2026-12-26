@@ -5,7 +5,7 @@ import { closeNotes, notify, setTabTitle } from './background.ts';
 import * as THREE from 'three';
 import type { AgentInfo, CityId, GeoPlace, Repo, SshcodeActivity, SshcodeRun } from '../../shared/types.ts';
 import { api, connectLive, track } from './api.ts';
-import { countDemo, DEMO } from './demo.ts';
+import { DEMO } from './demo.ts';
 import { Engine, DayNight, quality } from './engine.ts';
 import { WHOLE } from './wholeFrames.ts';
 import { makeCityView } from './rooms/cityView.ts';
@@ -70,7 +70,7 @@ import { installWork, type WorkPanel } from './work/panel.ts';
 import type { WorkItem } from './work/items.ts';
 import { cityWork } from './work/cityWork.ts';
 import { SavedRuns } from './work/savedRuns.ts';
-import { demoFeed, SAMPLES, sampleOf } from './work/demoFeed.ts';
+import { countFollow, demoFeed, SAMPLES, sampleOf } from './work/demoFeed.ts';
 import { projects } from './work/projects.ts';
 import { knowRepos } from './work/publicRepos.ts';
 import { closedStep } from '../../shared/steps.ts';
@@ -255,12 +255,8 @@ export async function start(where: CityId | GeoPlace) {
       return { title: street || area.place || place.title, sub: [street ? area.place : '', area.sub].filter(Boolean).join(', ') || place.title };
     },
     dropIn: (spot) => { void dropIn(spot); },
-    // An agent, or its speech bubble: the map follows it, and what it is working on opens beside that.
-    picked: (id) => {
-      const sample = DEMO ? sampleOf(id) : null;
-      if (sample) countDemo('demo_sample', { id: sample.id });
-      openAgent(id);
-    },
+    // An agent, or its speech bubble: what it is working on opens beside the map.
+    picked: (id) => openAgent(id),
     acts: (spot) => (spot.site ? buildingActs(spot.site) : []),
   }, !!residents) : null;
   // Activity shows the people picked on the map: the residents panel waits until asked for (Residents, in there).
@@ -992,10 +988,11 @@ export async function start(where: CityId | GeoPlace) {
 
   /** Watch an agent go about its day: the map rides along with it. */
   async function followWork(item: WorkItem) {
+    // The map counts whom it follows. Where it cannot go along you are taken to their building, and that counts too.
+    countFollow(item.id);
     const sample = DEMO ? sampleOf(item.id) : null;
     if (sample) {
       track('demo_sample', { id: sample.id });
-      countDemo('demo_sample', { id: sample.id });
       if (demoFeed.start(sample.id, Date.now() / 1000)) await refreshSshcode();
     }
     if (overlook && !overlook.active) await toggleCityView();

@@ -7,6 +7,7 @@ import type { Site } from '../place.ts';
 import type { MeetupKind, ResidentInfo } from './residents.ts';
 import type { CityTimeline } from './timeline.ts';
 import { prefs, onPrefs } from '../prefs.ts';
+import { countFollow } from '../work/demoFeed.ts';
 import './overlook.css';
 import './bubbles.css';
 
@@ -436,6 +437,7 @@ export class CityOverlook {
         this.playing = false;
         this.rewindAt = event.at;
         this.selected = event.residentId;
+        countFollow(event.residentId);
         this.zoom = 76;
       });
       return button;
@@ -568,8 +570,9 @@ export class CityOverlook {
     return !!r && this.rewindAt === null && !r.indoors && r.phase !== 'Sleeping' && r.phase !== 'At work' && r.phase !== 'Waiting for input';
   }
 
-  /** Pick an agent to watch: down beside them when they are out on the street, over their building when they are inside. */
-  private follow(id: string) {
+  /** Pick an agent to watch: down beside them when they are out on the street, over their building when they are inside. (`tour`: nobody picked them, the camera goes there by itself.) */
+  private follow(id: string, tour = false) {
+    if (!tour) countFollow(id);
     this.selected = id;
     this.tourPick = null;
     const out = this.outdoors(this.roster.find((r) => r.id === id));
@@ -610,7 +613,7 @@ export class CityOverlook {
     if (!out.length) { this.tourLeft = 2; return; }
     const next = out[this.tourNext++ % out.length];
     this.tourFrom.copy(this.goal);
-    this.follow(next.id);
+    this.follow(next.id, true);
     this.tourPick = next.id;
     this.rate = 1.3;
     this.tourLeft = TOUR_VISIT;
