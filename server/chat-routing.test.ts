@@ -140,7 +140,7 @@ test('a home folder of an earlier version is shown and left alone', { timeout: 1
   });
 
   await ctx.test('marking a project finished or reopening it changes that label and nothing else', async () => {
-    const was = before.get('chat/projects.json')!, [shop] = JSON.parse(was), runs = async () => (await ask('GET', '/api/agents')).text.replace(/"openAt":"[^"]+"/g, ''), agents = await runs(), called = () => (existsSync(calls) ? readFileSync(calls, 'utf8').split('\n').filter((l) => !/--version|^fetch /.test(l)).join('\n') : ''), quiet = called();
+    const was = before.get(join('chat', 'projects.json'))!, [shop] = JSON.parse(was), runs = async () => (await ask('GET', '/api/agents')).text.replace(/"openAt":"[^"]+"/g, ''), agents = await runs(), called = () => (existsSync(calls) ? readFileSync(calls, 'utf8').split('\n').filter((l) => !/--version|^fetch /.test(l)).join('\n') : ''), quiet = called();
     const open = await ask('PATCH', '/api/local/projects/shop', { finished: false });
     assert.deepEqual([open.status, Object.keys(open.json()).sort(), open.json().finishedAt], [200, ['dir', 'id', 'missing', 'name'], undefined]);
     const { finishedAt, ...rest } = shop;
@@ -152,7 +152,7 @@ test('a home folder of an earlier version is shown and left alone', { timeout: 1
     assert.deepEqual([await runs(), called()], [agents, quiet]);
     const now = readFileSync(join(home, 'chat', 'projects.json'), 'utf8');
     assert.deepEqual(JSON.parse(now), [{ ...rest, finishedAt: done.json().finishedAt }]);
-    before.set('chat/projects.json', now);
+    before.set(join('chat', 'projects.json'), now);
     same('after both labels');
   });
 
