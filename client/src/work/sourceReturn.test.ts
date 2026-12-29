@@ -1,17 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { SshcodeRun } from '../../../shared/types.ts';
+import type { LocalIdeRun } from '../../../shared/types.ts';
 import type { Source } from '../../../shared/work.ts';
 import { SourceReturn, judge, type FreshFeed } from './sourceReturn.ts';
 
 const A = '8a02819a-4187-49d2-bd92-b18cdad839c7', B = '09852d70-9b77-4c38-b446-be37cad856e8';
-const run = (over: Partial<SshcodeRun>): SshcodeRun => ({ id: 'r', residentId: 'w', projectId: 'p1', title: '', provider: 'Codex', model: null, status: 'running', finishedAt: null, ...over });
-const thread = run({ threadId: A, href: `sshcode://threads/sample0001/${A}` }), claude = run({ sessionId: `claude:${A}`, provider: 'Claude Code' }), codex = run({ sessionId: `codex:${A}`, provider: 'Codex desktop' });
-const feed = (...active: SshcodeRun[]): FreshFeed => ({ activity: { projects: [], active, recent: [], inbox: [] }, unsure: [] });
+const run = (over: Partial<LocalIdeRun>): LocalIdeRun => ({ id: 'r', residentId: 'w', projectId: 'p1', title: '', provider: 'Codex', model: null, status: 'running', finishedAt: null, ...over });
+const thread = run({ threadId: A, href: `localide://threads/sample0001/${A}` }), claude = run({ sessionId: `claude:${A}`, provider: 'Claude Code' }), codex = run({ sessionId: `codex:${A}`, provider: 'Codex desktop' }), t3 = run({ sessionId: `t3code:${A}`, href: `t3code://threads/sample0001/${A}` });
+const feed = (...active: LocalIdeRun[]): FreshFeed => ({ activity: { projects: [], active, recent: [], inbox: [] }, unsure: [] });
 const later = <T>() => { let give!: (v: T) => void, fail!: (e: Error) => void; const promise = new Promise<T>((yes, no) => { give = yes; fail = no; }); return { promise, give, fail }; };
 
 test('a session still there is used by its own way back, also after another turn', async () => {
-  for (const shown of [thread, claude, codex]) {
+  for (const shown of [thread, claude, codex, t3]) {
     const used: Source[] = [], back = new SourceReturn(async () => feed({ ...shown, id: 'next turn', status: 'waiting', doing: 'Reading x' }));
     assert.equal(await back.run(shown, '1', () => true, (s) => { used.push(s); }), 'done');
     assert.equal(used.length, 1);
@@ -20,17 +20,21 @@ test('a session still there is used by its own way back, also after another turn
 });
 
 test('hidden, closed, unread or no longer the same: nothing is used', async () => {
-  const cases: [string, SshcodeRun, () => Promise<FreshFeed>][] = [
+  const cases: [string, LocalIdeRun, () => Promise<FreshFeed>][] = [
     ['gone', claude, async () => ({ activity: null, unsure: [] })],
     ['gone', claude, async () => feed(codex, thread)],
     ['failed', claude, async () => { throw new Error('down'); }],
     ['failed', claude, async () => ({ ...feed(claude), unsure: ['claude'] })],
     ['failed', claude, async () => ({ activity: null, unsure: ['claude'] })],
-    ['changed', thread, async () => feed({ ...thread, href: `sshcode://threads/sample0002/${A}` })],
-    ['changed', thread, async () => feed({ ...thread, href: `sshcode://threads/sample0001/${B}` })],
+    ['changed', thread, async () => feed({ ...thread, href: `localide://threads/sample0002/${A}` })],
+    ['changed', thread, async () => feed({ ...thread, href: `localide://threads/sample0001/${B}` })],
     ['changed', thread, async () => feed({ ...thread, provider: 'Claude Code' })],
     ['changed', thread, async () => feed({ ...thread, projectId: 'p2' })],
     ['changed', codex, async () => feed({ ...codex, provider: 'Codex' })],
+    // The same id in Local IDE is not this thread of T3 Code.
+    ['gone', t3, async () => feed(thread)],
+    ['failed', t3, async () => ({ ...feed(t3), unsure: ['t3code'] })],
+    ['changed', t3, async () => feed({ ...t3, href: `t3code://threads/sample0002/${A}` })],
   ];
   for (const [why, shown, read] of cases) assert.equal(await new SourceReturn(read).run(shown, '1', () => true, () => assert.fail(why)), why);
   // An app that did not answer says nothing about the others.
@@ -87,8 +91,8 @@ test('no answer in time is a failure, a late one does nothing, and it can be tri
 
 test('an answer that a newer read has overtaken is not used', async () => {
   // Asked first, answered last: it still has the session as it was drawn.
-  for (const over of [{ provider: 'Claude Code' }, { projectId: 'p2' }, { href: `sshcode://threads/sample0002/${A}` }]) {
-    let newest: SshcodeRun | undefined = thread;
+  for (const over of [{ provider: 'Claude Code' }, { projectId: 'p2' }, { href: `localide://threads/sample0002/${A}` }]) {
+    let newest: LocalIdeRun | undefined = thread;
     const answer = later<FreshFeed>(), back = new SourceReturn(() => answer.promise);
     const click = back.run(thread, '1', () => true, () => assert.fail('used'), () => newest);
     newest = { ...thread, ...over };
@@ -104,10 +108,16 @@ test('an answer that a newer read has overtaken is not used', async () => {
 
 test('a double click is one click on one thing: another thing does not wait for it', async () => {
   const used: string[] = [], back = new SourceReturn(async (shown) => feed(shown), () => 0);
-  const go = (run: SshcodeRun, what: string) => back.run(run, what, () => true, () => { used.push(what); });
+  const go = (run: LocalIdeRun, what: string) => back.run(run, what, () => true, () => { used.push(what); });
   assert.deepEqual(await Promise.all([go(thread, 'open'), go(thread, 'open'), go(codex, 'open codex'), go(thread, 'copy')]), ['done', null, 'done', 'done']);
   assert.equal(await go(thread, 'open'), null);
   assert.deepEqual(used.sort(), ['copy', 'open', 'open codex']);
+});
+
+test('a thread of Local IDE is not gone to while Local IDE itself could not be read', () => {
+  assert.deepEqual(judge(thread, { ...feed(thread), unsure: ['localide'] }), { ok: false, why: 'failed' });
+  assert.equal(judge(thread, { ...feed(thread), unsure: ['grok'] }).ok, true);
+  assert.equal(judge(claude, { ...feed(claude), unsure: ['localide'] }).ok, true);
 });
 
 test('one session that could not be read says nothing about the others of its app', () => {

@@ -34,13 +34,14 @@ export function openPanel(opts: { title: string; subtitle?: string; avatar?: str
   const root = document.getElementById('panel-root')!;
   const el = document.createElement('div');
   el.className = `panel${opts.wide ? ' wide' : ''}`;
+  // A mark only where it says whose this is: a project's letter, a face.
   const avatar = opts.avatarImg
     ? `<div class="avatar" style="background:#fff center/cover no-repeat url('${opts.avatarImg}')"></div>`
-    : `<div class="avatar" style="background:${opts.color ?? 'var(--accent)'}">${esc(opts.avatar ?? opts.title.slice(0, 1))}</div>`;
+    : opts.avatar ? `<div class="avatar" style="background:${opts.color ?? 'var(--accent)'}">${esc(opts.avatar)}</div>` : '';
   el.innerHTML = `
     <div class="panel-header">${avatar}
       <div><h3>${esc(opts.title)}</h3>${opts.subtitle ? `<p>${opts.subtitle}</p>` : ''}</div>
-      <button class="close" title="Close (Esc)">✕</button>
+      <button class="close" type="button" title="Close (Esc)" aria-label="Close"></button>
     </div>
     <div class="panel-body"></div>
     <div class="panel-footer"></div>`;

@@ -1,26 +1,46 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { AgentInfo, SshcodeActivity, SshcodeRun } from '../../../shared/types.ts';
+import type { AgentInfo, LocalIdeActivity, LocalIdeRun } from '../../../shared/types.ts';
 import { DemoFeed, SAMPLES, sampleOf } from './demoFeed.ts';
-import { allWork, mark, notTakenUp, savedIdentity, stillWaiting, summary, workItems } from './items.ts';
+import { allWork, mark, notTakenUp, savedIdentity, stillWaiting, summary, twin, workItems } from './items.ts';
 import { SavedRuns } from './savedRuns.ts';
 
 const [A, B] = ['8a02819a-4187-49d2-bd92-b18cdad839c7', '09852d70-9b77-4c38-b446-be37cad856e8'];
-const run = (id: string, over: Partial<SshcodeRun> = {}): SshcodeRun => ({ id, residentId: `who-${id}`, projectId: 'p1', title: 'Fix the hidden thing', provider: 'codex', model: null, status: 'running', startedAt: '2026-12-22T10:00:00Z', finishedAt: null, ...over });
-const thread = (id: string, threadId: string, over: Partial<SshcodeRun> = {}) => run(id, { threadId, href: `sshcode://threads/sample0001/${threadId}`, ...over });
-const feed = (active: SshcodeRun[], recent: SshcodeRun[] = []): SshcodeActivity => ({ projects: [{ id: 'p1', name: 'Shop' }, { id: 'p2', name: 'Shopify' }], active, recent, inbox: [] });
-const place = (r: SshcodeRun) => ({ p1: 'Shop', p2: 'Shopify' })[r.projectId];
+const run = (id: string, over: Partial<LocalIdeRun> = {}): LocalIdeRun => ({ id, residentId: `who-${id}`, projectId: 'p1', title: 'Fix the hidden thing', provider: 'codex', model: null, status: 'running', startedAt: '2026-12-22T10:00:00Z', finishedAt: null, ...over });
+const thread = (id: string, threadId: string, over: Partial<LocalIdeRun> = {}) => run(id, { threadId, href: `localide://threads/sample0001/${threadId}`, ...over });
+const feed = (active: LocalIdeRun[], recent: LocalIdeRun[] = []): LocalIdeActivity => ({ projects: [{ id: 'p1', name: 'Shop' }, { id: 'p2', name: 'Shopify' }], active, recent, inbox: [] });
+const place = (r: LocalIdeRun) => ({ p1: 'Shop', p2: 'Shopify' })[r.projectId];
 
 test('two threads with one title stay two, each with its own link', () => {
   const items = workItems(feed([thread('1', A), thread('2', B)]), [], place);
   assert.deepEqual(items.map((x) => x.source.open?.href.split('/').at(-1)).sort(), [B, A].sort());
   assert.deepEqual(items.map((x) => mark(x, items)).sort(), [A.slice(-4), B.slice(-4)].sort());
-  assert.doesNotMatch(JSON.stringify(items.map(({ run: _run, ...x }) => x)), /hidden/);
+  assert.deepEqual(items.map((x) => x.title), ['Fix the hidden thing', 'Fix the hidden thing']);
+});
+
+test('a title is enough on the list, unless another there has the same one', () => {
+  const alike = workItems(feed([thread('1', A), thread('2', B)]), [], place);
+  assert.deepEqual(alike.map((x) => twin(x, alike)).sort(), [A.slice(-4), B.slice(-4)].sort());
+  const apart = workItems(feed([thread('1', A), thread('2', B, { title: 'Fix another thing' })]), [], place);
+  assert.deepEqual(apart.map((x) => twin(x, apart)), ['', '']);
+  // Without a title its place on the list is the project's name, and two of one project look the same again.
+  const bare = workItems(feed([thread('1', A, { title: '' }), thread('2', B)]), [], place);
+  assert.deepEqual(bare.map((x) => twin(x, bare)), bare.map((x) => (x.title ? '' : A.slice(-4))));
+});
+
+test('one id in Local IDE and in T3 Code is two lines, each with the app that holds it', () => {
+  const items = workItems(feed([thread('1', A), run('2', { sessionId: `t3code:${A}`, href: `t3code://threads/sample0001/${A}` }), run('3', { sessionId: `antigravity:${B}`, provider: 'Antigravity IDE' })]), [], place);
+  assert.deepEqual(items.map((x) => [x.app, x.inside, x.source.open?.label]).sort(), [['Antigravity IDE', '', undefined], ['Codex', 'Local IDE', 'Open in Local IDE'], ['Codex', 'T3 Code', 'Open in T3 Code']]);
 });
 
 test('a session is listed once, as what it is doing now', () => {
   const items = workItems(feed([thread('2', A)], [thread('1', A, { status: 'completed', finishedAt: '2026-12-22T09:00:00Z' })]), [], place);
   assert.deepEqual(items.map((x) => [x.key, x.standing]), [[`thread ${A}`, 'work']]);
+});
+
+test('one that was cut off is not listed as finished', () => {
+  const items = workItems(feed([], [thread('1', A, { status: 'interrupted', finishedAt: '2026-12-22T09:00:00Z' }), thread('2', B, { status: 'completed', finishedAt: '2026-12-22T08:00:00Z' })]), [], place);
+  assert.deepEqual(items.map((x) => [x.standing, x.cut]), [['done', true], ['done', undefined]]);
 });
 
 test('a building shows its own work, and not that of one with a longer name', () => {
@@ -58,6 +78,18 @@ test('who needs you comes first, and only the latest finished work stays', () =>
   assert.equal(summary(items), '2 need you, 1 working');
 });
 
+test('work in line is on the list as that, after what is at work and before what is over, with its own way back', () => {
+  const at = (id: string, n: number, over: Partial<LocalIdeRun> = {}) => run(id, { sessionId: `t3code:${A.slice(0, -1)}${n}`, href: `t3code://threads/sample0001/${A.slice(0, -1)}${n}`, ...over });
+  const done = Array.from({ length: 30 }, (_, i) => run(`d${i}`, { sessionId: `claude:${i}`, status: i ? 'completed' : 'failed', finishedAt: `2026-12-22T11:00:${String(59 - i).padStart(2, '0')}Z` }));
+  const f = feed([at('1', 1, { status: 'queued', doing: 'Running the tests' }), at('2', 2), at('3', 3, { status: 'waiting' }), at('4', 4, { status: 'queued', href: null })], done), items = workItems(f, [], place);
+  assert.deepEqual(items.slice(0, 5).map((x) => x.standing), ['ask', 'work', 'queued', 'queued', 'error']);
+  assert.equal(items.length, 4 + 12);
+  assert.equal(summary(items), '1 needs you, 1 failed, 1 working, 2 queued'); assert.equal(summary(items.filter((x) => x.standing === 'queued')), '2 queued');
+  const [linked, plain] = ['1', '4'].map((n) => items.find((x) => x.run?.id === n)!);
+  assert.deepEqual([linked.step, linked.ended, linked.inside, linked.source.open?.label, linked.source.id], ['', false, 'T3 Code', 'Open in T3 Code', `${A.slice(0, -1)}1`]);
+  assert.deepEqual([plain.source.open, plain.source.id], [undefined, `${A.slice(0, -1)}4`]); assert.match(plain.source.where, /Open T3 Code and find the thread/);
+});
+
 test('a run Agent Lab left is told by its project, and is there once when it was taken up in its own app', () => {
   const saved: AgentInfo = { id: 'n1', repo: 'Shop', name: 'Agent Nova', status: 'needs_input', startedAt: '2026-12-22T07:00:00Z', endedAt: null, openAt: '2026-12-22T07:30:00.000Z', provider: 'claude', sessionId: A, folder: 'workspaces/Shop-agents/n1' };
   const [item] = workItems(feed([]), [saved], place);
@@ -73,8 +105,8 @@ test('a run Agent Lab left is told by its project, and is there once when it was
 
 test('a saved question is asked once: by its session while that is there, and by nobody once it was gone on with', () => {
   const saved: AgentInfo = { id: 'n1', repo: 'Shop', name: 'Agent Nova', status: 'needs_input', startedAt: '2026-12-22T07:00:00.000Z', endedAt: null, openAt: '2026-12-22T07:30:00.000Z', provider: 'codex', sessionId: A, folder: null };
-  const session = (over: Partial<SshcodeRun>) => run('1', { sessionId: `codex:${A}`, ...over }), ended = (at: string) => feed([], [session({ status: 'completed', finishedAt: at })]);
-  const seen = (f: SshcodeActivity) => [workItems(f, [saved], place).map((x) => [x.key, x.standing]), stillWaiting([saved], f).length];
+  const session = (over: Partial<LocalIdeRun>) => run('1', { sessionId: `codex:${A}`, ...over }), ended = (at: string) => feed([], [session({ status: 'completed', finishedAt: at })]);
+  const seen = (f: LocalIdeActivity) => [workItems(f, [saved], place).map((x) => [x.key, x.standing]), stillWaiting([saved], f).length];
   const key = `session codex:${A}`;
   // Not in the feed: the saved run itself.
   assert.deepEqual(seen(feed([])), [[['openworld:n1', 'ask']], 1]);
@@ -204,7 +236,7 @@ test('a session that ended before the saved runs came is asked about once, witho
 
 /** Saved runs whose answers are given by hand, and what the page knows of their sessions. */
 function reader(first: AgentInfo[]) {
-  const open: { ok(list: AgentInfo[]): void; no(): void }[] = [], o = { hidden: false, feed: null as SshcodeActivity | null, changed: 0 };
+  const open: { ok(list: AgentInfo[]): void; no(): void }[] = [], o = { hidden: false, feed: null as LocalIdeActivity | null, changed: 0 };
   const runs = new SavedRuns(new Map(first.map((a) => [a.id, a])), { hidden: () => o.hidden, ask: () => new Promise((ok, no) => { open.push({ ok, no: () => no(new Error('down')) }); }) });
   const look = (next = o.feed) => { o.feed = next; runs.catchUp(() => o.feed, () => { o.changed++; }); };
   const come = async (n: number, list?: AgentInfo[]) => { if (list) open[n].ok(list); else open[n].no(); await new Promise((ok) => { setTimeout(ok, 1); }); };
@@ -466,6 +498,6 @@ test('the demo has samples only, and following one sends it to work', () => {
   const items = workItems(at(100), [], () => '');
   assert.equal(items.length, SAMPLES.length);
   assert.ok(items.some((x) => x.standing === 'ask') && items.every((x) => !x.source.open && !x.source.id));
-  assert.equal(sampleOf('sshcode:fix')?.project, 'Harbor App');
-  assert.equal(sampleOf('sshcode:other'), null);
+  assert.equal(sampleOf('localide:fix')?.project, 'Harbor App');
+  assert.equal(sampleOf('localide:other'), null);
 });

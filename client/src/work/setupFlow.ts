@@ -3,13 +3,13 @@
 // (setup.ts draws it), so all of it can be tested.
 import type { ChatFolder, ChatProject, TourProgress } from '../../../shared/types.ts';
 
-export const TITLE = 'Chairman';
+export const TITLE = 'Operator';
 /** The longest name kept (the server holds the same limit). */
 export const NAME_MAX = 24;
 
 /**
  * Four steps, one question each: set it up now, which project first, whether to hear when an agent needs you, and what
- * the Chairman is called. The second place asked which tool takes new tasks, in earlier versions. It is kept empty: how
+ * the operator is called. The second place asked which tool takes new tasks, in earlier versions. It is kept empty: how
  * far a setup got is saved as a number, and one from then goes on at the right question.
  */
 export const STEPS = ['hello', null, 'project', 'alerts', 'name'] as const;
@@ -63,7 +63,7 @@ export function resumeFrom(saved: TourProgress | null | undefined): TourProgress
   while (answered.length < saved.at) answered.push('');
   // The first step is always answered before any other is reached.
   if (!answered[0]) return fresh;
-  // Passed up, the only step left is his name.
+  // Passed up, the only step left is the name.
   if (saved.passed) return { at: LAST, answered: [answered[0]], passed: true };
   const at = stepFrom(saved.at);
   while (answered.length < at) answered.push('');
@@ -72,7 +72,7 @@ export function resumeFrom(saved: TourProgress | null | undefined): TourProgress
 
 export interface Facts {
   keys: TourKeys;
-  /** The name the Chairman already has ('' when he was never given one). */
+  /** The name the operator already has ('' when there never was one). */
   called: string;
   /** The projects that have a folder. */
   projects: readonly ChatProject[];
@@ -85,7 +85,7 @@ export function says(step: StepId, f: Facts, passed = false): string[] {
   const { keys } = f;
   switch (step) {
     case 'hello':
-      return ['Your agents keep working in SSHCode, Claude Code, Codex and Grok. This city shows who is doing what, and takes you back to each one.', 'Set it up now? It takes a minute.'];
+      return ['Your coding agents keep working where you start them: in Claude Code, Codex, Cursor, Local IDE or a terminal. This city shows who is doing what, and takes you back to each one.', 'Set it up now? It takes a minute.'];
     case 'project': {
       const names = f.projects.map((p) => p.name);
       const have = names.length ? ` ${listed(names.slice(0, 3))}${names.length > 3 ? ' and others' : ''} ${names.length === 1 ? 'has' : 'have'} one already.` : '';
@@ -97,18 +97,18 @@ export function says(step: StepId, f: Facts, passed = false): string[] {
       return ['An agent that needs you is marked in yellow on the map.', 'Send a notification too, when OpenWorld is in the background?'];
     case 'name':
       return [
-        passed || !keys ? 'The Chairman keeps a desk in the General building.' : `Press ${keys.activity} for activity, ${keys.walk} for the street and ${keys.map} for the world. The Chairman keeps a desk in the General building.`,
-        'What should he be called?',
+        `The operator is the round face in the corner. Ask who needs you there, or have an agent told something.${passed || !keys ? '' : ` Press ${keys.activity} to talk, ${keys.walk} for the street and ${keys.map} for the world.`}`,
+        'What should the operator be called?',
       ];
   }
 }
 
 /** The name of each step, over its words. */
-export const HEADS: Record<StepId, string> = { hello: 'Welcome to OpenWorld', project: 'Your Projects', alerts: 'When An Agent Needs You', name: 'Name The Chairman' };
+export const HEADS: Record<StepId, string> = { hello: 'Welcome to OpenWorld', project: 'Your Projects', alerts: 'When An Agent Needs You', name: 'Name The Operator' };
 
 /** What is said once a step is answered, over the next one. */
 export const after = {
-  projects: (added: readonly string[]) => (added.length ? `${listed([...added])} ${added.length === 1 ? 'is' : 'are'} in the city.` : 'Activity has Projects whenever you want to add one.'),
+  projects: (added: readonly string[]) => (added.length ? `${listed([...added])} ${added.length === 1 ? 'is' : 'are'} in the city.` : 'Settings has Project folders whenever you want to add one.'),
   alertsOn: 'Notifications are on.',
   alertsOff: 'Settings can turn notifications on later.',
   alertsRefused: 'This computer blocked notifications. Allow them first, then turn them on in Settings.',

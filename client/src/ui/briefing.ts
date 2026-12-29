@@ -5,18 +5,19 @@ import type { AgentInfo, Briefing } from '../../../shared/types.ts';
 import { briefing as briefingApi, onLive, track } from '../api.ts';
 import { esc } from '../interact.ts';
 import { openPanel, workToast } from './panel.ts';
-import { appName, STANDING } from '../../../shared/work.ts';
+import { appName, standsAs } from '../../../shared/work.ts';
 import { headline } from '../../../shared/briefing.ts';
 import type { WorkItem } from '../work/items.ts';
 import { projects } from '../work/projects.ts';
 import { mayShow } from '../work/publicRepos.ts';
 import './briefing.css';
 import { keymap } from '../keymap.ts';
+import { why } from '../esc.ts';
 
 export interface BriefingHooks {
   /** Walk/fly to a repo's building. */
   travelTo(repo: string): void;
-  /** Show a saved run in Activity, with the way back to it. */
+  /** Pick a saved run in the city, with the way back to it. */
   openAgent(id: string): void;
   goHome?(): void;
 }
@@ -136,17 +137,17 @@ function runRow(a: AgentInfo, action: string) {
 /** The briefing as HTML, for the desk panel. */
 export function briefingHtml(b: Briefing) {
   let html = `<p class="bf-headline">${esc(b.headline)}</p><p class="bf-since">Since ${esc(when(b.since))}</p>`;
-  if (b.needsInput.length) html += `<h5 class="bf-h">Waiting for you</h5><ul class="bf-list">${b.needsInput.map((a) => runRow(a, 'Go to it')).join('')}</ul>`;
+  if (b.needsInput.length) html += `<h5 class="bf-h">Waiting For You</h5><ul class="bf-list">${b.needsInput.map((a) => runRow(a, 'Go to it')).join('')}</ul>`;
   if (b.failingCi.length) {
-    html += `<h5 class="bf-h">CI is red</h5><ul class="bf-list">${b.failingCi.map((f) => `<li class="bf-row">
+    html += `<h5 class="bf-h">CI Is Red</h5><ul class="bf-list">${b.failingCi.map((f) => `<li class="bf-row">
       <span class="bf-dot error"></span><div><b>${esc(f.repo)}</b><small>Failing${f.since ? ` since ${esc(ago(f.since))}` : ''}</small></div>
       <button class="bf-btn ghost" data-go="${esc(f.repo)}">Go</button></li>`).join('')}</ul>`;
   }
   if (b.finished.length) html += `<h5 class="bf-h">Finished</h5><ul class="bf-list">${b.finished.slice(0, 8).map((a) => runRow(a, 'Details')).join('')}</ul>`;
   if (b.newPrs.length) {
-    html += `<h5 class="bf-h">New pull requests</h5><ul class="bf-list">${b.newPrs.slice(0, 8).map((p) => `<li class="bf-row">
+    html += `<h5 class="bf-h">New Pull Requests</h5><ul class="bf-list">${b.newPrs.slice(0, 8).map((p) => `<li class="bf-row">
       <span class="bf-dot pr"></span><div><b>${esc(p.repo)} #${p.number}</b><small>${esc(p.title)}</small><em>${esc(p.author)}${p.isAgent ? ' (agent)' : ''} · ${ago(p.createdAt)}</em></div>
-      <a class="bf-btn ghost" href="${esc(p.url)}" target="_blank" rel="noopener">Open ↗</a></li>`).join('')}</ul>`;
+      <a class="bf-btn ghost" href="${esc(p.url)}" target="_blank" rel="noopener">Open</a></li>`).join('')}</ul>`;
   }
   return html;
 }
@@ -159,7 +160,7 @@ export function bindBriefing(el: HTMLElement, hooks: BriefingHooks, after?: () =
 
 /** The desk panel: sit down at the apartment desk and read it properly. Marks the briefing seen on close. */
 export function openBriefingPanel(hooks: BriefingHooks, from: 'desk' | 'prompt' = 'desk') {
-  const panel = openPanel({ title: 'Morning briefing', subtitle: 'What happened while you were away', avatar: '☀', color: '#e8a33d', wide: true });
+  const panel = openPanel({ title: 'Morning Briefing', subtitle: 'What happened while you were away', wide: true });
   panel.el.classList.add('briefing-panel');
   track('briefing_opened', { from });
   const draw = (b: Briefing | null) => {
@@ -169,7 +170,7 @@ export function openBriefingPanel(hooks: BriefingHooks, from: 'desk' | 'prompt' 
   };
   draw(current);
   const off = onBriefing(draw);
-  loadBriefing().catch((e) => { panel.body.innerHTML = `<p class="bf-empty">Couldn't load the briefing: ${esc((e as Error).message)}</p>`; });
+  loadBriefing().catch((e) => { panel.body.innerHTML = `<p class="bf-empty">Couldn't load the briefing: ${esc(why(e))}</p>`; });
   panel.footer.innerHTML = `<button class="bf-btn ghost" data-close>Done</button>`;
   panel.footer.querySelector('[data-close]')!.addEventListener('click', () => panel.close());
   panel.onClose(() => { off(); markBriefingSeen(); });
@@ -234,7 +235,7 @@ export function drawBriefingMonitor(x: CanvasRenderingContext2D, b: Briefing | n
   if (!b) {
     x.fillStyle = '#e8e3da'; x.font = `600 34px ${F}`; x.fillText('Your agents', 40, 110);
     x.fillStyle = '#9aa5b3'; x.font = `24px ${F}`;
-    fallback.slice(0, 6).forEach((a, i) => x.fillText(`${a.project} · ${a.app} · ${a.step || STANDING[a.standing]}`, 40, 160 + i * 40));
+    fallback.slice(0, 6).forEach((a, i) => x.fillText(`${a.project} · ${a.app} · ${a.step || standsAs(a)}`, 40, 160 + i * 40));
     return;
   }
   x.fillStyle = '#f2ede4'; x.font = `600 36px ${F}`;

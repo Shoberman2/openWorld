@@ -1,5 +1,5 @@
 /// <reference types="vite/client" />
-// Heading-up minimap in the bottom-right corner: the light street map around you, your arrow in the
+// Heading-up minimap in the bottom-left corner: the light street map around you, your arrow in the
 // middle, a north marker on the rim, project HQs as colored dots and a dashed line to the waypoint.
 import type { TileMap } from './tilemap.ts';
 import './hud.css';
@@ -48,10 +48,11 @@ export class EarthMinimap {
     this.canvas.style.display = on ? '' : 'none';
   }
 
-  draw(lat: number, lon: number, headingDeg: number, markers: MapMarker[], waypoint: { lat: number; lon: number; name: string } | null) {
+  /** `you`: where you stand and look, if that is not the middle of the map (the city seen from above). Off the map, the arrow waits at its rim. */
+  draw(lat: number, lon: number, headingDeg: number, markers: MapMarker[], waypoint: { lat: number; lon: number; name: string } | null, you?: { lat: number; lon: number; heading: number }) {
     if (!this.visible) return;
     // Skip redraws when nothing visibly moved (most frames while standing still).
-    const key = `${lat.toFixed(6)},${lon.toFixed(6)},${headingDeg.toFixed(1)},${this.zoom.toFixed(2)},${waypoint?.lat ?? ''},${markers.length},${markers.reduce((n, m, i) => (m.busy ? n + i + 1 : n), 0)}${markers.some((m) => m.live) ? markers.map((m) => (m.live ? `,${m.lat.toFixed(5)},${m.lon.toFixed(5)}` : '')).join('') : ''}`;
+    const key = `${lat.toFixed(6)},${lon.toFixed(6)},${headingDeg.toFixed(1)},${this.zoom.toFixed(2)},${waypoint?.lat ?? ''},${markers.length},${markers.reduce((n, m, i) => (m.busy ? n + i + 1 : n), 0)}${markers.some((m) => m.live) ? markers.map((m) => (m.live ? `,${m.lat.toFixed(5)},${m.lon.toFixed(5)}` : '')).join('') : ''}${you ? `,${you.lat.toFixed(5)},${you.lon.toFixed(5)},${you.heading.toFixed(0)}` : ''}`;
     const g = this.canvas.getContext('2d')!;
     const W = this.canvas.width, H = this.canvas.height, d = this.dpr;
     const cx = W / 2, cy = H / 2;
@@ -90,7 +91,7 @@ export class EarthMinimap {
         g.stroke();
         if (m.busy) {
           g.fillStyle = '#fff';
-          g.font = `700 ${7.5 * d}px Inter, sans-serif`;
+          g.font = `700 ${7.5 * d}px Geist, sans-serif`;
           g.textAlign = 'center'; g.textBaseline = 'middle';
           g.fillText(m.mark, p.x, p.y + 0.5 * d);
         }
@@ -116,7 +117,7 @@ export class EarthMinimap {
       g.strokeStyle = '#fff';
       g.stroke();
       g.fillStyle = '#fff';
-      g.font = `700 ${9 * d}px Inter, sans-serif`;
+      g.font = `700 ${9 * d}px Geist, sans-serif`;
       g.textAlign = 'center'; g.textBaseline = 'middle';
       g.fillText([...(m.label ?? '?')][0]?.toUpperCase() ?? '?', p.x, p.y + 0.5 * d);
     }
@@ -138,9 +139,11 @@ export class EarthMinimap {
       g.lineWidth = 2 * d; g.strokeStyle = '#fff'; g.stroke();
     }
 
-    // You: blue arrow pointing up (the map turns, you don't).
+    // You: blue arrow. In the middle and pointing up (the map turns, you don't), or where you stand.
+    const me = you ? clampToRim(toScreen(you.lat, you.lon), 12 * d) : { x: cx, y: cy };
     g.save();
-    g.translate(cx, cy);
+    g.translate(me.x, me.y);
+    if (you) g.rotate(((you.heading - headingDeg) * Math.PI) / 180);
     g.beginPath();
     g.moveTo(0, -9 * d); g.lineTo(7 * d, 8 * d); g.lineTo(0, 4 * d); g.lineTo(-7 * d, 8 * d); g.closePath();
     g.fillStyle = '#1f7cf2';
@@ -156,7 +159,7 @@ export class EarthMinimap {
     g.arc(n.x, n.y, 9 * d, 0, Math.PI * 2);
     g.fillStyle = '#3a3a3c'; g.fill();
     g.fillStyle = '#fff';
-    g.font = `700 ${10 * d}px Inter, sans-serif`;
+    g.font = `700 ${10 * d}px Geist, sans-serif`;
     g.textAlign = 'center'; g.textBaseline = 'middle';
     g.fillText('N', n.x, n.y + 0.5 * d);
   }

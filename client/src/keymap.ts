@@ -28,10 +28,13 @@ export const ACTIONS: Action[] = [
   { id: 'dive', label: 'Cut the thrusters', hint: 'Dive · push the nose down', group: 'Flying', code: 'KeyC', defaults: ['KeyC', 'ControlLeft'] },
   { id: 'wingsuit', label: 'Wingsuit', hint: 'Open or stow it in the air', group: 'Flying', code: 'KeyQ', defaults: ['KeyQ'] },
   { id: 'autopilot', label: 'Autopilot', hint: 'Fly to the waypoint', group: 'Flying', code: 'KeyO', defaults: ['KeyO'] },
-  { id: 'chat', label: 'Activity', hint: 'Who is working, and the way back to their work', group: 'World', code: 'Enter', defaults: ['Enter', 'Slash'] },
+  { id: 'chat', label: 'Talk to the operator', hint: 'Ask who needs you, or tell an agent something', group: 'World', code: 'Enter', defaults: ['Enter', 'Slash'] },
   { id: 'map', label: 'Map', group: 'World', code: 'KeyM', defaults: ['KeyM'] },
   { id: 'directory', label: 'Directory', hint: 'Your projects · fast travel', group: 'World', code: 'Tab', defaults: ['Tab'] },
   { id: 'city-view', label: 'City map', hint: 'The whole city from above, or back to the street', group: 'World', code: 'KeyV', defaults: ['KeyV'] },
+  { id: 'reset-view', label: 'Opening view', hint: 'The city as it opens, also from the street or a room', group: 'World', code: 'Digit0', defaults: ['Digit0', 'Home'] },
+  { id: 'zoom-in', label: 'Zoom in', hint: 'On the city map', group: 'World', code: 'Equal', defaults: ['Equal', 'NumpadAdd'] },
+  { id: 'zoom-out', label: 'Zoom out', hint: 'On the city map, as far as the whole city', group: 'World', code: 'Minus', defaults: ['Minus', 'NumpadSubtract'] },
   { id: 'perspective', label: 'First or third person', hint: 'On the street', group: 'World', code: 'KeyB', defaults: ['KeyB'] },
   { id: 'photo', label: 'Photo mode', group: 'World', code: 'KeyF', defaults: ['KeyF'] },
   { id: 'timelapse', label: 'Time-lapse', group: 'World', code: 'KeyL', defaults: ['KeyL'] },
@@ -51,6 +54,8 @@ export const ACTIONS: Action[] = [
 const byId = new Map(ACTIONS.map((a) => [a.id, a]));
 const CANONICAL = new Set(ACTIONS.map((a) => a.code));
 const STORE = 'ow.keys';
+/** Actions that arrived after people had chosen their keys. */
+const LATER = ['speak', 'reset-view', 'zoom-in', 'zoom-out'];
 
 /** Keys that can't be bound: they close things, or the browser owns them. */
 export const RESERVED = new Set(['Escape', 'MetaLeft', 'MetaRight', 'F5', 'F11', 'F12']);
@@ -69,9 +74,9 @@ function load(): Bindings {
   try {
     const saved = JSON.parse(localStorage.getItem(STORE) || '{}') as Bindings;
     for (const [id, slots] of Object.entries(saved)) if (byId.has(id) && Array.isArray(slots)) b[id] = [slots[0] ?? null, slots[1] ?? null];
-    // Speak arrived later, on H: it gives way when the player had already put that key on something else.
-    if (!('speak' in saved)) {
-      b.speak = b.speak.map((k) => (k && Object.entries(saved).some(([id, slots]) => byId.has(id) && Array.isArray(slots) && slots.includes(k)) ? null : k)) as [string | null, string | null];
+    // Speak arrived later, on H, and the zoom keys after it: they give way when the player had already put that key on something else.
+    for (const later of LATER) if (!(later in saved)) {
+      b[later] = b[later].map((k) => (k && Object.entries(saved).some(([id, slots]) => byId.has(id) && Array.isArray(slots) && slots.includes(k)) ? null : k)) as [string | null, string | null];
     }
   } catch { /* private mode or bad JSON: defaults */ }
   return b;
@@ -106,6 +111,15 @@ export const keymap = {
     const c = reverse.get(code);
     if (c) return c;
     return CANONICAL.has(code) ? null : code;
+  },
+  /**
+   * Which way a key press zooms a map: 1 in, -1 out, 0 not at all. The signs on the keys count, wherever they are on this keyboard
+   * (+ and - are on other keys in Germany or in Sweden than in America), unless you chose keys of your own for it or that key for something else.
+   */
+  zooms(e: { code: string; key?: string }): 1 | -1 | 0 {
+    const own = keymap.actionFor(e.code), sign = e.key === '+' ? 1 : e.key === '-' || e.key === '\u2212' ? -1 : 0;
+    if (sign && keymap.isDefault(sign > 0 ? 'zoom-in' : 'zoom-out') && (!own || keymap.isDefault(own.id))) return sign;
+    return own?.id === 'zoom-in' ? 1 : own?.id === 'zoom-out' ? -1 : 0;
   },
   /** Is this physical key bound to the action? */
   is(code: string, actionId: string) {

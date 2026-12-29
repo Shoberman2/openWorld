@@ -31,6 +31,7 @@ test('whether a saved question was answered', async (ctx) => {
   ctx.after(() => { process.env = before; rmSync(home, { recursive: true, force: true }); });
   Object.assign(process.env, { HOME: home, USERPROFILE: home, OPENWORLD_HOME: join(home, 'ow'), OPENWORLD_NO_GITHUB: '1' });
   for (const key of ['OPENWORLD_PUBLIC_ONLY', 'OPENWORLD_LOCAL_SESSIONS', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'GROK_HOME']) delete process.env[key];
+  process.env.OPENWORLD_TERMINALS = '0';
   mkdirSync(dirname(store));
   const { listAgents } = await import('./agents.ts'), { sinceQuestion } = await import('./session-turns.ts');
   let made = 0;

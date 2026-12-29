@@ -1,4 +1,4 @@
-// The projects that have a building because you gave them one, and the name of the Chairman. Kept by the server on this
+// The projects that have a building because you gave them one, and the name of the operator. Kept by the server on this
 // computer; the web demo has the General building alone.
 import type { ChatFolder, ChatProject, TourProgress } from '../../../shared/types.ts';
 import { onLive, onLiveClose, onLiveOpen } from '../api.ts';
@@ -51,7 +51,7 @@ export class Projects {
   private grace: ReturnType<typeof setTimeout> | undefined;
   private retry: ReturnType<typeof setTimeout> | undefined;
   private tries = 0;
-  /** Counts what was said here about the Chairman and the setup: a read from before that does not take it back. */
+  /** Counts what was said here about the operator and the setup: a read from before that does not take it back. */
   private told = 0;
   /** The first setup is behind you. True until this is read, so nothing opens on a guess. */
   welcomed = true;
@@ -83,6 +83,8 @@ export class Projects {
     this.know([], true);
     this.tell();
   }
+  /** Another part of the page was told that they are hidden. Nothing of them stays, and the list is asked for, which can be newer. */
+  hiddenElsewhere() { if (DEMO) return; this.hide(); if (this.cut) this.asked++; else void this.read(); }
   /** They may have been hidden without a word of it here. Unless that is settled in a moment (`now`: it cannot be), they are not shown. */
   private doubt(now = false) {
     this.sure = false;
@@ -220,7 +222,7 @@ export class Projects {
     this.list = this.list.filter((p) => p.id !== id);
     this.tell();
   }
-  /** Name the Chairman ('' takes the name away), and say the setup is over (`how`: gone through, or passed up). */
+  /** Name the operator ('' takes the name away), and say the setup is over (`how`: gone through, or passed up). */
   async saveChair(to: { name: string; welcomed: true; how?: 'tour' | 'skipped' }) {
     // The page goes on at once: a setup that is over does not come back because the save was slow.
     this.told++;

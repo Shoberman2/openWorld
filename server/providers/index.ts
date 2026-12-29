@@ -1,5 +1,6 @@
-// Which AI apps are on this computer, and the keys that earlier versions saved for them. OpenWorld runs none of these
-// apps and sends nothing to any model: a saved key is shown by its last 4 characters and can be removed, nothing else.
+// Which AI apps are on this computer, and the keys that earlier versions saved for them. Nothing uses those keys any more:
+// a saved one is shown by its last 4 characters and can be removed, nothing else. (What the bot asks an app is in
+// bot-brain.ts, and it goes by what that app is signed in to.)
 // Keys are in ~/.openworld/config.json (mode 0600) or the usual env vars, and never go to the browser.
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';

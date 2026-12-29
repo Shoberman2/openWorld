@@ -1,0 +1,103 @@
+/* The map screen (M): all of New York under one bar, in the look of Operations (design/studio.css). Buttons are words: a solid
+   one for the one thing to do with a picked spot, quiet ones for the rest. */
+.ow-wmap {
+  outline: 0;
+  position: fixed; inset: 0; z-index: 40; background: #20303a; user-select: none; -webkit-user-select: none;
+  color: var(--so-ink); font: 400 16px/1.45 var(--so-sans); letter-spacing: 0; -webkit-font-smoothing: antialiased;
+}
+.ow-wmap .hidden { display: none !important; }
+.ow-wmap canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: grab; touch-action: none; }
+.ow-wmap canvas.drag { cursor: grabbing; }
+.ow-wmap canvas.pick { cursor: pointer; }
+.ow-wmap button { font: inherit; color: inherit; cursor: pointer; }
+.ow-wmap :focus-visible { outline: 2px solid var(--so-ink); outline-offset: 2px; }
+
+/* Every panel on the map is the same sheet. */
+.ow-wm-bar, .ow-wm-results, .ow-wm-card, .ow-wm-sheet, .ow-wm-tp {
+  box-sizing: border-box; border: 1px solid var(--so-line); border-radius: var(--so-r-card); background: var(--so-panel); box-shadow: var(--so-lift-3);
+}
+
+/* ---- the bar: the search, what to list, map or satellite, and the way out ---- */
+.ow-wm-bar { position: absolute; left: 50%; top: 16px; transform: translateX(-50%); display: flex; align-items: center; gap: 2px; max-width: calc(100vw - 32px); padding: 5px; }
+.ow-wm-bar > button { height: 44px; padding: 0 14px; border: 0; border-radius: var(--so-r-ctl); background: none; color: var(--so-ink-2); font-weight: 500; white-space: nowrap; }
+.ow-wm-bar > button:hover { background: var(--so-hover); color: var(--so-ink); }
+.ow-wm-bar > button.on { background: var(--so-fill); color: var(--so-ink); }
+.ow-wm-bar form { display: flex; flex: 0 1 270px; min-width: 0; margin: 0 4px; }
+.ow-wm-bar input, .ow-wm-tp-q {
+  box-sizing: border-box; height: 44px; padding: 0 14px; border: 1px solid var(--so-line); border-radius: var(--so-r-ctl); background: var(--so-dim); color: var(--so-ink); font: inherit; outline: none;
+}
+.ow-wm-bar input { width: 270px; min-width: 0; }
+:is(.ow-wm-bar input, .ow-wm-tp-q)::placeholder { color: var(--so-ink-3); }
+:is(.ow-wm-bar input, .ow-wm-tp-q):focus { border-color: var(--so-ink-3); background: var(--so-panel); }
+/* Map or satellite: the one pick-one control on the screen. */
+.ow-wm-style { display: flex; flex: none; margin: 0 4px; padding: 3px; border-radius: 999px; background: var(--so-fill); }
+.ow-wm-style button { height: 38px; padding: 0 13px; border: 0; border-radius: 999px; background: none; color: var(--so-ink-2); font-weight: 500; }
+.ow-wm-style button[aria-pressed="true"] { background: var(--so-panel); color: var(--so-ink); box-shadow: var(--so-lift-1); }
+
+.ow-wm-results { position: absolute; left: 50%; top: 80px; transform: translateX(-50%); display: flex; flex-direction: column; gap: 1px; width: 460px; max-width: calc(100vw - 32px); padding: 6px; }
+.ow-wm-results:empty { display: none; }
+.ow-wm-results button, .ow-wm-results div { min-height: 44px; box-sizing: border-box; padding: 9px 12px; border: 0; border-radius: var(--so-r-ctl); background: none; text-align: left; font-weight: 500; }
+.ow-wm-results div { color: var(--so-ink-2); font-weight: 400; }
+.ow-wm-results button small { display: block; color: var(--so-ink-3); font-size: 14px; font-weight: 400; }
+.ow-wm-results button:hover { background: var(--so-hover); }
+
+/* ---- the picked spot: what it is, then what to do with it ---- */
+.ow-wm-card { position: absolute; left: 16px; bottom: 16px; display: grid; gap: 12px; width: max-content; max-width: min(720px, calc(100vw - 32px)); padding: 16px; border-radius: var(--so-r-sheet); }
+.ow-wm-card h4 { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: -.015em; }
+.ow-wm-card p { margin: 2px 0 0; color: var(--so-ink-2); font-size: 16px; font-variant-numeric: tabular-nums; }
+.ow-wm-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.ow-wm-card .ow-wm-help { margin: 0; color: var(--so-ink-3); }
+.ow-wm-help button { padding: 0; border: 0; background: none; color: var(--so-ink); font-weight: 500; text-decoration: underline; text-decoration-color: var(--so-line); text-underline-offset: 3px; }
+.ow-wm-help button:hover { text-decoration-color: currentColor; }
+
+/* ---- the lists: places to see, and the map's own settings ---- */
+.ow-wm-sheet { position: absolute; left: 50%; top: 80px; transform: translateX(-50%); width: 560px; max-width: calc(100vw - 32px); max-height: calc(100dvh - 80px - 200px); overflow-y: auto; padding: 10px; border-radius: var(--so-r-sheet); }
+.ow-wm-sheet h5 { margin: 20px 10px 4px; color: var(--so-ink-3); font-size: 16px; font-weight: 500; }
+.ow-wm-sheet h5:first-child { margin-top: 4px; }
+.ow-wm-row { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 6px 8px 6px 10px; border-radius: var(--so-r-ctl); }
+.ow-wm-row > div { flex: 1; min-width: 0; }
+.ow-wm-row b, .ow-wm-tp-list b { display: block; font-weight: 500; }
+.ow-wm-row small, .ow-wm-tp-list small { display: block; color: var(--so-ink-3); font-size: 14px; }
+.ow-wm-row small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ow-wm-row .dot, .ow-wm-tp-list .dot { flex: none; width: 10px; height: 10px; border-radius: 50%; }
+.ow-wm-row button { flex: none; height: 44px; padding: 0 12px; border: 0; border-radius: 999px; background: none; color: var(--so-ink-2); font-size: 16px; font-weight: 500; }
+.ow-wm-row button:hover { background: var(--so-fill); color: var(--so-ink); }
+.ow-wm-row.set { width: 100%; border: 0; background: none; text-align: left; cursor: pointer; }
+.ow-wm-row.set:hover { background: var(--so-hover); }
+.ow-wm-row .val { flex: none; padding-right: 6px; color: var(--so-ink-2); font-weight: 500; }
+.ow-wm-credits { margin: 6px 10px 8px; color: var(--so-ink-3); font-size: 14px; line-height: 1.5; user-select: text; -webkit-user-select: text; }
+
+/* ---- teleport: the list beside the map and the name over a building ---- */
+.ow-wm-tp { position: absolute; left: 16px; top: 80px; bottom: 190px; display: flex; flex-direction: column; width: 280px; max-width: calc(100vw - 32px); padding: 14px; border-radius: var(--so-r-sheet); }
+.ow-wm-tp h5 { margin: 0 2px 2px; font-size: 16px; font-weight: 600; }
+.ow-wm-tp p { margin: 0 2px 10px; color: var(--so-ink-3); }
+.ow-wm-tp-q { margin: 0 0 8px; }
+.ow-wm-tp-list { display: flex; flex-direction: column; gap: 1px; overflow-y: auto; }
+.ow-wm-tp-list button { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 7px 8px; border: 0; border-radius: var(--so-r-ctl); background: none; text-align: left; }
+.ow-wm-tp-list button:hover { background: var(--so-hover); }
+.ow-wm-tip {
+  position: absolute; transform: translate(-50%, calc(-100% - 22px)); padding: 7px 11px; border: 1px solid var(--so-line); border-radius: var(--so-r-ctl); background: var(--so-panel); color: var(--so-ink-2);
+  white-space: nowrap; pointer-events: none; box-shadow: var(--so-lift-2);
+}
+.ow-wm-tip b { display: block; color: var(--so-ink); font-weight: 600; }
+
+@media (max-width: 900px) {
+  .ow-wm-bar { flex-wrap: wrap; justify-content: center; left: 8px; right: 8px; top: 8px; transform: none; max-width: none; }
+  /* The field with Close beside it, and the rest under them. */
+  .ow-wm-bar form { order: -2; flex: 1 1 calc(100% - 100px); margin: 0 0 4px; }
+  .ow-wm-bar .ow-wm-x { order: -1; margin-bottom: 4px; }
+  .ow-wm-bar input { width: 100%; }
+  .ow-wm-sheet { max-height: calc(100dvh - 126px - 190px); }
+  .ow-wm-results, .ow-wm-sheet { top: 122px; }
+  .ow-wm-tp { left: 8px; top: 122px; }
+}
+@media (max-width: 700px) {
+  .ow-wm-bar > button { padding: 0 9px; }
+  .ow-wm-card { left: 8px; right: 8px; bottom: 8px; width: auto; max-width: none; padding: 14px; }
+  .ow-wm-acts button { flex: 1 1 auto; }
+  .ow-wm-help { display: none; }
+  /* (The bar has three rows here.) */
+  .ow-wm-results, .ow-wm-sheet { top: 168px; }
+  .ow-wm-sheet { max-height: calc(100dvh - 168px - 160px); }
+  .ow-wm-tp { top: auto; right: 8px; bottom: 170px; width: auto; height: 30vh; }
+}

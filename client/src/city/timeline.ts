@@ -2,9 +2,10 @@ import * as THREE from 'three';
 import { esc, type Labels } from '../interact.ts';
 import type { Model } from '../vehicles/models.ts';
 import { botAccent, makeBot, type Bot } from './bot.ts';
-import { hashStr } from './layout.ts';
+import { hashStr } from './hash.ts';
 import { podCarModel, POD_SEAT } from './podcar.ts';
 import type { ResidentInfo } from './residents.ts';
+import { whereabouts } from './taskBubble.ts';
 
 const windowMs = 180_000;
 const frameIntervalMs = 250;
@@ -49,7 +50,7 @@ export class CityTimeline {
       if (!requiresInput && !phaseChanged) continue;
       this.events.push({
         id: ++this.sequence, at: now, name: resident.name, residentId: resident.id,
-        label: requiresInput ? 'Needs input' : resident.phase, project: resident.site.repo.name,
+        label: requiresInput ? 'Needs input' : whereabouts(resident), project: resident.site.repo.name,
       });
     }
     for (const id of this.phaseByResident.keys()) if (!ids.has(id)) this.phaseByResident.delete(id);
@@ -134,7 +135,7 @@ export class CityRewind {
       bot.signal = bot.reading ? 'prompt' : resident.state === 'running' ? 'work' : resident.state === 'waiting' ? 'wait' : 'off';
       bot.update(playing ? dt : 0);
       this.labelPoint.copy(position).y += driving ? 1.95 : 1.8;
-      this.labels.set(`rewind:${id}`, this.labelPoint, `${esc(resident.name)}<small>${esc(phase)}</small>`, { cls: 'agent resident-label', maxDist: 390 });
+      this.labels.set(`rewind:${id}`, this.labelPoint, `${esc(resident.name)}<small>${esc(phase)}</small>`, { cls: 'resident-label pin', maxDist: 390 });
       this.tags.add(id);
     }
     for (const id of this.tags) if (!visible.has(id)) {

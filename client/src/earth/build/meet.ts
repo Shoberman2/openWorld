@@ -4,6 +4,8 @@ export interface MeetRoad {
   keys: string[];
   /** 0 on the ground; a raised bridge carries its own number, and only roads on the same one meet. */
   deck: number;
+  /** The map's own level of a road on the ground (a covered road under a street is -1). Roads on different levels pass each other; one can still end on the other. */
+  layer?: number;
   /** Cars drive on it, so it can meet other roads. */
   join: boolean;
 }
@@ -75,6 +77,8 @@ export function meetRoads(roads: MeetRoad[], size: number, keyAt: (x: number, z:
     if (sb < (qb === 0 ? -REACH : -EPS) || sb > lb + (qb === B.keys.length - 2 ? REACH : EPS)) return;
     const va = sa < SNAP ? qa : sa > la - SNAP ? qa + 1 : -1;
     const vb = sb < SNAP ? qb : sb > lb - SNAP ? qb + 1 : -1;
+    // One passes under the other: only a road that ends here joins the two.
+    if ((A.layer ?? 0) !== (B.layer ?? 0) && va !== 0 && va !== A.keys.length - 1 && vb !== 0 && vb !== B.keys.length - 1) return;
     const px = ax + (adx * sa) / la, pz = az + (adz * sa) / la;
     if (px < 0 || pz < 0 || px > size || pz > size) return;
     if (va >= 0 && vb >= 0) {

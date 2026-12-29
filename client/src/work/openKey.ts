@@ -1,5 +1,5 @@
 /**
- * The key that opens Activity does only that. Opening moves the keyboard to the first answer in there, and the browser
+ * The key that opens the operator does only that. Opening moves the keyboard into its window, and the browser
  * would go on to press it with the same key. A button or link that was reached with the keyboard keeps its own Enter.
  */
 export function openWithKey(e: Pick<KeyboardEvent, 'target' | 'preventDefault'> | undefined, open: () => void) {

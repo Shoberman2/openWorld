@@ -21,8 +21,8 @@ export interface Prefs {
    * lines, flat bright color); 'pixel' draws it in chunky pixels.
    */
   look: 'toy' | 'smooth' | 'animated' | 'pixel';
-  /** What a city opens on: the map of the whole city with your projects, or the street where you stand. */
-  startView: 'map' | 'street';
+  /** What OpenWorld opens on: the start screen, the map of the whole city with your projects, or the street where you stand. (The web demo has a page of its own first.) */
+  startView: 'start' | 'map' | 'street';
   /** A desktop notification when an agent finishes or needs you while OpenWorld is in the background. Off until asked for. */
   notify: boolean;
   /** Follow work, the city's clock (a day in 24 minutes, starting from the time at the place), or the real time on your computer. */
@@ -33,14 +33,14 @@ export interface Prefs {
   keepWeather: boolean;
   /** The weather picked in the bar in the top left corner. 'live' follows the real weather at the place. */
   weather: 'live' | 'clear' | 'cloudy' | 'rain' | 'snow' | 'storm' | 'fog' | 'dust';
-  /** Voice: what was done, and the Chairman's answer to what you asked aloud, are read aloud. */
+  /** Voice: what was done, and the operator's answer to what you asked aloud, are read aloud. */
   voiceReplies: boolean;
-  /** Voice: the microphone stays on after Speak, until it is pressed again. Off: one sentence per press. */
+  /** Voice: the microphone stays on after it was pressed, until it is pressed again. Off: one sentence per press. */
   voiceKeep: boolean;
 }
 
 const STORE = 'ow.prefs';
-const DEFAULTS: Prefs = { showLocation: false, quality: 'auto', volume: 0.8, muted: true, chatTheme: 'light', look: 'smooth', startView: 'map', notify: false, clock: 'work', taskBubbles: true, tourAgents: true, mapAngle: 'auto', keepWeather: false, weather: 'live', voiceReplies: true, voiceKeep: false };
+const DEFAULTS: Prefs = { showLocation: false, quality: 'auto', volume: 0.8, muted: true, chatTheme: 'light', look: 'smooth', startView: 'start', notify: false, clock: 'work', taskBubbles: true, tourAgents: true, mapAngle: 'auto', keepWeather: false, weather: 'live', voiceReplies: true, voiceKeep: false };
 const listeners = new Set<(p: Prefs) => void>();
 
 function load(): Prefs {
@@ -54,6 +54,8 @@ function load(): Prefs {
     // Sound became something you turn on (in Settings): a save from before that starts over silent, once.
     // Turned on since, it stays on.
     if (raw.sound !== 1) delete raw.muted;
+    // The start screen came: "the map" from before that is what every save wrote down, and starts over once. "The street" had been picked, and stays.
+    if (raw.starts !== 1 && raw.startView === 'map') delete raw.startView;
     return { ...DEFAULTS, ...raw };
   } catch { return { ...DEFAULTS }; }
 }
@@ -62,7 +64,7 @@ export const prefs: Prefs = load();
 
 export function setPref<K extends keyof Prefs>(key: K, value: Prefs[K]) {
   prefs[key] = value;
-  try { localStorage.setItem(STORE, JSON.stringify({ ...prefs, tiers: 2, looks: 3, sound: 1 })); } catch { /* private mode */ }
+  try { localStorage.setItem(STORE, JSON.stringify({ ...prefs, tiers: 2, looks: 3, sound: 1, starts: 1 })); } catch { /* private mode */ }
   listeners.forEach((f) => f(prefs));
 }
 
@@ -83,11 +85,11 @@ if (!url.searchParams.has('q') && prefs.quality !== 'auto') {
   history.replaceState(history.state, '', url);
 }
 
-/** Switch quality: the renderer and streaming radius are set up at load, so this reloads (the session resumes). */
-export function applyQuality(q: Prefs['quality']) {
+/** Switch quality: the renderer and streaming radius are set up at load, so the page has to load again (`load`). */
+export function applyQuality(q: Prefs['quality'], load: (go: () => void) => void) {
   setPref('quality', q);
   const u = new URL(location.href);
   if (q === 'auto') u.searchParams.delete('q');
   else u.searchParams.set('q', q);
-  location.replace(u);
+  load(() => location.replace(u));
 }

@@ -2,6 +2,7 @@
 // done there. Both can name private folders, so both go when private projects are hidden, and an answer that was asked for
 // before that is not taken up any more.
 import type { ChatFolder, ChatProject } from '../../../shared/types.ts';
+import { why } from '../esc.ts';
 
 /** Saved, without naming it: said while private projects are hidden, and still true once they are shown. */
 export const SAVED = 'Saved. The building appears when private projects are shown.';
@@ -35,7 +36,7 @@ export class FolderPage {
     } catch (e) {
       // Hiding is an answer to this too: it says so, unless somebody looked again meanwhile.
       if (look !== this.looks && (this.folders || this.note)) return;
-      this.note = { text: (e as Error).message, bad: true };
+      this.note = { text: why(e), bad: true };
     }
     this.changed();
   }
@@ -45,14 +46,14 @@ export class FolderPage {
     try {
       made = await this.store.add(dir);
       this.note = made.hidden ? { text: SAVED, bad: false } : null;
-    } catch (e) { this.note = { text: (e as Error).message, bad: true }; }
+    } catch (e) { this.note = { text: why(e), bad: true }; }
     return made;
   }
   finish(id: string, finished: boolean) { this.note = null; return this.change(() => this.store.finish(id, finished)); }
   remove(id: string) { return this.change(() => this.store.remove(id)); }
   private async change(what: () => Promise<void>) {
     const at = this.store.turn;
-    try { await what(); } catch (e) { if (at === this.store.turn) this.note = { text: (e as Error).message, bad: true }; }
+    try { await what(); } catch (e) { if (at === this.store.turn) this.note = { text: why(e), bad: true }; }
     this.changed();
   }
 }

@@ -1,29 +1,28 @@
-// The streaming Earth: start anywhere, walk or fly anywhere, the world loads around you from
+// The streaming city: start anywhere in New York, walk or fly anywhere in it, and it loads around you from
 // OpenMapTiles vector tiles, terrain tiles and satellite imagery. Your projects live at home.
 import { DEMO } from '../demo.ts';
-import { isDefaultCity } from '../../../shared/defaultCity.ts';
+import { heldInNewYork, inNewYork } from '../../../shared/nyc.ts';
 import * as THREE from 'three';
 import type { GeoPlace, Repo } from '../../../shared/types.ts';
 import { Colliders } from '../player.ts';
 import { updateGlow } from '../city/buildings.ts';
 import { dimCrowns } from '../city/marks.ts';
 import type { Place } from '../place.ts';
-import { GeoFrame, WORLD, haversine, type LatLon } from './frame.ts';
+import { GeoFrame, haversine, type LatLon } from './frame.ts';
 import { Pool } from './pool.ts';
-import { Chunks, type BuildingHit } from './chunks.ts';
+import { Chunks, tilesAhead, type BuildingHit } from './chunks.ts';
 import { LandmarkLayer } from './landmarks/index.ts';
+import { crownsReady } from './parks.ts';
 import { FarTerrain } from './far.ts';
-import { EarthTraffic, EarthPedestrians, EarthShips } from './traffic.ts';
+import { EarthTraffic, EarthPedestrians } from './traffic.ts';
+import { Harbor } from './harbor.ts';
+import { forgetEntrance } from '../city/entrance.ts';
 import { ProjectSites } from './projectSites.ts';
 import { buildEarthRepo, chooseEarthSites, type EarthSite, type HostFp } from './sites.ts';
 import { updateWater } from './style.ts';
 import { OceanWaves } from './ocean.ts';
 import { SkylineRing } from '../sky.ts';
 import type { DayNight } from '../engine.ts';
-import { driveLeft } from './build/chunk.ts';
-// ---- Europe & Middle East
-import { EU_TAXI_SHARE, euVehicles } from './cities/eu-vehicles.ts';
-import { cityTaxiShare, tintCityTaxis } from './apac-traffic.ts';
 import type { FootprintData } from './build/types.ts';
 import type { RoadNet } from './net.ts';
 
@@ -46,12 +45,15 @@ export interface EarthApi {
   e0: number;
   home: LatLon;
   atHome: boolean;
-  country: string;
-  /** Move to a spot on Earth (streams it in first). Returns where the player should stand. */
+  /** Move to a spot in the city (streams it in first; one past the city limits becomes the nearest one inside them). Returns where the player should stand. */
   teleport(lat: number, lon: number, say?: (m: string) => void): Promise<THREE.Vector3>;
   heightAt(x: number, z: number): number;
   /** Give newly seen projects a free building near home without moving existing projects. */
   addProjectSites(repos: Repo[], wanted?: (repo: Repo) => boolean): Promise<EarthSite[]>;
+  /** Those that are out of the city for now, and come back to where they were. */
+  sitesAside(): EarthSite[];
+  /** These of them will not come back: their buildings are free again. */
+  letGo(names: Iterable<string>): void;
   /** Take their names, signs and doors off the buildings again. `keep`: only for now, so that each comes back where it was. */
   removeProjectSites(names: Set<string>, keep?: boolean): void;
   roadNetwork(): RoadNet;
@@ -60,7 +62,7 @@ export interface EarthApi {
   apartmentSites(): AgentApartment[];
   apartmentEntrance(id: number): BuildingHit | null;
   meetupSpots(center: THREE.Vector3, radius: number): OutdoorMeetup[];
-  /** "Midtown, New York" style names for the HUD. */
+  /** The neighborhood and the city, for the HUD ("Midtown", "New York"). */
   area(x: number, z: number): { place: string; sub: string };
   onRebase: (() => void) | null;
   /** Give the world the camera and sky (for ocean waves that follow the camera and the storm). */
@@ -69,53 +71,47 @@ export interface EarthApi {
   buildingNear(x: number, z: number, maxDist?: number): BuildingHit | null;
   /** Ordinary buildings whose center is within r meters of (x, z), in world coordinates (detailed chunks only). */
   footprintsNear(x: number, z: number, r: number): { fp: FootprintData; chunk: string; ring: number[]; cx: number; cz: number }[];
+  /** How far around you the city is streamed in, in meters. */
+  readonly streamed: number;
   stats(): { chunks: number; loading: number; buildings: number; cars: number; far: number; queued: number; ghosts: number; rebases: number };
   /** Lighter streaming (smaller radius), for VR. */
   setLite(on: boolean): void;
   /**
-   * Flying far, the world quietly re-centers on you (keeping coordinates small and the map true to
+   * Going far, the world quietly re-centers on you (keeping coordinates small and the map true to
    * scale). Everything that holds a position in the old frame gets moved by `map` (in place).
    */
   onShift: ((map: (v: THREE.Vector3) => void) => void) | null;
   /** The building in the middle of the view, after a short look (name or address, and neighborhood). */
-  lookingAt(): { title: string; sub: string } | null;
+  lookingAt(): { title: string; sub: string; /** It is the building of this project. */ site?: EarthSite } | null;
   /** Street name signs at intersections on or off. */
   setStreetSigns(on: boolean): void;
 }
 
-/** Re-center the world once you're this far from its origin (more when you're going fast). */
-const REBASE_M = 20_000;
+/**
+ * Re-center the world once you're this far from its origin (more when you're going fast). All of New York is nearer than that from
+ * anywhere in it: the projects keep their places, whichever borough you look at.
+ */
+const REBASE_M = 80_000;
 
-export async function searchPlaces(q: string): Promise<GeoPlace[]> {
-  const res = await fetch(`/api/geo/search?q=${encodeURIComponent(q)}`);
-  if (!res.ok) throw new Error((await res.json().catch(() => null))?.error ?? `Search failed (${res.status})`);
-  // Nominatim returns the district, its stations and its exits as separate hits with the same name and
-  // label ("Shibuya, Japan" six times): keep the best-ranked one of each within a few kilometres.
-  const out: GeoPlace[] = [];
-  for (const p of (await res.json()) as GeoPlace[]) {
-    const same = out.some((o) => o.name === p.name && o.label === p.label && Math.abs(o.lat - p.lat) < 0.03 && Math.abs(o.lon - p.lon) < 0.03);
-    if (!same) out.push(p);
-  }
-  return out;
+/**
+ * The ground under the start is sure to be needed, and everything else waits for it: it is begun in the first moment,
+ * while the page is still asking which projects there are.
+ */
+export function beginEarth(place: GeoPlace) {
+  const pool = new Pool(), frame = new GeoFrame(place.lat, place.lon), e0 = pool.elev(frame.mx0, frame.my0).catch(() => 0);
+  void e0.then((ground) => tilesAhead(pool, frame, ground, HOME_R));
+  return { pool, e0 };
 }
 
-export async function reverseGeo(lat: number, lon: number): Promise<GeoPlace | null> {
-  try {
-    const res = await fetch(`/api/geo/reverse?lat=${lat}&lon=${lon}`);
-    return res.ok ? await res.json() : null;
-  } catch { return null; }
-}
-
-export async function buildEarthPlace(place: GeoPlace, repos: Repo[], say: (m: string) => void): Promise<Place & { earth: EarthApi }> {
-  const pool = new Pool();
+export async function buildEarthPlace(place: GeoPlace, repos: Repo[], say: (m: string) => void, begun = beginEarth(place)): Promise<Place & { earth: EarthApi }> {
+  const { pool } = begun;
   const home: LatLon = { lat: place.lat, lon: place.lon };
-  let country = place.countryCode || '';
   let frame = new GeoFrame(home.lat, home.lon);
-  if (!isDefaultCity(place)) say(`Finding ${place.name} on the map…`);
-  let e0 = await pool.elev(frame.mx0, frame.my0).catch(() => 0);
+  say(`Finding ${place.name} on the map…`);
+  let e0 = await begun.e0;
   const colliders = new Colliders(32);
   const root = new THREE.Group();
-  let chunks = new Chunks(frame, e0, pool, colliders, country);
+  let chunks = new Chunks(frame, e0, pool, colliders);
   let far = new FarTerrain(frame, e0, pool);
   root.add(far.group, chunks.group);
   // ?q=low: a lighter world for slow GPUs (and headless tests): smaller streaming radius.
@@ -135,14 +131,13 @@ export async function buildEarthPlace(place: GeoPlace, repos: Repo[], say: (m: s
     return h ?? lastGround;
   };
 
-  // The Default City is made here, not taken from a map.
-  const bringing = isDefaultCity(place) ? `Building ${place.name}` : `Streaming ${place.name} from OpenStreetMap`;
+  const bringing = `Building ${place.name}`;
   say(`${bringing}…`);
   const t0 = performance.now();
   chunks.keepCpu = true;
   await chunks.loadAround(0, 0, HOME_R, (d, t) => say(`${bringing}: ${d} of ${t}…`));
   // Not one piece of the city arrived. A visitor to the web demo gets a way to try again, not an empty field.
-  // (In the app Activity still works over it, and the map keeps trying.)
+  // (In the app the operator still answers over it, and the map keeps trying.)
   if (DEMO && !chunks.chunks.size) throw new Error('The map did not answer.');
   chunks.updateMask(frame.tileAt(14, 0, 0));
   console.info(`[earth] home tiles in ${Math.round(performance.now() - t0)} ms`);
@@ -159,8 +154,9 @@ export async function buildEarthPlace(place: GeoPlace, repos: Repo[], say: (m: s
       if (ch.lod !== 0) continue;
       for (const f of ch.footprints) {
         const ring = f.ring.map((v, i) => v + (i % 2 ? ch.z0 : ch.x0));
-        const landmark = !!f.poi && (LANDMARK.test(f.poi.cls) || LANDMARK.test(f.poi.sub));
-        fps.push({ key: f.key, chunk: ch.key, ring, area: f.area, cx: f.cx + ch.x0, cz: f.cz + ch.z0, base: f.base, top: f.top, h: f.h, glass: f.glass, color: f.color, landmark });
+        const landmark = !!f.famous || (!!f.poi && (LANDMARK.test(f.poi.cls) || LANDMARK.test(f.poi.sub)));
+        const crown = f.crown && { ring: f.crown.ring.map((v, i) => v + (i % 2 ? ch.z0 : ch.x0)), y: f.crown.y }, signs = f.signs?.map((s) => ({ ...s, x: s.x + ch.x0, z: s.z + ch.z0 }));
+        fps.push({ crown, signs, key: f.key, chunk: ch.key, ring, area: f.area, cx: f.cx + ch.x0, cz: f.cz + ch.z0, base: f.base, top: f.top, h: f.h, glass: f.glass, color: f.color, landmark });
       }
     }
     for (const f of fps) {
@@ -178,7 +174,7 @@ export async function buildEarthPlace(place: GeoPlace, repos: Repo[], say: (m: s
   };
   const solid = (x: number, z: number) => (fpGrid.get(`${Math.floor(x / 40)},${Math.floor(z / 40)}`) ?? []).some((f) => inRing(f.ring, x, z));
   const wet = (x: number, z: number) => !Number.isNaN(chunks.waterAt(x, z));
-  // Not enough real buildings near home (a small town)? Look farther out rather than invent any.
+  // Not enough real buildings near home (by a park or the water)? Look farther out rather than invent any.
   let sites: EarthSite[] = [];
   for (const r of [HOME_R, HOME_R * 1.6, HOME_R * 2.4]) {
     if (r > HOME_R) {
@@ -196,22 +192,27 @@ export async function buildEarthPlace(place: GeoPlace, repos: Repo[], say: (m: s
   let apartmentHosts: EarthSite[] = [];
   const sitesGroup = new THREE.Group();
   const siteGroups = await Promise.all(sites.map((s: EarthSite) => buildEarthRepo(s)));
+  await crownsReady();
   for (const g of siteGroups) sitesGroup.add(g);
   sitesGroup.traverse((obj) => { obj.matrixAutoUpdate = false; obj.updateMatrix(); });
   root.add(sitesGroup);
 
   // ---- Life ----
   say('Filling the streets…');
-  const top = sites[0];
-  // Start in the open near your top HQ's door, facing it: 9 m out when that's clear, otherwise the nearest
+  // Where there is something to look at you start there, facing it (START_PLACE: the Plaza Hotel). Anywhere else you
+  // start in the open near your top HQ's door, facing it: 9 m out when that's clear, otherwise the nearest
   // spot with room around it (doors can face an alley or a sidewalk shed hard against the next building).
+  const view = place.look && frame.toLocal(place.look.lat, place.look.lon), top = view ? undefined : sites[0];
   const roomy = (x: number, z: number, r: number) => {
     if (solid(x, z) || wet(x, z)) return false;
     for (let k = 0; k < 12; k++) {
       const a = (k / 12) * Math.PI * 2;
       if (solid(x + Math.cos(a) * r, z + Math.sin(a) * r)) return false;
     }
-    return true;
+    // (Nor may a statue or a tree stand there.)
+    const probe = new THREE.Vector3(x, heightAt(x, z) + .1, z);
+    colliders.resolve(probe, .65);
+    return Math.hypot(probe.x - x, probe.z - z) < .25;
   };
   const door = top ? top.approach : new THREE.Vector3();
   const spawn = top ? door.clone().addScaledVector(top.doorOut, 9) : new THREE.Vector3(0, 0, 0);
@@ -230,19 +231,14 @@ export async function buildEarthPlace(place: GeoPlace, repos: Repo[], say: (m: s
   }
   spawn.y = heightAt(spawn.x, spawn.z);
   const toDoor = new THREE.Vector3(door.x - spawn.x, 0, door.z - spawn.z);
-  const spawnFacing = top ? (toDoor.lengthSq() > 1 ? Math.atan2(toDoor.x, toDoor.z) : Math.atan2(-top.doorOut.x, -top.doorOut.z)) : 0;
-  const nyc = Math.abs(home.lat - 40.75) < 0.25 && Math.abs(home.lon + 73.98) < 0.3;
+  const spawnFacing = view ? Math.atan2(view.x - spawn.x, view.z - spawn.z) : top ? (toDoor.lengthSq() > 1 ? Math.atan2(toDoor.x, toDoor.z) : Math.atan2(-top.doorOut.x, -top.doorOut.z)) : 0;
   // Busy streets: lots of cars and caretakers, all instanced; fewer on slow GPUs (?q=low) and in VR.
   const CARS = 320, BOTS = 300;
-  // Bikes ride with the traffic: everywhere a few couriers, in the Netherlands and Denmark a lot.
-  const BIKES = 110;
-  const bikesFor = (cc: string) => (['nl', 'dk'].includes(cc) ? 110 : ['de', 'be', 'jp', 'cn'].includes(cc) ? 40 : 16);
-  const traffic = new EarthTraffic(chunks.net, CARS, driveLeft(country), nyc ? 0.32 : cityTaxiShare(home.lat, home.lon) || (EU_TAXI_SHARE[country] ?? 0), BIKES);
-  tintCityTaxis(traffic, home.lat, home.lon); // ---- Asia-Pacific & Latin America
-  traffic.bikesWanted = bikesFor(country); traffic.driveLeft = driveLeft(country);
-  traffic.restyle(euVehicles(country)); // ---- Europe & Middle East
-  // Container ships out on the open sea.
-  const ships = new EarthShips(low ? 3 : 6, (x, z) => chunks.waterAt(x, z), () => -e0);
+  // Bikes ride with the traffic: a few couriers.
+  const BIKES = 16;
+  // (About one car in three is a yellow cab.)
+  const traffic = new EarthTraffic(chunks.net, CARS, 0.32, BIKES);
+  const ships = new Harbor((lat, lon) => frame.toLocal(lat, lon), () => -e0);
   const benchesNear = (x: number, z: number, r: number) => {
     const out: number[] = [];
     for (const ch of chunks.chunks.values()) {
@@ -260,44 +256,34 @@ export async function buildEarthPlace(place: GeoPlace, repos: Repo[], say: (m: s
   root.add(traffic.group, peds.group, ships.group);
 
   // Sun for this latitude; local solar time from longitude.
-  const maxElevation = THREE.MathUtils.clamp(90 - Math.abs(home.lat) + 8, 18, 82);
+  const maxElevation = 90 - home.lat + 8;
   const utc = new Date();
   const startHour = (utc.getUTCHours() + utc.getUTCMinutes() / 60 + home.lon / 15 + 48) % 24;
-  const tropical = Math.abs(home.lat) < 28;
 
-  // Neighborhood and city names seen so far (place points live in the tile that holds them).
-  const seenPlaces = new Map<string, { name: string; cls: string; lat: number; lon: number; rank: number }>();
+  // The names of the neighborhoods seen so far (their points live in the tile that holds them). Those across the river are not the city's.
+  const hoods = new Map<string, LatLon & { name: string }>();
   const harvest = () => {
     for (const ch of chunks.chunks.values()) for (const p of ch.places) {
-      const k = `${p.cls}:${p.name}`;
-      if (!seenPlaces.has(k)) seenPlaces.set(k, { name: p.name, cls: p.cls, ...frame.toGeo(p.x, p.z), rank: p.rank });
+      if (hoods.has(p.name) || !['neighbourhood', 'quarter', 'suburb'].includes(p.cls)) continue;
+      const at = frame.toGeo(p.x, p.z);
+      if (inNewYork(at)) hoods.set(p.name, { name: p.name, ...at });
     }
   };
   chunks.onChange = harvest;
   harvest();
-  const cityName = place.label.split(',').map((s) => s.trim()).filter((s) => s && s !== place.name)[0] ?? '';
-
-  const parts = (place.label || '').split(',').map((s) => s.trim()).filter(Boolean);
   const title = place.name;
-  const subtitle = [...new Set(parts.filter((p) => p !== title))].slice(-2).join(', ');
 
-  /** Move to (lat, lon), rebasing the world frame when it's far from the current origin. */
+  /** Move to (lat, lon). Home is always the middle of the world. */
   async function go(lat: number, lon: number, sayT?: (m: string) => void): Promise<THREE.Vector3> {
-    const far2 = haversine(frame.toGeo(0, 0), { lat, lon });
-    const goingHome = haversine(home, { lat, lon }) < HOME_R;
-    if (far2 > 60_000 || (goingHome && !atHome)) {
-      // Rebase the world frame at the destination (keeps coordinates small and the map square).
-      sayT?.('Flying there…');
+    if (!atHome && haversine(home, { lat, lon }) < HOME_R) {
+      sayT?.('Going home…');
       chunks.dispose(); far.dispose();
       for (const g of ghosts.splice(0)) { g.chunks.dispose(); g.holder.removeFromParent(); }
       haveLast = false;
-      const base = goingHome ? home : { lat, lon };
-      frame = new GeoFrame(base.lat, base.lon);
-      const [h0, g] = await Promise.all([pool.elev(frame.mx0, frame.my0).catch(() => 0), goingHome ? null : reverseGeo(lat, lon)]);
-      e0 = h0;
-      country = goingHome ? place.countryCode || country : g?.countryCode || country;
+      frame = new GeoFrame(home.lat, home.lon);
+      e0 = await pool.elev(frame.mx0, frame.my0).catch(() => 0);
       chunks.group.removeFromParent(); far.group.removeFromParent();
-      chunks = new Chunks(frame, e0, pool, colliders, country);
+      chunks = new Chunks(frame, e0, pool, colliders);
       chunks.hidden = hiddenAtHome;
       chunks.onChange = harvest;
       far = new FarTerrain(frame, e0, pool);
@@ -306,11 +292,9 @@ export async function buildEarthPlace(place: GeoPlace, repos: Repo[], say: (m: s
       // Traffic and people follow the new network.
       traffic.net = chunks.net;
       peds.net = chunks.net;
-      traffic.bikesWanted = bikesFor(country); traffic.driveLeft = driveLeft(country);
-      traffic.restyle(euVehicles(country)); // ---- Europe & Middle East
-      atHome = goingHome;
-      sitesGroup.visible = atHome;
-      Object.assign(earth, { frame, e0, atHome, country });
+      atHome = true;
+      sitesGroup.visible = true;
+      Object.assign(earth, { frame, e0, atHome });
       earth.onRebase?.();
     }
     const p = frame.toLocal(lat, lon);
@@ -333,9 +317,7 @@ export async function buildEarthPlace(place: GeoPlace, repos: Repo[], say: (m: s
     const next = new GeoFrame(base.lat, base.lon);
     // Local coordinates are linear in mercator meters, so old → new is an exact scale + offset.
     const s = next.k / old.k;
-    let dmx = old.mx0 - next.mx0;
-    if (dmx > WORLD / 2) dmx -= WORLD; else if (dmx < -WORLD / 2) dmx += WORLD; // across the antimeridian
-    const ox = dmx * next.k, oz = -(old.my0 - next.my0) * next.k;
+    const ox = (old.mx0 - next.mx0) * next.k, oz = -(old.my0 - next.my0) * next.k;
     const A = new THREE.Matrix4().set(s, 0, 0, ox, 0, 1, 0, 0, 0, 0, s, oz, 0, 0, 0, 1);
     const map = (v: THREE.Vector3) => { v.set(v.x * s + ox, v.y, v.z * s + oz); };
     // Older ghosts ride along.
@@ -352,14 +334,13 @@ export async function buildEarthPlace(place: GeoPlace, repos: Repo[], say: (m: s
     far.rebase(next, map, s);
 
     frame = next;
-    chunks = new Chunks(frame, e0, pool, colliders, country);
+    chunks = new Chunks(frame, e0, pool, colliders);
     chunks.hidden = toHome ? hiddenAtHome : new Map();
     chunks.onChange = harvest;
     root.add(chunks.group);
     tune();
     traffic.net = chunks.net;
     peds.net = chunks.net;
-    ships.reset();
     atHome = toHome;
     sitesGroup.visible = atHome;
     Object.assign(earth, { frame, atHome });
@@ -367,8 +348,6 @@ export async function buildEarthPlace(place: GeoPlace, repos: Repo[], say: (m: s
     rebases++;
     earth.onShift?.(map);
     earth.onRebase?.();
-    // Ask which country we're over now (driving side, regional styles).
-    void reverseGeo(base.lat, base.lon).then((g) => { if (g?.countryCode && frame === next) { country = g.countryCode; earth.country = country; traffic.bikesWanted = bikesFor(country); traffic.driveLeft = driveLeft(country); traffic.restyle(euVehicles(country)); } });
   }
   /** Retire ghost chunks the new world has covered, and whole ghosts once they're empty (or old). */
   function pruneGhosts() {
@@ -425,20 +404,6 @@ export async function buildEarthPlace(place: GeoPlace, repos: Repo[], say: (m: s
     ring.tex.needsUpdate = true;
   };
 
-  // Away from home, ask the geocoder which city we're in (at most every 20 s, after moving 1.5 km).
-  let revCity = '', revAt: LatLon | null = null, revTime = -1e9;
-  /** The geocoder found no address under us last time: open sea (or the middle of nowhere). */
-  let revNothing = false;
-  const refreshCity = (g: LatLon) => {
-    if (performance.now() - revTime < 20000 || (revAt && haversine(revAt, g) < 1500)) return;
-    revTime = performance.now(); revAt = g;
-    void reverseGeo(g.lat, g.lon).then((r) => {
-      const parts = (r?.label ?? '').split(',').map((x) => x.trim()).filter(Boolean);
-      revCity = parts.length >= 3 ? parts[1] : parts.length === 2 ? parts[0] : '';
-      revNothing = !r;
-    });
-  };
-
   let atHome = true;
   /** While dropping in somewhere, don't stream around the player's old (now meaningless) position. */
   let teleporting = false;
@@ -452,13 +417,18 @@ export async function buildEarthPlace(place: GeoPlace, repos: Repo[], say: (m: s
     here: () => (atHome ? frame : null),
     show(group) { group.traverse((object) => { object.matrixAutoUpdate = false; object.updateMatrix(); }); sitesGroup.add(group); },
     hide(group) { group.removeFromParent(); },
+    gone: forgetEntrance,
+    // (It has the same building, so it is as large as before, and matters as much in the plan of the city. And it is called the same until something else is heard.)
+    again(site, repo) { repo.tier = site.repo.tier; repo.rank = site.repo.rank; repo.called ??= site.repo.called; site.repo = repo; },
   });
   sites.forEach((site, i) => projectSites.adopt(site, siteGroups[i]));
   const earth: EarthApi = {
-    frame, e0, home, atHome, country,
+    frame, e0, home, atHome,
     onRebase: null,
     heightAt,
     addProjectSites: (newRepos, wanted) => projectSites.add(newRepos, wanted),
+    sitesAside: () => projectSites.reserved,
+    letGo: (names) => projectSites.letGo(names),
     removeProjectSites: (names, keep) => projectSites.remove(names, keep),
     roadNetwork: () => chunks.net,
     traffic,
@@ -475,7 +445,7 @@ export async function buildEarthPlace(place: GeoPlace, repos: Repo[], say: (m: s
           isPrivate: true, language: null, languageColor: null, stars: 0, diskKb: 0, commits: 0, prs: 0,
           pushedAt: '', createdAt: '', score: 0, tier: 'small', hasLogo: false, brandColor: '',
         }));
-        apartmentHosts = chooseEarthSites(homes, candidates, edges, solid, wet, heightAt, HOME_R, sites).sites;
+        apartmentHosts = chooseEarthSites(homes, candidates, edges, solid, wet, heightAt, HOME_R, sites, true).sites;
       }
       return apartmentHosts.map((s) => ({
         id: s.fp.key, name: s.repo.name, door: s.door, out: s.doorOut,
@@ -528,6 +498,7 @@ export async function buildEarthPlace(place: GeoPlace, repos: Repo[], say: (m: s
     },
     onShift: null,
     attach(camera, sky) { cam = camera; dn = sky; },
+    get streamed() { return chunks.radius1; },
     setLite(on) { lite = on; tune(); crowdBudget(); },
     lookingAt() {
       if (!cam) return null;
@@ -535,7 +506,8 @@ export async function buildEarthPlace(place: GeoPlace, repos: Repo[], say: (m: s
       const hit = chunks.landmarks.look(cam, performance.now() / 1000, streetNear);
       if (!hit) return null;
       const hood = earth.area(hit.x, hit.z).place;
-      return { title: hit.title, sub: [hit.sub, hood].filter((t) => t && t !== hit.title).join(' · ') };
+      const site = atHome ? sites.find((s) => Math.hypot(s.fp.cx - hit.x, s.fp.cz - hit.z) < 1) : undefined;
+      return { title: hit.title, sub: [hit.sub, hood].filter((t) => t && t !== hit.title).join(' · '), site };
     },
     setStreetSigns(on) { LandmarkLayer.signsOn = on; chunks.landmarks.setSigns(on); },
     buildingNear(x, z, maxDist = 1.6) {
@@ -557,26 +529,14 @@ export async function buildEarthPlace(place: GeoPlace, repos: Repo[], say: (m: s
     },
     async teleport(lat, lon, sayT) {
       teleporting = true;
-      try { return await go(lat, lon, sayT); } finally { teleporting = false; }
+      try { const to = heldInNewYork({ lat, lon }); return await go(to.lat, to.lon, sayT); } finally { teleporting = false; }
     },
     area(x, z) {
       const g = frame.toGeo(x, z);
-      if (!(atHome && haversine(g, home) < 6000)) refreshCity(g);
-      let hood: { name: string; d: number } | null = null, city: { name: string; d: number } | null = null;
-      for (const p of seenPlaces.values()) {
-        const d = haversine(g, p);
-        if (['neighbourhood', 'quarter', 'suburb'].includes(p.cls) && d < 2500 && (!hood || d < hood.d)) hood = { name: p.name, d };
-        // A big city a bit further away beats a small town next door (Midtown is in New York, not Weehawken).
-        const w = d * (p.cls === 'city' ? 0.3 : p.cls === 'town' ? 1 : 2.5);
-        if (['city', 'town', 'village'].includes(p.cls) && d < 30000 && (!city || w < city.d)) city = { name: p.name, d: w };
-      }
-      // Near home, the geocoder's city ("New York") beats whatever town point happens to be loaded.
-      const nearHome = atHome && haversine(g, home) < 6000 && cityName;
-      const cityLabel = nearHome ? cityName : revCity || city?.name || '';
-      const away = !(atHome && haversine(g, home) < 6000);
-      const placeName = hood?.name ?? (cityLabel || (!away ? title : revNothing ? 'Over open water' : ''));
-      const sub = hood ? cityLabel : '';
-      return { place: placeName, sub };
+      if (!inNewYork(g)) return { place: '', sub: '' };
+      let hood: string | null = null, near = 2500;
+      for (const p of hoods.values()) { const d = haversine(g, p); if (d < near) { near = d; hood = p.name; } }
+      return hood ? { place: hood, sub: 'New York' } : { place: 'New York', sub: '' };
     },
     stats() {
       let b = 0;
@@ -607,22 +567,21 @@ export async function buildEarthPlace(place: GeoPlace, repos: Repo[], say: (m: s
   };
 
   return {
-    title, subtitle,
+    title,
     group: root, colliders, sites, spawn, spawnFacing,
     world: {
       colliders, canFly: true,
       groundY: heightAt,
-      support: (x, z, y) => Math.max(heightAt(x, z) + chunks.curbAt(x, z), chunks.deckAt(x, z, y)),
+      support: (x, z, y) => Math.max(heightAt(x, z) + chunks.standAt(x, z), chunks.deckAt(x, z, y)),
       water: (x, z) => chunks.waterAt(x, z),
     },
     sky: {
-      turbidity: tropical ? 4 : 6, rayleigh: tropical ? 2 : 1.4,
-      fogColorDay: new THREE.Color(tropical ? 0xbfe0f0 : 0xbcd3e6), fogColorNight: new THREE.Color(0x14203a),
-      fogDensity: 0.00055, sunAzimuth: home.lat >= 0 ? 180 : 0, maxElevation,
+      turbidity: 6, rayleigh: 1.4,
+      fogColorDay: new THREE.Color(0xbcd3e6), fogColorNight: new THREE.Color(0x14203a),
+      fogDensity: 0.00055, sunAzimuth: 180, maxElevation,
     },
     startHour,
     airspace: { minX: -2500, maxX: 2500, minZ: -2500, maxZ: 2500 },
-    map: { bounds: { minX: -HOME_R, maxX: HOME_R, minZ: -HOME_R, maxZ: HOME_R }, zSouth: 1, background: '#262a31', draw() { /* the Earth uses the tile minimap */ } },
     locationName(x, z) {
       const names = namesNear(x, z);
       if (!names.length) return earth.area(x, z).place || (atHome ? title : 'In the air');
@@ -661,7 +620,7 @@ export async function buildEarthPlace(place: GeoPlace, repos: Repo[], say: (m: s
       }
       traffic.update(dt, player);
       peds.update(dt, player);
-      ships.update(dt, player);
+      ships.update(player);
       updateWater(time);
       updateGlow(time);
       dimCrowns();

@@ -530,7 +530,8 @@ export function installCityPulse(o: CityPulseOptions) {
   const col = new THREE.Color();
   return {
     group,
-    update(dt: number, player: THREE.Vector3, agl: number) {
+    /** `agl`: how high above the ground you are out there. None on the map: there every building says it on its card, and nothing is called out. */
+    update(dt: number, player: THREE.Vector3, agl: number | null) {
       const on = o.visible();
       group.visible = on;
       if (!on) return;
@@ -571,7 +572,7 @@ export function installCityPulse(o: CityPulseOptions) {
         let s = officesVersion() + JSON.stringify([...(otherAgents ?? [])]);
         for (const a of o.agents()) if (live(a)) s += a.id;
         if (s !== agentsSig) { agentsSig = s; fx.forEach(apply); }
-        walkBy(player, agl);
+        if (agl !== null) walkBy(player, agl);
         // A release in the last day goes up once when you first come close.
         for (const f of fx) {
           if (f.firstSight) continue;

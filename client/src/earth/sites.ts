@@ -4,10 +4,11 @@
 import * as THREE from 'three';
 import type { Repo } from '../../../shared/types.ts';
 import { loadLogo, logoTexture } from '../city/buildings.ts';
-import { projectColor, projectCrown } from '../city/marks.ts';
-import { buildEntrance, entranceDepth } from '../city/entrance.ts';
-import { hashStr } from '../city/layout.ts';
+import { projectColor, projectCrown, signName } from '../city/marks.ts';
+import { buildEntrance, entranceDepth, entrancesReady } from '../city/entrance.ts';
+import { hashStr } from '../city/hash.ts';
 import type { Site } from '../place.ts';
+import { downtown, headquarters, outOfView, TURN, type Plot } from './downtown.ts';
 import type { NEdge } from './net.ts';
 
 /** A real building footprint in world coordinates (from a loaded chunk). */
@@ -22,6 +23,9 @@ export interface HostFp {
   color: number;
   /** A named place inside (museum, church, attraction…): never taken over. */
   landmark?: boolean;
+  /** Of a building of New York (build/types.ts): its main roof, and where a sign has room. */
+  crown?: { ring: number[]; y: number };
+  signs?: { x: number; z: number; nx: number; nz: number; len: number; top: number }[];
 }
 
 export interface EarthSite extends Site { fp: HostFp }
@@ -52,7 +56,7 @@ function segDist(x: number, z: number, ax: number, az: number, bx: number, bz: n
 export function chooseEarthSites(
   repos: Repo[], fps: HostFp[], edges: NEdge[],
   solid: (x: number, z: number) => boolean, wet: (x: number, z: number) => boolean, ground: (x: number, z: number) => number,
-  radius: number, occupied: EarthSite[] = [],
+  radius: number, occupied: EarthSite[] = [], /** They may stand in the middle too, between the others. */ inside = false,
 ): { sites: EarthSite[]; leftovers: Repo[] } {
   const segs = new SegGrid<{ ax: number; az: number; bx: number; bz: number; w: number; drive: boolean }>();
   for (const e of edges) for (let i = 0; i + 3 < e.pts.length; i += 2) {
@@ -91,46 +95,69 @@ export function chooseEarthSites(
   // Supertalls (300 m+) are the skyline everyone knows; they stay themselves too.
   const usable = fps.filter((f) => f.area >= 60 && !f.landmark && f.h < 300 && Math.hypot(f.cx, f.cz) < radius * 0.9);
   const dist0 = (f: HostFp, x = 0, z = 0) => Math.hypot(f.cx - x, f.cz - z);
-  // Your own repos pick first, exactly as if they were alone; showcase projects (other people's famous
-  // repos) only take buildings that are left afterwards.
+  // The ones that have the middle pick first (downtown.ts), then the rest of your own, exactly as if they were alone; showcase
+  // projects (other people's famous repos) only take buildings that are left afterwards.
   const byScore = (list: Repo[]) => [...list].sort((a, b) => b.score - a.score);
-  const sorted = [...byScore(repos.filter((r) => !r.showcase)), ...byScore(repos.filter((r) => r.showcase))];
+  const planned = repos.filter((r) => r.rank !== undefined).sort((a, b) => a.rank! - b.rank!), others = repos.filter((r) => r.rank === undefined);
+  const sorted = [...planned, ...byScore(others.filter((r) => !r.showcase)), ...byScore(others.filter((r) => r.showcase))];
   const sites: EarthSite[] = [];
   const taken = new Set<HostFp>();
   const reserved = new Set(occupied.map((site) => site.fp.key));
   const spacedFrom = (d: Door, existing: EarthSite[]) => existing.every((s) => s.door.distanceTo(d.door) > 14);
-  const claim = (repo: Repo, pool: HostFp[]) => {
+  // (Looked for once for each wall that is asked for: the same building is thought of for many projects.)
+  const doors = new Map<string, Door | null>();
+  const doorFor = (repo: Repo, f: HostFp) => {
+    const min = repo.tier === 'small' ? 3.5 : 6, key = `${f.key} ${min}`;
+    if (!doors.has(key)) doors.set(key, findDoor(f, min));
+    const door = doors.get(key)!;
+    return door && spacedFrom(door, occupied) ? door : null;
+  };
+  const put = (repo: Repo, f: HostFp, door: Door) => { taken.add(f); sites.push(makeSite(repo, f, door)); };
+  const claimIn = (repo: Repo, pool: HostFp[]) => {
     for (const f of pool) {
       if (taken.has(f) || reserved.has(f.key)) continue;
-      const door = findDoor(f, repo.tier === 'small' ? 3.5 : 6);
-      if (!door || !spacedFrom(door, occupied) || !spacedFrom(door, sites)) continue;
-      taken.add(f);
-      sites.push(makeSite(repo, f, door));
+      const door = doorFor(repo, f);
+      if (!door || !spacedFrom(door, sites)) continue;
+      put(repo, f, door);
       return true;
     }
     return false;
   };
-  const tallPool = usable.filter((f) => dist0(f) < radius * 0.7).sort((a, b) => (b.h - dist0(b) * 0.3) - (a.h - dist0(a) * 0.3));
+  const level = ground(0, 0), plot = (f: HostFp): Plot & { f: HostFp } => ({ cx: f.cx, cz: f.cz, h: f.h, top: f.top - level, wide: Math.sqrt(f.area) / 2, ring: f.ring, f }), inMiddle = (s: EarthSite) => s.repo.rank !== undefined;
+  // (One plot for each building, wherever it is looked at: none stands before itself.)
+  const plots = new Map(fps.map((f) => [f, plot(f)])), free = usable.filter((x) => !reserved.has(x.key)).map((f) => plots.get(f)!), every = [...plots.values()];
+  // The headquarters before all of them: the start screen is about it, and the others leave it the view.
+  const chief = planned.find((r) => r.chatProject === 'general'), its = chief && headquarters(free, (p) => !!doorFor(chief, p.f), every);
+  if (its) put(chief!, its.f, doorFor(chief!, its.f)!);
+  for (const turn of new Set(planned.map((r) => Math.floor(r.rank! / TURN)))) {
+    const there = [...occupied, ...sites].filter(inMiddle).map((s) => plot(s.fp));
+    for (const [repo, { f }] of downtown(planned.filter((r) => Math.floor(r.rank! / TURN) === turn && !(its && r === chief)), free, (repo, p) => !!doorFor(repo, p.f), there, every)) put(repo, f, doorFor(repo, f)!);
+  }
+  // Nobody else stands between them, unless there is no other building left.
+  const around = !inside && [...occupied, ...sites].some(inMiddle);
+  const far = around ? new Set(usable.filter((f) => outOfView(plot(f)))) : null;
+  /** From the first of some pools that has one: out there from any of them, and only then between the others. */
+  const claim = (repo: Repo, ...pools: [HostFp[], number][]) => [...far ? [far] : [], null].some((only) => pools.some(([pool, most]) => claimIn(repo, (only ? pool.filter((f) => only.has(f)) : pool).slice(0, most))));
+  const tallPool = usable.filter((f) => far?.has(f) || dist0(f) < radius * 0.7).sort((a, b) => (b.h - dist0(b) * 0.3) - (a.h - dist0(a) * 0.3)), nearest = usable.filter((f) => f.h >= 15).sort((a, b) => dist0(a) - dist0(b));
   const leftovers: Repo[] = [], guestLeftovers: Repo[] = [];
   let hub: HostFp | null = occupied[0]?.fp ?? null;
   for (const guests of [false, true]) {
-    const pass = sorted.filter((r) => !!r.showcase === guests);
+    const pass = sorted.filter((r) => !!r.showcase === guests && !sites.some((s) => s.repo === r));
     if (!pass.length) continue;
     const left = guests ? guestLeftovers : leftovers;
     const big = pass.filter((r) => r.tier === 'landmark' || r.tier === 'tower');
     const rest = pass.filter((r) => r.tier === 'midrise' || r.tier === 'small');
     for (const repo of big) {
       const minH = repo.tier === 'landmark' ? 45 : 25;
-      if (claim(repo, tallPool.filter((f) => f.h >= minH).slice(0, 80))) continue;
-      // The tall ones nearby are spoken for: the nearest decent real building instead.
-      if (!claim(repo, usable.filter((f) => f.h >= 15).sort((a, b) => dist0(a) - dist0(b)).slice(0, 400))) left.push(repo);
+      // (Where the tall ones nearby are spoken for: the nearest decent real building instead.)
+      if (!claim(repo, [tallPool.filter((f) => f.h >= minH), 80], [nearest, 400])) left.push(repo);
     }
     hub ??= sites[0]?.fp ?? null;
     const hx = hub?.cx ?? 0, hz = hub?.cz ?? 0;
     for (const repo of rest) {
       const [lo, hi] = repo.tier === 'midrise' ? [12, 70] : [3, 22];
       const pool = usable.filter((f) => f.h >= lo && f.h <= hi && (repo.tier === 'small' ? f.area < 1500 : f.area > 150)).sort((a, b) => dist0(a, hx, hz) - dist0(b, hx, hz));
-      if (!claim(repo, pool.slice(0, 160))) left.push(repo);
+      if (!claim(repo, [pool, 160])) left.push(repo);
     }
   }
   // Showcase projects without a building only count (and make the caller look farther out) when they
@@ -164,7 +191,7 @@ export async function buildEarthRepo(site: EarthSite): Promise<THREE.Group> {
   const H = fp.top;
   const r = fp.ring, n = r.length / 2;
 
-  const img = await loadLogo(repo.name, repo.hasLogo);
+  const [img] = await Promise.all([loadLogo(repo.name, repo.hasLogo), entrancesReady()]);
   const logoMat = new THREE.MeshBasicMaterial({ map: logoTexture(site, img) });
   const plane = new THREE.PlaneGeometry(1, 1);
   const walls: { mx: number; mz: number; ox: number; oz: number; len: number }[] = [];
@@ -175,7 +202,16 @@ export async function buildEarthRepo(site: EarthSite): Promise<THREE.Group> {
     if (len >= 4) walls.push({ mx: (ax + bx) / 2, mz: (az + bz) / 2, ox: -(bz - az) / len, oz: (bx - ax) / len, len });
   }
   const out = site.doorOut;
-  if (fp.h > 22 && walls.length) {
+  // A sign on the wall itself, no larger than signs on such a building are.
+  if (fp.signs) for (const w of fp.h > 14 ? fp.signs : []) {
+    const s = Math.min(w.len * 0.5, 14, fp.h * 0.22);
+    if (s < 2.5) continue;
+    const m = new THREE.Mesh(plane, logoMat);
+    m.position.set(w.x + w.nx * 0.35, w.top - s / 2 - 2.2, w.z + w.nz * 0.35);
+    m.rotation.y = Math.atan2(w.nx, w.nz);
+    m.scale.setScalar(s);
+    group.add(m);
+  } else if (fp.h > 22 && walls.length) {
     const score = (w: typeof walls[0]) => (w.ox * out.x + w.oz * out.z) * Math.min(w.len, 30);
     const front = [...walls].sort((a, b) => score(b) - score(a))[0];
     const back = [...walls].sort((a, b) => score(a) - score(b))[0];
@@ -190,14 +226,14 @@ export async function buildEarthRepo(site: EarthSite): Promise<THREE.Group> {
     }
   }
 
-  // Its own color around the roof line and over the roof (city/marks.ts): from above, this building is that project.
-  group.add(projectCrown(r, H, projectColor(repo), repo.name));
+  // Its own color around the roof line (city/marks.ts). A building of New York stays as it is, with a line along the edge of its roof.
+  group.add(fp.crown ? projectCrown(fp.crown.ring, fp.crown.y + 0.9, projectColor(repo), repo.name, false) : projectCrown(r, H, projectColor(repo), repo.name));
 
   // Entrance: a glass lobby pavilion with doors, canopy, letters and a logo (city/entrance.ts).
   const logoTex = logoMat.map!;
   group.add(buildEntrance({
     door: site.door, out, wallLen: wallLenAt(fp, site), maxH: fp.top - site.door.y, tier: repo.tier,
-    name: repo.name, brand: repo.brandColor || '#6b7a8f', logo: logoTex, seed: hashStr(repo.name),
+    name: signName(repo), brand: repo.brandColor || '#6b7a8f', logo: logoTex, seed: hashStr(repo.name),
   }));
   return group;
 }

@@ -127,6 +127,8 @@ export class TemporalUpscale extends Pass {
 
   /** Forget the history (the scene changed under the camera). */
   reset() { this.hasHist = false; }
+  /** Nobody looks: the last picture is let go of. */
+  rest() { this.hist.dispose(); this.reset(); }
 
   /** Before the scene is drawn: shift the camera's projection by this frame's fraction of a pixel. */
   begin(cam: THREE.PerspectiveCamera, srcW: number, srcH: number) {

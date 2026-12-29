@@ -1,4 +1,4 @@
-// Things on the landing page whose code is fetched when they are asked for. One at a time: pressed twice it opens once,
+// Things on the first page whose code is fetched when they are asked for. One at a time: pressed twice it opens once,
 // asked for something else meanwhile only that opens, and an answer that comes too late opens nothing.
 
 /** Longer than this and it is said that it did not open. */

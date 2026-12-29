@@ -3,6 +3,7 @@
 // move (wheels, propeller, paddle) are separate objects the vehicle animates.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { burntOut, flame } from '../glow.ts';
 
 export interface Model {
   group: THREE.Group;
@@ -278,10 +279,10 @@ export function shuttleModel(): Model {
     f.position.set(x, Y + y, -10.3);
     flames.add(f);
   }
-  const glowLight = new THREE.PointLight(0xff9a4a, 0, 60, 2);
+  const glowLight = flame(0xff9a4a, 60);
   glowLight.position.set(0, Y, -12);
   flames.add(glowLight);
   group.add(flames);
-  const dispose = () => { b.dispose(); og.dispose(); ig.dispose(); outer.dispose(); inner.dispose(); glowLight.dispose(); };
+  const dispose = () => { b.dispose(); og.dispose(); ig.dispose(); outer.dispose(); inner.dispose(); burntOut(glowLight); };
   return { group, wheels, parts: { flames, glow: glowLight }, dispose };
 }

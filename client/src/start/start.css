@@ -1,0 +1,109 @@
+/* The start screen (start/index.ts): a menu on the left, over the city itself. Until the city is drawn a picture of it is there,
+   and everything else of the page waits out of sight. The loading screen on your own computer is the same screen, with the steps
+   in the place of the menu. */
+#title.ows, #loading.over { --ows-gut: clamp(24px, 5vw, 72px);
+  /* Dark where the words are, however large the window is, and clear where the city is. */
+  --ows-dark: linear-gradient(90deg, rgba(12, 14, 18, .84) 0, rgba(12, 14, 18, .76) calc(var(--ows-gut) + 260px), rgba(12, 14, 18, .58) calc(var(--ows-gut) + 440px), rgba(12, 14, 18, .2) calc(var(--ows-gut) + 700px), rgba(12, 14, 18, 0) calc(var(--ows-gut) + 940px)); }
+#title.ows { display: block; padding: 0; overflow: hidden; background: none; color: #fff; font-size: 17px; --so-eye: #14161a; }
+#title.jumping { visibility: hidden; }
+body.at-start > :not(#title, #game, #panel-root, #loading, dialog, script, style) { visibility: hidden !important; }
+body.at-start:not(.settings-open) #panel-root { z-index: 30; }
+
+.ows-picture { position: absolute; inset: 0; background: #1b2430 63% 50% / cover no-repeat; opacity: 0; transition: opacity .7s ease; }
+.ows-picture.on { opacity: 1; }
+.ows-shade { position: absolute; inset: 0; background: var(--ows-dark); }
+.ows-body { position: absolute; inset: 0; display: grid; grid-template-rows: minmax(0, 1fr) auto; }
+.ows-menu { align-self: center; box-sizing: border-box; width: min(100%, calc(var(--ows-gut) + 460px)); max-height: 100%; padding: 32px 0 16px var(--ows-gut); overflow-y: auto; scrollbar-width: none; animation: ows-in .6s var(--so-ease) backwards; }
+.ows-menu::-webkit-scrollbar { display: none; }
+@keyframes ows-in { from { opacity: 0; transform: translateY(12px); } }
+.so .ows-menu h1 { margin: 22px 0 12px -5px; font-size: 96px; font-weight: 600; line-height: .95; letter-spacing: -.055em; }
+.so .ows-menu h2 { margin: 0 0 18px -2px; font-size: 52px; font-weight: 600; line-height: 1; letter-spacing: -.045em; }
+.so .ows-now { min-height: 29px; font-size: 20px; line-height: 1.45; color: rgba(255, 255, 255, .9); text-wrap: pretty; }
+.ows-now span { display: inline-block; }
+.so .ows-go { display: inline-block; margin: 32px 0 24px; padding: 17px 34px; border-radius: 999px; background: #fff; color: #1a1a18; font-size: 19px; font-weight: 600; line-height: 1.45; text-align: center; transition: transform .15s ease, background .15s ease; }
+.so .ows-go:hover { transform: translateY(-1px); background: #f1f1ee; }
+.so .ows-go:active { transform: scale(.985); }
+.ows-menu ul { margin-left: -14px !important; }
+.so .ows-menu li button { display: flex; align-items: center; gap: 16px; width: 100%; min-height: 54px; padding: 10px 14px; border-radius: 10px; font-size: 22px; font-weight: 500; line-height: 1.35; letter-spacing: -.015em; transition: background .12s; }
+.so .ows-menu li button:hover, .so .ows-menu li button:focus-visible { background: rgba(255, 255, 255, .14); }
+.ows-label { flex: 1; min-width: 0; }
+.ows-label small { display: block; margin-top: 2px; font-size: 16px; font-weight: 400; line-height: 1.4; letter-spacing: 0; color: rgba(255, 255, 255, .78); text-wrap: pretty; }
+/* Where to: the words and the search stay, and the list goes by under them. */
+/* (As high as it begins, however few are left of the list: nothing moves under your hands while you type.) */
+.ows-places:not([hidden]) { display: flex; flex-direction: column; height: min(100%, 780px); overflow: hidden; padding-bottom: 8px; }
+.ows-places form { display: flex; flex: none; height: 56px; margin-right: 6px; border-radius: 999px; background: rgba(255, 255, 255, .18); }
+.ows-places form:has(input:focus-visible) { outline: 2px solid #fff; outline-offset: 3px; }
+.so .ows-places input { flex: 1; min-width: 0; height: 100%; padding: 0 8px 0 24px; border: 0; outline: 0; background: none; color: #fff; font: 500 18px/1.4 var(--so-sans); appearance: none; }
+.ows-places input::placeholder { color: rgba(255, 255, 255, .78); }
+.ows-places input::-webkit-search-cancel-button { display: none; }
+.so .ows-places form button { flex: none; height: 100%; padding: 0 26px; border-radius: 999px; background: #fff; color: #1a1a18; font-size: 17px; font-weight: 600; }
+.so .ows-places form button:hover { background: #f1f1ee; }
+.so .ows-found { flex: none; margin: 14px 0 0; font-size: 17px; color: rgba(255, 255, 255, .85); }
+.ows-found:empty { display: none; }
+.ows-places ul { flex: 1 1 auto; min-height: 0; margin-top: 12px !important; padding: 2px 0 28px; overflow-y: auto; scrollbar-width: none; -webkit-mask-image: linear-gradient(#000 calc(100% - 40px), transparent); mask-image: linear-gradient(#000 calc(100% - 40px), transparent); }
+.ows-places ul::-webkit-scrollbar { display: none; }
+.ows-places .ows-back { flex: none; align-self: flex-start; }
+.ows-side { flex: none; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 17px; font-weight: 400; letter-spacing: 0; color: rgba(255, 255, 255, .8); font-variant-numeric: tabular-nums; }
+.so .ows-back { margin: 14px 0 0 -14px; padding: 10px 14px; border-radius: 10px; font-size: 18px; font-weight: 500; color: rgba(255, 255, 255, .85); }
+.so .ows-back:hover, .so .ows-back:focus-visible { background: rgba(255, 255, 255, .14); color: #fff; }
+.so.ows :focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+.so.ows .ows-places input:focus-visible { outline: 0; }
+.so.ows li button:focus-visible, .so.ows .ows-back:focus-visible { outline-offset: -2px; }
+.so.ows[aria-busy] [data-go="settings"] { cursor: progress; }
+.so .ows-foot { box-sizing: content-box; min-height: 24px; padding: 0 24px 32px var(--ows-gut); font-size: 16px; line-height: 1.5; color: rgba(255, 255, 255, .8); text-wrap: pretty; }
+
+/* Going in: the words leave first, and what lies over the city comes once the camera is on its way. */
+#title.ows.leaving { pointer-events: none; }
+.ows.leaving .ows-body { opacity: 0; transform: translateX(-16px); transition: opacity .22s ease, transform .3s ease; }
+.ows.leaving :is(.ows-shade, .ows-picture) { opacity: 0; transition: opacity .7s ease; }
+.ows.waited .ows-body { display: none; }
+body.just-in > :is(#hud, #toasts, #labels, .ow-face, .ow-now, .ow-nav, .ow-work) { animation: ows-fade .5s ease .35s backwards; }
+@keyframes ows-fade { from { opacity: 0; } }
+
+/* The loading screen, on your own computer. */
+#loading.over { place-items: center start; padding: 32px var(--ows-gut); color: rgba(255, 255, 255, .9); background: var(--ows-dark), var(--picture, none) 63% 50% / cover no-repeat #1b2430;
+  --lp-bg: #14161a; --lp-dim: rgba(255, 255, 255, .14); --lp-edge: rgba(255, 255, 255, .3); --lp-ink: #ffffff; --lp-ink-2: rgba(255, 255, 255, .9); --lp-ink-3: rgba(255, 255, 255, .78); --lp-on: #1a1a18; --lp-ok: #5fcb95; }
+#loading.over h2 { margin-left: -2px; font-size: 52px; line-height: 1; letter-spacing: -.045em; }
+#loading.over .ld-credits { left: var(--ows-gut); right: 24px; text-align: left; font-size: 14px; }
+
+@media (max-width: 700px) {
+  #title.ows, #loading.over { --ows-dark: linear-gradient(0deg, rgba(12, 14, 18, .92) 0, rgba(12, 14, 18, .84) 380px, rgba(12, 14, 18, .66) 540px, rgba(12, 14, 18, .12) 740px); }
+  .ows-menu { align-self: end; width: 100%; padding: 24px 24px 8px; }
+  .ows-menu > .so-op { width: 48px; height: 48px; }
+  .so .ows-menu h1 { margin: 16px 0 8px -3px; font-size: 60px; }
+  .so .ows-menu h2 { font-size: 40px; }
+  .so .ows-places input { padding-left: 20px; }
+  .so .ows-places form button { padding: 0 20px; }
+  .ows.choosing .ows-shade { background: rgba(12, 14, 18, .8); }
+  /* (Two lines each, as they are once the city is there: so nothing moves then.) */
+  .so .ows-now { min-height: 2.9em; font-size: 18px; }
+  .so .ows-go { display: block; width: 100%; margin: 20px 0 12px; padding: 14px 24px; }
+  .so .ows-menu li button { min-height: 50px; font-size: 20px; }
+  .so .ows-foot { min-height: 48px; padding: 4px 24px calc(20px + env(safe-area-inset-bottom, 0px)); }
+  #loading.over { place-items: end start; padding-bottom: 72px; }
+  #loading.over h2 { font-size: 40px; }
+  #loading.over .ld { min-height: 300px; }
+}
+/* A large screen: a size larger. */
+@media (min-width: 1800px) and (min-height: 1000px) {
+  #title.ows, #loading.over { --ows-gut: 112px; }
+  .ows-menu, .so .ows-foot, #loading.over .ld { zoom: 1.25; }
+  .ows-menu, .so .ows-foot { padding-left: calc(var(--ows-gut) / 1.25); }
+  .ows-menu { width: 552px; }
+}
+/* A low window: everything a size smaller, so that the whole menu is in it. */
+@media (max-height: 760px) and (min-width: 701px) {
+  .ows-menu { padding-top: 20px; }
+  .ows-menu > .so-op { width: 46px; height: 46px; }
+  .so .ows-menu h1 { margin: 14px 0 8px -4px; font-size: 72px; }
+  .so .ows-go { margin: 20px 0 14px; padding: 13px 30px; font-size: 18px; }
+  .so .ows-menu li button { min-height: 46px; padding-block: 7px; font-size: 20px; }
+  .so .ows-foot { padding-bottom: 20px; }
+}
+@media (max-height: 560px) and (min-width: 701px) {
+  .ows-menu > .so-op { display: none; }
+  .so .ows-menu h1 { margin-top: 0; font-size: 56px; }
+  .so .ows-go { margin: 14px 0 8px; padding-block: 10px; }
+  .so .ows-menu li button { min-height: 42px; }
+}
+@media (prefers-reduced-motion: reduce) { .ows-picture, .ows.leaving :is(.ows-body, .ows-shade, .ows-picture), body.just-in > * { animation: none !important; transition: none !important; } }

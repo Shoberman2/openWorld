@@ -2,27 +2,26 @@
 // over (or at their coordinates), swaps detail by distance, gives them collisions up close, lights
 // them at night, and adds Times Square's screens and the street-name signs to detailed chunks. It
 // also answers "what am I looking at" for the HUD.
+import { readable } from './address.ts';
 import * as THREE from 'three';
 import type { Colliders } from '../../player.ts';
 import { shared } from '../../engine.ts';
 import type { ChunkOut, FootprintData } from '../build/types.ts';
 import type { Chunk } from '../chunks.ts';
 import type { GeoFrame } from '../frame.ts';
-import { haversine } from '../frame.ts';
-import { LANDMARKS, type Landmark } from './catalog.ts';
+import { LANDMARKS, NAMED, type Landmark } from './catalog.ts';
 import { nightMats, type Built } from './kit.ts';
-import { BUILDERS, latticeNight } from './models.ts';
-import './west-models.ts'; // ---- West Coast: registers its builders
-import { buildSigns, signStyleKey, type StreetSigns } from './signs.ts';
+import { BUILDERS } from './models.ts';
+import { buildSigns, type StreetSigns } from './signs.ts';
 import { TKTS, buildScreens, screenTime, tktsSteps } from './timessq.ts';
-// ---- Asia-Pacific & Latin America
-import { buildApacStreet } from './apac-street.ts';
 
 /** What the chunk manager exposes to the layer. */
 interface Host {
   frame: GeoFrame;
+  /** The sea is this far under the zero of the local heights. */
+  e0: number;
   heightAt(x: number, z: number): number | null;
-  waterAt(x: number, z: number): number;
+  standAt(x: number, z: number): number;
   chunkAt(x: number, z: number): Chunk | undefined;
 }
 
@@ -40,8 +39,7 @@ interface Placed {
   dirty: boolean;
 }
 
-const DETAIL = 1500, DRAW = 9000, COLLIDE = 700;
-const NYC = { lat0: 40.49, lat1: 40.92, lon0: -74.27, lon1: -73.68 };
+const DETAIL = 1500, DRAW = 9000, FAR = 26000, COLLIDE = 700;
 
 export interface LookHit { title: string; sub: string; x: number; z: number }
 
@@ -50,7 +48,6 @@ export class LandmarkLayer {
   private placed: Placed[] = [];
   private poleGeo = new THREE.CylinderGeometry(0.06, 0.08, 3.72, 8).translate(0, 1.86, 0);
   private poleMat = new THREE.MeshStandardMaterial({ color: 0x1d3b2a, roughness: 0.6, metalness: 0.4 });
-  private styleKey: string;
   private tkts: THREE.Group | null = null;
   private lastCheck = -1;
   /** Detailed chunks' footprints in world space, bucketed by 40 m, for look-at. */
@@ -62,25 +59,18 @@ export class LandmarkLayer {
   /** Each detailed chunk's street signs (blades are built near the player). */
   private signs = new Map<string, { s: StreetSigns; x0: number; z0: number }>();
 
-  constructor(private host: Host, private colliders: Colliders, country: string) {
+  constructor(private host: Host, private colliders: Colliders) {
     this.group.name = 'landmarks';
-    const o = host.frame.toGeo(0, 0);
-    const nyc = country === 'us' && o.lat > NYC.lat0 && o.lat < NYC.lat1 && o.lon > NYC.lon0 && o.lon < NYC.lon1;
-    this.styleKey = signStyleKey(country, nyc);
-    // Only landmarks within reach of this frame (it's rebased on long trips).
     for (const l of LANDMARKS) {
-      if (haversine(o, l) > 60_000) continue;
       const p = host.frame.toLocal(l.lat, l.lon);
       this.placed.push({ l, built: null, claims: new Map(), sig: '', x: p.x, z: p.z, y: 0, rot: l.road ? Math.PI / 2 - (l.bearing * Math.PI) / 180 : (-l.bearing * Math.PI) / 180, solids: [], radius: l.height, collide: false, dirty: true });
     }
-    if (haversine(o, TKTS) < 60_000) {
-      const p = host.frame.toLocal(TKTS.lat, TKTS.lon);
-      this.tkts = tktsSteps();
-      this.tkts.position.set(p.x, 0, p.z);
-      this.tkts.rotation.y = (-TKTS.bearing * Math.PI) / 180;
-      this.tkts.visible = false;
-      this.group.add(this.tkts);
-    }
+    const p = host.frame.toLocal(TKTS.lat, TKTS.lon);
+    this.tkts = tktsSteps();
+    this.tkts.position.set(p.x, 0, p.z);
+    this.tkts.rotation.y = (-TKTS.bearing * Math.PI) / 180;
+    this.tkts.visible = false;
+    this.group.add(this.tkts);
   }
 
   /** A chunk arrived: take its landmark claims, and dress detailed chunks (signs, screens). */
@@ -96,13 +86,10 @@ export class LandmarkLayer {
       p.dirty = true;
     }
     if (o.lod !== 0) return;
-    const signs = buildSigns(o.edges, o.size, this.styleKey, this.poleGeo, this.poleMat, o.poles, o.footprints);
+    const signs = buildSigns(o.edges, o.size, this.poleGeo, this.poleMat, o.poles, o.footprints);
     if (signs) { signs.group.visible = this.showSigns; ch.group.add(signs.group); this.signs.set(ch.key, { s: signs, x0: ch.x0, z0: ch.z0 }); }
     const screens = buildScreens(this.host.frame, o.footprints, ch.x0, ch.z0);
     if (screens) ch.group.add(screens);
-    // ---- Asia-Pacific & Latin America: vertical shop signs, the Shibuya screens.
-    const apac = buildApacStreet(this.host.frame, o.footprints, o.edges, ch.x0, ch.z0, o.size);
-    if (apac) ch.group.add(apac);
     // Footprints for look-at.
     const keys: string[] = [];
     for (const f of o.footprints) {
@@ -138,33 +125,18 @@ export class LandmarkLayer {
     const sig = claims.map((c) => `${c.ring.length}:${Math.round(c.ring[0])}`).sort().join('|');
     if (p.built && sig === p.sig) return;
     p.sig = sig;
-    let span: number | undefined;
-    // Bridges: the map's tower parts fall into two clusters; the model spans between them.
-    if (p.l.road && !p.l.keepPlace && claims.length >= 2) {
-      const cs = claims.map((c) => ringCenter(c.ring));
-      let a = cs[0], b = cs[0], far = 0;
-      for (const c of cs) { const d = Math.hypot(c.x - cs[0].x, c.z - cs[0].z); if (d > far) { far = d; b = c; } }
-      far = 0;
-      for (const c of cs) { const d = Math.hypot(c.x - b.x, c.z - b.z); if (d > far) { far = d; a = c; } }
-      const A = { x: 0, z: 0, n: 0 }, B = { x: 0, z: 0, n: 0 };
-      for (const c of cs) { const t = Math.hypot(c.x - a.x, c.z - a.z) < Math.hypot(c.x - b.x, c.z - b.z) ? A : B; t.x += c.x; t.z += c.z; t.n++; }
-      if (far > 150 && A.n && B.n) {
-        const ax = A.x / A.n, az = A.z / A.n, bx = B.x / B.n, bz = B.z / B.n;
-        span = Math.hypot(bx - ax, bz - az);
-        p.x = (ax + bx) / 2; p.z = (az + bz) / 2;
-        p.rot = Math.atan2(-(bz - az), bx - ax);
-      }
-    }
     // Anchor: the claimed footprints' area-weighted center (the map knows where the building is).
-    if (claims.length && !p.l.road) {
+    if (claims.length && !p.l.road && !Array.isArray(p.l.exact)) {
       let ax = 0, az = 0, aw = 0, base = Infinity;
       for (const c of claims) {
         const a = Math.abs(ringArea(c.ring)), m = ringCenter(c.ring);
         ax += m.x * a; az += m.z * a; aw += a; base = Math.min(base, c.base);
       }
-      if (aw > 0) { p.x = ax / aw; p.z = az / aw; }
+      if (aw > 0 && !p.l.exact) { p.x = ax / aw; p.z = az / aw; }
       p.y = base;
     }
+    // A model on its own measurements stays the same when the map around it is loaded anew; only the ground may be another.
+    if (p.built && p.l.exact === 'base') { p.built.group.position.y = p.y; p.built.group.updateMatrixWorld(true); this.rebuildSolidsY(p); return; }
     if (p.built) { this.group.remove(p.built.group); dispose(p.built.group); }
     const cos = Math.cos(p.rot), sin = Math.sin(p.rot);
     // World → model frame (undo the placement rotation: three's y-rotation maps (x, z) to (x·c + z·s, −x·s + z·c)).
@@ -178,19 +150,21 @@ export class LandmarkLayer {
     };
     const rings = claims.map((c) => ({ ring: toModel(c.ring), holes: c.holes.map(toModel), y0: (c.minH > 0.5 ? c.base + c.minH : c.base - 1.6) - p.y, y1: c.top - p.y }));
     const minY = claims.length ? Math.min(...claims.map((c) => c.minH)) : 0;
-    // ---- West Coast: ground heights in the model frame (the Hollywood Sign's letters follow the slope).
-    const groundAt = (mx: number, mz: number) => { const h = this.host.heightAt(p.x + mx * cos + mz * sin, p.z - mx * sin + mz * cos); return h === null ? 0 : h - p.y; };
-    const b = BUILDERS[p.l.model]({ rings, minY, span, groundAt });
+    const b = BUILDERS[p.l.model]({ rings, minY });
     b.group.name = `landmark:${p.l.id}`;
     b.group.position.set(p.x, p.y, p.z);
     b.group.rotation.y = p.rot;
+    // (The map's meters are a little longer than real ones, the farther north the more. The roads on a bridge follow the map.)
+    const long = p.l.road ? this.host.frame.k / Math.cos((p.l.lat * Math.PI) / 180) : 1;
+    b.group.scale.set(long, 1, long);
     b.group.updateMatrixWorld(true);
+    b.settle?.((x, z) => { const h = this.host.heightAt(p.x + x * cos + z * sin, p.z - x * sin + z * cos); return h === null ? 0 : h - p.y; }, (x, z) => this.host.standAt(p.x + x * cos + z * sin, p.z - x * sin + z * cos));
     // Solids in world space.
     const c2 = Math.cos(p.rot), s2 = Math.sin(p.rot);
     p.solids = b.solids.map((s) => {
       const ring: number[] = [];
       for (let i = 0; i < s.ring.length; i += 2) {
-        const x = s.ring[i], z = s.ring[i + 1];
+        const x = s.ring[i] * long, z = s.ring[i + 1] * long;
         ring.push(p.x + x * c2 + z * s2, p.z - x * s2 + z * c2);
       }
       return { ring, y0: p.y + s.y0, y1: p.y + s.y1 };
@@ -207,28 +181,31 @@ export class LandmarkLayer {
     // Night: windows, crowns and screens.
     const night = shared.uNight.value;
     for (const m of nightMats) m.emissiveIntensity = (m.userData.day ?? 0) + night * (m.userData.glow ?? 1);
-    for (const m of latticeNight) m.emissiveIntensity = night * (m.userData.glow ?? 1);
     for (const m of (this.tkts?.userData.glowMats ?? []) as THREE.MeshStandardMaterial[]) m.emissiveIntensity = m.userData.day + night * m.userData.glow;
     const crown = nightMats.find((m) => m.userData.cycle);
     if (crown) crown.emissive.setHSL((time / 40) % 1, 0.75, 0.6);
 
     if (time - this.lastCheck < 0.5) return;
     this.lastCheck = time;
+    // A few milliseconds of building at a time: what is left over comes with the next frame.
+    let until = 0;
     for (const { s, x0, z0 } of this.signs.values()) s.update(player.x - x0, player.z - z0);
     for (const p of this.placed) {
       const d = Math.hypot(player.x - p.x, player.z - p.z);
       // Only where the map is loaded (otherwise there's no ground, or the old building is still there).
-      let ground = this.host.heightAt(p.x, p.z);
-      if (ground === null || d > DRAW + p.l.height * 4) {
+      const [gx, gz] = Array.isArray(p.l.exact) ? p.l.exact : [0, 0], c = Math.cos(p.rot), s = Math.sin(p.rot);
+      // (A bridge needs no ground: it stands in the sea, and is seen from as far as one sees.)
+      const land = p.l.road ? -this.host.e0 : this.host.heightAt(p.x + gx * c + gz * s, p.z - gx * s + gz * c), ground = land !== null && p.l.sea !== undefined ? p.l.sea - this.host.e0 : land;
+      if (ground === null || d > (p.l.road ? FAR : DRAW + p.l.height * 4)) {
         if (p.built) p.built.group.visible = false;
         if (p.collide) { this.colliders.removeOwner(`lm:${p.l.id}`); p.collide = false; }
         continue;
       }
-      // Bridges stand in the water: their y is the water surface.
-      if (p.l.road) { const w = this.host.waterAt(p.x, p.z); if (!Number.isNaN(w)) ground = w; }
-      const free = !p.claims.size || !!p.l.road;
+      const free = !p.claims.size || !!p.l.road || Array.isArray(p.l.exact);
       if (free) p.y = ground;
-      if (p.dirty || !p.built) this.build(p);
+      if (p.dirty || !p.built) {
+        if (until && performance.now() > until) { this.lastCheck = -1; if (!p.built) continue; } else { until ||= performance.now() + 6; this.build(p); }
+      }
       const b = p.built!;
       if (free && Math.abs(b.group.position.y - p.y) > 0.05) { b.group.position.y = p.y; b.group.updateMatrixWorld(true); this.rebuildSolidsY(p); }
       b.group.visible = true;
@@ -296,12 +273,14 @@ export class LandmarkLayer {
       for (const e of this.fpGrid.get(`${Math.floor(p.x / 40)},${Math.floor(p.z / 40)}`) ?? []) {
         if (p.y > e.f.top || p.y < e.f.base - 2 || !inPoly(e.ring, p.x, p.z)) continue;
         const cx = e.f.cx + (e.ring[0] - e.f.ring[0]), cz = e.f.cz + (e.ring[1] - e.f.ring[1]);
+        const known = NAMED[Math.floor(e.f.key / 8)];
+        if (known) return { title: known.name, sub: [known.addr, ...(e.f.record && e.f.record.year > 1600 ? [`built ${e.f.record.year}`] : [])].join(' · '), x: cx, z: cz };
         // The wall you're looking at decides the street (a corner building has a number on one of two).
         const street = this.streetAlong(e.ring, p.x, p.z) ?? streetNear(cx, cz);
-        const floors = Math.max(1, Math.round(e.f.h / 3.6));
-        const addr = e.f.num && street ? `${e.f.num} ${street}` : null;
+        const own = e.f.record, floors = own?.floors || Math.max(1, Math.round(e.f.h / 3.6));
+        const addr = own?.address ? readable(own.address) : e.f.num && street ? `${e.f.num} ${street}` : null;
         const title = e.f.poi?.name ?? addr ?? (street ? `Building on ${street}` : 'Building');
-        const sub = [e.f.poi && addr ? addr : null, `${floors} floor${floors === 1 ? '' : 's'}`].filter(Boolean).join(' · ');
+        const sub = [e.f.poi && addr ? addr : null, `${floors} floor${floors === 1 ? '' : 's'}`, own && own.year > 1600 ? `built ${own.year}` : null].filter(Boolean).join(' · ');
         return { title, sub, x: cx, z: cz };
       }
     }

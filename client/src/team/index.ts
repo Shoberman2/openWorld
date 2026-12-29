@@ -15,6 +15,7 @@ import { toast } from '../ui/panel.ts';
 import { Avatars } from './avatars.ts';
 import { makePhoneTeam, type PhoneTeam } from './phoneApp.ts';
 import { safeColor, teamApi, teamStore, whereLine, type TeamStore } from './store.ts';
+import { why } from '../esc.ts';
 import './team.css';
 
 /** Where the player is, as main.ts knows it. */
@@ -28,7 +29,7 @@ export interface TeamWhere {
 }
 
 export interface TeamDeps {
-  earth: EarthApi | null;
+  earth: EarthApi;
   labels: Labels;
   player: Player;
   robot: Robot;
@@ -38,7 +39,7 @@ export interface TeamDeps {
   scene: () => THREE.Scene | null;
   /** Project buildings in this world, to recognise the one a teammate is in. */
   repos: () => Repo[];
-  /** Go to a spot on Earth, or into one of this world's project HQs (by repo name) on a given floor height. */
+  /** Go to a spot in the city, or into one of this world's project HQs (by repo name) on a given floor height. */
   teleport: (t: { lat: number; lon: number; alt: number; agl: number; name: string; repo: string | null; y: number }) => Promise<void>;
   setWaypoint: (lat: number, lon: number, name: string) => void;
   wave: () => void;
@@ -72,7 +73,6 @@ export function installTeam(deps: TeamDeps): Team {
   }, store);
 
   const myGeo = () => {
-    if (!earth) return null;
     const w = deps.where();
     // Indoors the robot stands in the interior's own space: report the building's door instead.
     if (w.inside && !w.anchor) return null;
@@ -95,20 +95,20 @@ export function installTeam(deps: TeamDeps): Team {
   function waypointTo(id: string) {
     const m = store.member(id), g = store.geo(id);
     if (!m) return;
-    if (!g || !earth) { toast(`<b>${esc(m.name)}</b> isn't sharing where they are.`); return; }
+    if (!g) { toast(`<b>${esc(m.name)}</b> isn't sharing where they are.`); return; }
     deps.setWaypoint(g.lat, g.lon, m.name);
   }
   async function callHere() {
     const g = myGeo();
-    if (!g) { toast('Markers need the real world. Start anywhere on Earth.'); return; }
+    if (!g) { toast('Go outside first. A marker needs a place in the city.'); return; }
     try {
       await teamApi.ping({ lat: g.lat, lon: g.lon, alt: g.alt, label: deps.where().place });
       track('team_ping', {});
-    } catch (e) { toast(esc((e as Error).message)); }
+    } catch (e) { toast(esc(why(e))); }
   }
   const wave = () => { deps.wave(); };
 
-  const phone = makePhoneTeam(store, { teleportTo, waypointTo, callHere, wave, hasWorld: !!earth });
+  const phone = makePhoneTeam(store, { teleportTo, waypointTo, callHere, wave });
 
   // ---- moments ----
   store.onEvent = (e) => {
@@ -183,7 +183,7 @@ export function installTeam(deps: TeamDeps): Team {
       }
     },
     markers() {
-      if (!earth || !store.online) return [];
+      if (!store.online) return [];
       const out: MapMarker[] = [];
       for (const m of store.here()) {
         const g = store.geo(m.id);

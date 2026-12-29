@@ -1,0 +1,54 @@
+/* What was picked, in one line at the foot of the picture (card.ts): between the small map and the operator's face. */
+.ow-card {
+  position: fixed; z-index: 12; left: 50%; bottom: max(24px, env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); box-sizing: border-box; width: max-content; min-width: 320px; max-width: min(820px, calc(100vw - 432px));
+  display: flex; align-items: center; gap: 14px; padding: 11px 10px 11px 16px; border: 1px solid var(--so-line); border-radius: var(--so-r-sheet); background: var(--so-panel); box-shadow: var(--so-lift-3); animation: owc-in .2s var(--so-ease);
+}
+@keyframes owc-in { from { opacity: 0; transform: translate(-50%, 10px); } }
+.ow-card[hidden], .ow-card p:empty { display: none; }
+body.photo-mode .ow-card, body.settings-open .ow-card, body:has(#panel-root > .panel) .ow-card { visibility: hidden; }
+.ow-card > .owc-face { flex: none; width: 30px; height: 30px; border-radius: 9px; box-shadow: inset 0 0 0 1px rgba(20, 20, 15, .08); }
+.owc-words { flex: 1 1 auto; min-width: 0; }
+.owc-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; font-weight: 600; line-height: 1.4; letter-spacing: -.01em; }
+.owc-sub { display: flex; align-items: center; gap: 7px; min-width: 0; overflow: hidden; white-space: nowrap; color: var(--so-ink-3); font-size: 14px; line-height: 1.45; }
+.owc-sub:empty { display: none; }
+/* (Where there is no room for all of it, what comes after the state gets shorter first.) */
+.owc-state, .owc-more { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.owc-state { flex: 0 1 auto; color: var(--so-ink-2); font-weight: 500; }
+.owc-more { flex: 0 9999 auto; }
+.ow-card .owc-note { max-width: 62ch; margin-top: 3px; color: var(--so-ink-2); font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
+.owc-acts { display: flex; flex: none; align-items: center; gap: 8px; }
+.owc-acts .so-btn[aria-busy] { opacity: .7; }
+.owc-acts + .owc-x { margin-left: -6px; }
+/* Less room: it is over the operator's face then, and the small map makes way. */
+@media (max-width: 1100px) {
+  .ow-card { max-width: calc(100vw - 32px); bottom: max(96px, calc(env(safe-area-inset-bottom, 0px) + 96px)); }
+  body.card-open .ow-minimap { visibility: hidden; }
+}
+/* While the operator's window is open: beside it, in the middle of what it leaves, and gone where that is too little. */
+@media (min-width: 901px) {
+  body.work-open .ow-card { left: calc((100vw - var(--work-w) - 24px) / 2); bottom: max(24px, env(safe-area-inset-bottom, 0px)); max-width: min(820px, calc(100vw - var(--work-w) - 72px)); }
+}
+@media (max-width: 1720px) { body.work-open.card-open .ow-minimap { visibility: hidden; } }
+@media (max-width: 900px), (max-height: 520px) and (max-width: 1100px) { body.work-open .ow-card { visibility: hidden; } }
+@media (max-width: 700px) {
+  .ow-card { left: 8px; right: 8px; bottom: max(8px, env(safe-area-inset-bottom, 0px)); width: auto; min-width: 0; max-width: none; transform: none; flex-wrap: wrap; gap: 10px 12px; padding: 12px; animation-name: so-rise; }
+  .ow-card > .owc-x { order: 1; margin-left: 0; }
+  .ow-card .owc-words { flex-basis: 0; }
+  .owc-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
+  .owc-acts { order: 2; flex: 1 0 100%; flex-wrap: wrap; }
+  .owc-acts:empty { display: none; }
+  .owc-acts .so-btn { flex: 1 1 auto; height: 46px; }
+  .owc-acts .so-text-btn { min-height: 44px; margin: 0; }
+  body.card-open :is(.ow-face, .city-first-task, .ow-tp-btn) { visibility: hidden; }
+}
+/* A phone that is held sideways: one row, beside the operator's face where that stays. */
+@media (max-height: 520px) and (max-width: 1100px) {
+  .ow-card { left: 8px; right: 84px; bottom: max(8px, env(safe-area-inset-bottom, 0px)); width: auto; min-width: 0; max-width: none; transform: none; flex-wrap: nowrap; padding: 9px 10px 9px 14px; animation-name: so-rise; }
+  .ow-card .owc-words { flex-basis: auto; }
+  .owc-name { display: block; white-space: nowrap; }
+  .owc-acts { order: 0; flex: none; flex-wrap: nowrap; }
+}
+@media (max-height: 520px) and (max-width: 700px) { .ow-card { right: 8px; } }
+/* (Its title needs the room more than the third way to go on.) */
+@media (max-height: 520px) and (max-width: 800px) { .owc-acts:has(> :nth-child(3)) > .so-text-btn { display: none; } }
+@media (prefers-reduced-motion: reduce) { .ow-card { animation: none; } }

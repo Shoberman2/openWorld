@@ -1,0 +1,166 @@
+/* A look inside of one building (index.ts), over the city it stands in: the building, a name beside each floor, and what
+   everybody in there is on. */
+.fl {
+  --fl-names: 190px;
+  position: fixed; z-index: 9; inset: 0; overflow: hidden; outline: 0;
+  background: color-mix(in srgb, var(--so-shell) 42%, transparent); -webkit-backdrop-filter: blur(9px) saturate(1.2); backdrop-filter: blur(9px) saturate(1.2);
+  animation: fl-fade .22s ease-out;
+}
+.fl.out { opacity: 0; transition: opacity .17s ease-in; pointer-events: none; }
+.fl.out .fl-view { transform: scale(.92); transition: transform .17s ease-in; }
+@keyframes fl-fade { from { opacity: 0; } }
+/* What stands over the city makes way for it. */
+body.inside-building :is(#hud, #labels, .ow-now, .city-map-card) { opacity: 0; transition: opacity .15s; }
+/* What the city has to say for a moment is read over it, under the building's own name: nothing lies on the way out. */
+html body.inside-building :is(#hud, #hud.ow-earth-hud) ~ #toasts { z-index: 10; top: var(--fl-head, 16px); right: 16px; bottom: auto; left: auto; align-items: flex-end; }
+@media (min-width: 701px) { html body.inside-building.work-open :is(#hud, #hud.ow-earth-hud) ~ #toasts { top: var(--fl-head, 16px); right: calc(var(--work-w) + 32px); } }
+
+/* ---------- its name, and what else there is to do with it: where the name of the city was ---------- */
+.fl-head {
+  position: absolute; z-index: 1; top: 16px; left: 16px; box-sizing: border-box; max-width: calc(100vw - 32px); display: flex; align-items: center; gap: 10px;
+  padding: 7px 8px 7px 12px; border: 1px solid var(--so-line); border-radius: var(--so-r-card); background: var(--so-panel); box-shadow: var(--so-lift-2);
+}
+.fl-title { flex: 0 1 auto; min-width: 0; }
+.fl-who { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.fl-who h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 17px; font-weight: 600; line-height: 1.4; letter-spacing: -.015em; }
+.fl-mark { display: grid; flex: none; }
+.fl .fl-mark .pmark { display: grid; place-items: center; width: 28px; height: 28px; margin: 0; border-radius: 8px; background: var(--pc, #475569); color: #fff; font: 600 12px/1 var(--so-sans); letter-spacing: .01em; outline: 0; }
+.fl .fl-mark .pmark.logo { background: #fff; box-shadow: inset 0 0 0 1px rgba(20, 20, 15, .12); }
+.fl .fl-mark .pmark.pale { background: var(--pc, #475569); box-shadow: none; }
+.fl .fl-mark .pmark.logo img { width: 21px; height: 21px; }
+.fl .fl-notice { max-width: 56ch; margin: 2px 0 3px; color: var(--so-warn); font-size: 14px; line-height: 1.4; }
+.fl-head .so-text-btn { flex: none; font-size: 14.5px; }
+
+/* ---------- the building ---------- */
+/* It begins under its name (`--fl-top` is told by index.ts, because nobody knows how much is written there). */
+.fl-view { position: absolute; inset: var(--fl-top, 10px) 0 84px; touch-action: none; }
+.fl-view canvas { display: block; width: 100%; height: 100%; opacity: 0; }
+/* It opens up from where it stands in the city, once it can be drawn. */
+.fl-view.up { animation: fl-open .42s var(--so-ease); }
+.fl-view.up canvas { opacity: 1; }
+@keyframes fl-open { from { opacity: 0; transform: scale(.22); } 35% { opacity: 1; } }
+/* From close by the house is larger than the picture. It ends softly there, not at an edge, and that goes with the camera: `--fl-open` is how much of the edge is seen. */
+@property --fl-open { syntax: '<number>'; inherits: false; initial-value: 1; }
+.fl.soft .fl-view canvas {
+  --edge: rgb(0 0 0 / var(--fl-open)); transition: --fl-open .32s ease-in .2s;
+  mask: linear-gradient(90deg, var(--edge) var(--fl-names), #000 calc(var(--fl-names) + 44px) calc(100% - 44px), var(--edge)), linear-gradient(var(--edge), #000 26% 86%, var(--edge)); mask-composite: intersect;
+}
+.fl.near .fl-view canvas { --fl-open: 0; transition: --fl-open .4s ease-in-out .1s; }
+.fl-over { position: absolute; inset: 0; pointer-events: none; }
+
+/* ---------- the floors: tags like those of the buildings in the city ---------- */
+.fl-names { position: absolute; inset: var(--fl-top, 10px) auto 84px 0; width: 0; }
+.fl-names button {
+  position: absolute; left: calc(var(--x, 200px) - 16px); display: grid; grid-template-columns: 8px auto; column-gap: 8px; align-items: center; width: max-content; max-width: 190px; padding: 5px 11px; transform: translate(-100%, -50%);
+  border: 1px solid transparent; border-radius: 9px; background: var(--so-panel); box-shadow: 0 2px 8px rgba(20, 20, 15, .12); transition: background .12s;
+}
+.fl-names button:is(:hover, .over) { background: var(--so-hover); }
+.fl-names button[aria-pressed="true"] { background: var(--so-btn); color: var(--so-btn-on); }
+.fl-names button[aria-pressed="true"] span { color: inherit; }
+.fl-names b { font-size: 14.5px; font-weight: 600; line-height: 1.35; letter-spacing: -.005em; }
+.fl-names span { grid-column: 2; color: var(--so-ink-2); font-size: 13.5px; line-height: 1.3; }
+.fl-names span:empty, .fl-names .fl-short, .fl-names .so-dot.none { display: none; }
+/* Nobody is there: its name, and quieter. */
+.fl-names .quiet { grid-template-columns: auto; border-color: transparent; background: color-mix(in srgb, var(--so-panel) 76%, transparent); box-shadow: none; }
+.fl-names .quiet :is(b, span) { grid-column: 1; }
+.fl-names .quiet b { color: var(--so-ink-2); font-weight: 500; }
+.fl-names .quiet .so-dot { display: none; }
+/* From close by the picture has the room up to them: they stand at the edge of the window. */
+.fl.near .fl-names button { left: 16px; transform: translateY(-50%); }
+/* Floors that are low in the picture: one line of words each. */
+.fl-names.tight button { padding-block: 3px; }
+.fl-names.tight .fl-long { display: none; }
+.fl-names.tight .fl-short:not(:empty) { display: block; }
+.fl-names.bare span.fl-short:not(:empty) { display: none; }
+.fl-foot { position: absolute; z-index: 1; left: 50%; bottom: 24px; transform: translateX(-50%); display: flex; gap: 8px; }
+.fl .fl-foot .so-btn { box-shadow: var(--so-lift-2); }
+body.card-open .fl-foot { display: none; }
+
+/* ---------- what they say: the speech bubble of the city (labels.css) ---------- */
+.fl-say { position: absolute; left: 0; top: 0; animation: fl-fade .16s ease-out backwards; }
+/* They speak once you are there. */
+.fl-say.later { animation-delay: .4s; }
+.fl-say svg { position: absolute; left: 0; top: 0; overflow: visible; }
+.fl-say path { fill: var(--so-panel); }
+.fl-says {
+  box-sizing: border-box; width: max-content; padding: 9px 14px 11px; border-radius: 17px; background: var(--so-panel); color: var(--so-ink); text-align: left; overflow-wrap: anywhere;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--so-ink) 9%, transparent), 0 1px 3px rgba(20, 20, 15, .1), 0 10px 28px rgba(20, 20, 15, .16);
+}
+.fl-says :is(b, small, .fl-copy) { display: block; }
+.fl-says b { margin-bottom: 1px; color: var(--so-ink-2); font-size: 13.5px; font-weight: 500; line-height: 18px; text-wrap: pretty; }
+.fl-says .fl-copy { font-size: 15px; font-weight: 600; line-height: 20px; letter-spacing: -.01em; text-wrap: pretty; }
+.fl-says small { margin-top: 2px; color: var(--so-ink-3); font-size: 13.5px; font-weight: 400; line-height: 18px; }
+/* Who needs you, and what failed: a dot in the color of that before the words. */
+.fl-says:is(.ask, .error) { position: relative; padding-left: 28px; }
+.fl-says:is(.ask, .error)::before { content: ''; position: absolute; left: 13px; top: 15px; width: 8px; height: 8px; border-radius: 50%; background: var(--so-warn-dot); }
+.fl-says.error::before { background: var(--so-bad-dot); }
+/* What lies on a desk: what comes next, and what is yours. */
+.fl-says.paper { padding: 8px 12px 9px; border-radius: 8px; }
+.fl-says.paper .fl-copy { font-weight: 500; }
+.fl-says.paper small { margin: 0; }
+/* From afar: only what they are on. */
+.fl-says.far { padding: 5px 11px 6px; border-radius: 12px; }
+.fl-says.far .fl-copy { font-size: 14px; line-height: 18px; }
+.fl-says.far:is(.ask, .error) { padding-left: 25px; }
+.fl-says.far:is(.ask, .error)::before { left: 11px; top: 10px; }
+/* The desk of whoever is picked. (Two lines: one is seen in a lit room, the other in a dark one.) */
+.fl-ring { position: absolute; left: 0; top: 0; border: 2px solid var(--so-ink); border-radius: 10px; box-shadow: 0 0 0 1.5px var(--so-panel); }
+
+/* ---------- for the keyboard, and for whoever hears it ---------- */
+.fl-people, .fl-said { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* ---------- less room ---------- */
+@media (max-width: 1000px) { .fl { --fl-names: 150px; } .fl-names .fl-long { display: none; } .fl-names .fl-short:not(:empty) { display: block; } }
+@media (max-width: 700px) and (min-height: 521px) {
+  .fl-head { top: 8px; left: 8px; right: 8px; max-width: none; flex-wrap: wrap; gap: 0; padding: 5px 6px 5px 12px; }
+  .fl-title { flex: 1 0 calc(100% - 44px); box-sizing: border-box; padding-right: 12px; order: -2; min-height: 44px; display: grid; align-content: center; }
+  .fl .fl-x { order: -1; }
+  /* (Their words begin where the name does.) */
+  .fl-title + .so-text-btn { margin-left: -12px; }
+}
+/* A phone. The picture has all of the width, and the names stand on it (their room begins at its edge). */
+@media (max-width: 700px) {
+  .fl { --fl-names: 112px; }
+  .fl-view, .fl-names { inset-block-end: 90px; }
+  .fl-names button { left: 8px; max-width: calc(var(--fl-names) - 8px); min-height: 40px; padding: 2px 8px; transform: translateY(-50%); align-content: center; }
+  .fl-names b { font-size: 13.5px; }
+  .fl-names span { font-size: 13px; }
+  /* (The floor beside it can be pressed as well.) */
+  .fl-names.bare button { min-height: 0; padding-block: 1px; }
+  /* From close by the people need all of it. The way to the other floors is "All floors". */
+  .fl.near { --fl-names: 0px; }
+  .fl.near .fl-names { display: none; }
+  .fl .fl-foot .so-btn { height: 46px; }
+  .fl-says { padding-block: 7px 9px; }
+  .fl-says .fl-copy { font-size: 14.5px; line-height: 18px; }
+  .fl-says:is(.ask, .error)::before { top: 12px; }
+  .fl-says.far:is(.ask, .error)::before { top: 10px; }
+  html body.inside-building :is(#hud, #hud.ow-earth-hud) ~ #toasts { right: 8px; left: 8px; }
+  /* What is picked has the foot of the window. */
+  body.card-open .fl :is(.fl-view, .fl-names) { inset-block-end: 162px; }
+}
+/* A phone that is held sideways: everything about it in one row, and the building has all of the height under that. */
+@media (max-height: 520px) {
+  .fl-head { top: 8px; left: 8px; max-width: calc(100vw - 16px); gap: 6px; padding: 3px 4px 3px 12px; }
+  .fl .fl-notice { overflow: hidden; margin: 0; text-overflow: ellipsis; white-space: nowrap; }
+  .fl-view, .fl-names { inset-block-end: 8px; }
+  body.card-open .fl :is(.fl-view, .fl-names) { inset-block-end: 88px; }
+  .fl-names button { min-height: 0; padding-block: 1px; }
+  .fl-foot { bottom: 10px; }
+}
+@media (max-width: 700px), (max-height: 520px) {
+  .fl .fl-x { width: 44px; height: 44px; }
+  .fl-head .so-text-btn { min-height: 44px; margin-block: 0; }
+}
+/* Nothing can be drawn in 3D here: the floors and everybody on them are plain lists. */
+.fl.flat { overflow: auto; background: var(--so-panel); }
+.fl.flat :is(.fl-view, .fl-more) { display: none; }
+.fl.flat .fl-names, .fl.flat .fl-people { position: static; inset: auto; width: min(560px, calc(100vw - 32px)); height: auto; margin: 0 auto; clip-path: none; white-space: normal; }
+.fl.flat .fl-names { display: flex; flex-wrap: wrap; gap: 8px; padding: calc(var(--fl-head, 68px) + 16px) 0 20px; }
+.fl.flat .fl-names button { position: static; transform: none; }
+.fl.flat .fl-people { display: grid; gap: 4px; padding-bottom: 120px; }
+.fl.flat .fl-people button { display: grid; grid-template-columns: 8px 1fr; gap: 0 10px; align-items: center; min-height: 52px; padding: 6px 10px; border-radius: var(--so-r-ctl); background: var(--so-fill); }
+.fl.flat .fl-people b { font-weight: 500; }
+.fl.flat .fl-people span { grid-column: 2; color: var(--so-ink-3); font-size: 14px; }
+
+@media (prefers-reduced-motion: reduce) { .fl, .fl-view.up { animation: fl-fade .2s ease-out; } .fl.out, .fl.out .fl-view { transform: none; transition: none; } }

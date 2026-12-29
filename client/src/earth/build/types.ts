@@ -4,6 +4,8 @@
 
 import type { ParkOut } from './parks.ts';
 import type { LandmarkClaim } from '../landmarks/zones.ts';
+import type { ShopSigns } from './shops.ts';
+import type { Underfoot } from './underfoot.ts';
 
 export interface ChunkJob {
   id: number;
@@ -13,8 +15,6 @@ export interface ChunkJob {
   k: number;
   /** Ground elevation at the origin (meters above sea level); y = elevation - e0. */
   e0: number;
-  lat: number; // for regional style (palms, palettes)
-  country: string;
 }
 
 export interface MeshData {
@@ -24,7 +24,11 @@ export interface MeshData {
   col?: Uint8Array; // rgb
   fac?: Float32Array; // facade: u, v, wallLen (0 roof, -1 pitched roof, -2 gable), height
   seed?: Float32Array; // facade style seed (+2 = glass)
-  idx?: Uint32Array;
+  /** What New York's records say of a wall's building: floor height (2.5 cm), street level (5 cm), window bay (2.5 cm), bits (nyc.ts). */
+  dim?: Uint8Array;
+  /** A second color (the letters of a sign). */
+  ink?: Uint8Array;
+  idx?: Uint32Array | Uint16Array; // 16 bits where they reach
 }
 
 export interface FootprintData {
@@ -43,6 +47,13 @@ export interface FootprintData {
   poi?: { name: string; cls: string; sub: string };
   /** House number from the map (look-at label). */
   num?: string;
+  /** From the city's records: its address, the year it was built and its floors. */
+  record?: { address: string; year: number; floors: number };
+  /** Of a building of New York: its main roof (outline and height), and where on its walls a sign has room: middle, outward, width, how high that wall goes. */
+  crown?: { ring: number[]; y: number };
+  signs?: { x: number; z: number; nx: number; nz: number; len: number; top: number }[];
+  /** Known to everybody: no business moves in. */
+  famous?: boolean;
   /** Which of the chunk's building meshes (4x4 grid) holds it. */
   cell: number;
   /** Vertex range of this building inside the chunk's building mesh (to hide it when a project moves in). */
@@ -54,11 +65,14 @@ export interface EdgeData {
   pts: number[]; // x,z pairs from a to b
   ys: number[]; // surface y per point
   width: number;
+  /** Lanes a car may drive in, each way. None at all: a road that is closed to cars (it is drawn all the same). */
   lanesF: number; lanesB: number;
   cls: string;
   name: string | null;
   bridge: boolean;
+  /** A roadway, not a path. */
   drive: boolean;
+  /** People may walk it. */
   walk: boolean;
 }
 
@@ -78,17 +92,19 @@ export interface ChunkOut {
   tex: ImageBitmap | null;
   water: MeshData | null;
   buildings: (MeshData | null)[];
+  /** Flat roofs, where they are drawn from the aerial photo (uv: over the tile). */
+  roofs: MeshData | null;
   /** See-through ironwork: fire escapes (uv = meters along/up, color r = pattern). */
   iron: MeshData | null;
+  /** The signs over its shops, and the picture their names are read from. */
+  shops: ShopSigns | null;
   footprints: FootprintData[];
   road: MeshData | null; // asphalt
   walk: MeshData | null; // sidewalks, paths, plazas
   paintW: MeshData | null; // white markings
   paintY: MeshData | null; // yellow markings
   deck: MeshData | null; // bridge decks + sides (concrete)
-  /** Instances: [x, y, z, rotY, scale, kind] (kind: 0 broadleaf, 1 conifer, 2 palm). */
-  trees: Float32Array;
-  /** Park and wood trees, boulders and park walls (parks.ts). */
+  /** All trees, boulders and park walls (parks.ts). */
   parks: ParkOut;
   /** [x, y, z, rotY] */
   lamps: Float32Array;
@@ -98,8 +114,8 @@ export interface ChunkOut {
   pillars: Float32Array;
   /** Street furniture [x, y, z, rotY, kind] (kind: 0 bench, 1 bin, 2 hydrant, 3 manhole, 4 mailbox). */
   props: Float32Array;
-  /** Raised sidewalks, for walking on them: [ax, az, bx, bz, inner, outer] (centerline segment, offsets from it). */
-  curbs: Float32Array;
+  /** What one stands on in its streets (none from afar). */
+  underfoot: Underfoot | null;
   /** Foam and shallows along shorelines (uv: along the shore, across it; color r = strength). */
   shore: MeshData | null;
   signals: SignalData[];

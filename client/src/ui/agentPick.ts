@@ -1,4 +1,4 @@
-// The AI app that was picked for new tasks in an earlier version. Nothing is started with it any more: the Chairman
+// The AI app that was picked for new tasks in an earlier version. Nothing is started with it any more: the operator
 // goes on wearing its colors.
 import type { ProvidersState } from '../../../shared/types.ts';
 

@@ -1,4 +1,4 @@
-import type { ClientMsg, ProvidersState, AgentInfo, Me, Repo, RepoDetail, ServerMsg, Briefing, RepoPulse, PrDetail, IssueDetail, RepoHistory, ClipInfo } from '../../shared/types.ts';
+import type { ClientMsg, Connections, ProvidersState, AgentInfo, Me, Repo, RepoDetail, ServerMsg, Briefing, RepoPulse, PrDetail, IssueDetail, RepoHistory } from '../../shared/types.ts';
 import { DEMO } from './demo.ts';
 
 const unavailable = (): Promise<never> => Promise.reject(new Error('GitHub connections require the installed app.'));
@@ -29,13 +29,6 @@ export const api = {
   repo: (name: string) => fetch(`/api/repos/${encodeURIComponent(name)}`).then((r) => json<RepoDetail>(r)),
   /** The repo's whole life (commits per week or month, releases, contributors), for the history replay. */
   history: (name: string) => fetch(`/api/repos/${encodeURIComponent(name)}/history`).then((r) => json<RepoHistory>(r)),
-  /** A clip of this repo is about to be filmed: the server itself follows whether it stays public. `take`: empty when it is not, or nobody can say. */
-  beginTake: (of: { repo: string; repoId: string }) => fetch(`/api/clip-takes?${new URLSearchParams(of)}`, { method: 'POST' }).then((r) => json<{ take: string }>(r)),
-  /** Its last frame is in: whether the repo was public all the while. */
-  endTake: (take: string) => fetch(`/api/clip-takes/${encodeURIComponent(take)}/end`, { method: 'POST' }).then((r) => json<{ public: boolean }>(r)),
-  /** Keep a recorded clip in ~/.openworld/clips. `take`: the one it was filmed in, when the server said yes to it. */
-  saveClip: (blob: Blob, meta: { repo: string; repoId: string; take: string; kind: string; aspect: string; seconds: number }) =>
-    fetch(`/api/clips?${new URLSearchParams({ ...meta, seconds: String(meta.seconds) })}`, { method: 'POST', headers: { 'content-type': blob.type.split(';')[0] }, body: blob }).then((r) => json<ClipInfo>(r)),
   logoUrl: (name: string) => `/api/repos/${encodeURIComponent(name)}/logo`,
   /** Agent Lab runs that an earlier version saved here: which project, which app and how it ended. */
   agents: () => (DEMO ? Promise.resolve<AgentInfo[]>([]) : fetch('/api/agents').then((r) => json<AgentInfo[]>(r))),
@@ -55,8 +48,10 @@ export function connectLive() {
       listeners.forEach((l) => l(msg));
     } catch { /* ignore */ }
   };
-  ws.onopen = () => openListeners.forEach((l) => l());
-  ws.onclose = () => { closeListeners.forEach((l) => l()); setTimeout(connectLive, 2000); };
+  let up = 0;
+  ws.onopen = () => { up = performance.now(); openListeners.forEach((l) => l()); };
+  // (One that was there for a while is taken up again at once. One that never was, or breaks off again and again, has time.)
+  ws.onclose = () => { closeListeners.forEach((l) => l()); setTimeout(connectLive, up && performance.now() - up > 5000 ? 50 : 2000); };
 }
 
 const openListeners = new Set<() => void>();
@@ -124,6 +119,7 @@ export const projects = {
 // ---------- AI apps here, and the keys earlier versions saved (Settings): only the last 4 characters come back ----------
 export const providers = {
   state: () => fetch('/api/providers').then((r) => json<ProvidersState>(r)),
+  connections: () => fetch('/api/connections').then((r) => json<Connections>(r)),
   removeKey: (id: string) => fetch(`/api/providers/${encodeURIComponent(id)}/key`, { method: 'DELETE' }).then((r) => json<ProvidersState>(r)),
   removeCompat: () => fetch('/api/providers/compat', { method: 'DELETE' }).then((r) => json<ProvidersState>(r)),
 };

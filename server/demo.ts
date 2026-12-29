@@ -1,5 +1,5 @@
 // The public web demo: the same game, served to anyone, with only the parts that are safe in public.
-// Visitors walk the real planet (map tiles, terrain, imagery, weather, place search) and the city of
+// Visitors walk New York City (map tiles, terrain, imagery, weather, place search) among the buildings of
 // famous open-source projects (showcase.ts), reading READMEs and what is on the desks. Nothing here knows a
 // GitHub account, runs a coding agent, holds a key or saves what a visitor does: only the routes below
 // exist, every write but one is refused, and the rest of the API answers "run it on your own computer". Hosted on Vercel by scripts/vercel-build.mjs; `npm run demo` runs it here.
@@ -10,7 +10,7 @@ import { registerShowcase } from './showcase.ts';
 import { registerTiles } from './tiles.ts';
 import { registerWeather } from './weather.ts';
 import { reverse, searchPlaces } from './geo.ts';
-import { defaultCityPlace } from './defaultCity.ts';
+import { inNewYork } from '../shared/nyc.ts';
 
 const NOT_HERE = 'Not in the web demo. Run OpenWorld on your own computer for this: github.com/Shoberman2/openWorld';
 
@@ -71,10 +71,9 @@ app.get('/api/geo/search', async (req, res, next) => {
 });
 app.get('/api/geo/reverse', async (req, res, next) => {
   const lat = Number(req.query.lat), lon = Number(req.query.lon);
-  if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 85 || Math.abs(lon) > 180) { res.status(400).json({ error: 'lat and lon are required' }); return; }
+  if (!inNewYork({ lat, lon })) { res.status(400).json({ error: 'lat and lon in New York City are required' }); return; }
   try {
-    // The Default City is not on any map: it names its own streets.
-    const place = defaultCityPlace(lat, lon) ?? await reverse(Math.round(lat * 1e3) / 1e3, Math.round(lon * 1e3) / 1e3);
+    const place = await reverse(Math.round(lat * 1e3) / 1e3, Math.round(lon * 1e3) / 1e3);
     if (place) res.json(place); else res.status(404).json({ error: 'nothing there' });
   } catch (e) { next(e); }
 });

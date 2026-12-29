@@ -11,7 +11,13 @@ import { prefs, onPrefs } from './prefs.ts';
 import { Clouds, SkyDome, SkylineRing, artSky, makeStars } from './sky.ts';
 import { WeatherState, Precipitation, Lightning, Aurora } from './weather.ts';
 import { AtmospherePass } from './atmosphere.ts';
-import { WholeFrames } from './wholeFrames.ts';
+import { sendAhead } from './ahead.ts';
+import { shine } from './glow.ts';
+import { Fineness } from './fineness.ts';
+import { Middle } from './pace.ts';
+import { reportFailuresOnly } from './shaderReports.ts';
+import { Whereabouts, WholeFrames } from './wholeFrames.ts';
+import { still } from './still.ts';
 
 export type QualityTier = 'ultra' | 'high' | 'low';
 
@@ -37,6 +43,13 @@ function capableGpu() {
     return false;
   }
 }
+
+/**
+ * Whether a VR headset could show the city here. Only for one is it drawn straight onto the canvas, whose edges have to be smoothed
+ * then. Everywhere else the canvas only gets the finished picture, and smoothing that again takes four times its memory for nothing.
+ * (No Mac has VR: not in the app, not in Chrome, and Safari there does not know of it. Vision Pro says it is a Mac too, but not Chrome.)
+ */
+const headsetHere = ({ xr, userAgent } = navigator) => !!xr && !/Electron/.test(userAgent) && !(/Macintosh/.test(userAgent) && /Chrome\//.test(userAgent));
 
 const Q = new URLSearchParams(location.search).get('q');
 const TIER: QualityTier = Q === 'low' ? 'low' : Q === 'ultra' ? 'ultra' : Q === 'high' ? 'high' : capableGpu() ? 'ultra' : 'high';
@@ -94,10 +107,6 @@ export interface SkyLook {
   maxElevation: number; // degrees
   /** Fraction of the sky with puffy clouds (0..1). Default 0.55. */
   cloudCover?: number;
-  /** Daytime sky-reflection (environment) light. The streaming world keeps it low so shade stays neutral grey; the classic cities' darker materials want more. */
-  envLight?: number;
-  /** Daytime hemisphere (ambient) light. */
-  ambient?: number;
 }
 
 /** Draws the scene into its own (multisampled) target; the atmosphere pass picks it up from there. */
@@ -122,6 +131,46 @@ const POST_SHARE = 1.3;
 const SCALES = [1, 0.8, 0.67];
 const TAA_Q = new URLSearchParams(location.search).get('taa');
 
+/** The shaders of a pass, and of the effects in it. */
+function shadersOf(what: object, deep = 1): THREE.ShaderMaterial[] {
+  return Object.values(what).flatMap((x) => (x instanceof THREE.ShaderMaterial ? [x]
+    : deep && x && typeof x === 'object' && !(x instanceof THREE.EventDispatcher || x instanceof Pass || ArrayBuffer.isView(x)) ? shadersOf(x, deep - 1) : []));
+}
+
+/**
+ * The sun's shadows are the largest picture there is. three.js keeps two of them, each with 4 bytes for every dot: how
+ * far away what casts them is, and a color that nothing ever looks at. Here there is only the first, in 2 bytes: steps
+ * of 4 cm over the 2.6 km the light travels, far finer than the bias. 134 MB instead of 537, and as much less to write
+ * for every shadow. (What the map is otherwise: see WebGLShadowMap.)
+ */
+function depthOnly(shadow: THREE.LightShadow, renderer: THREE.WebGLRenderer): Large {
+  const { x, y } = shadow.mapSize, map = new THREE.WebGLRenderTarget(x, y, { format: THREE.RedFormat, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
+  const depth = map.depthTexture = new THREE.DepthTexture(x, y, THREE.UnsignedShortType);
+  depth.compareFunction = THREE.LessEqualCompare;
+  depth.minFilter = depth.magFilter = THREE.LinearFilter;
+  shadow.map = map;
+  const gl = renderer.getContext() as WebGL2RenderingContext;
+  const colorless = () => {
+    if (shadow.map !== map) return;
+    const was = renderer.getRenderTarget();
+    renderer.setRenderTarget(map);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, null, 0);
+    gl.drawBuffers([gl.NONE]);
+    gl.deleteTexture((renderer.properties.get(map.texture) as { __webglTexture: WebGLTexture }).__webglTexture);
+    renderer.setRenderTarget(was);
+  };
+  colorless();
+  renderer.domElement.addEventListener('webglcontextrestored', colorless);
+  // (A headset puts another one in its place.)
+  return { rest: () => shadow.map?.dispose(), back: colorless };
+}
+
+/** A large picture on the graphics chip that nobody needs while the city is not seen: how it goes, and what is to be done before it is drawn again. */
+interface Large { rest(): void; back(): void }
+
+/** Not seen for so long, the city lets go of its large pictures (ms). Whoever only looks at something else for a moment comes back to all of them. */
+const UNSEEN = 60_000;
+
 /** After `n` more frames, or a second in a hidden tab, which draws none. */
 const framesDrawn = (n: number) => new Promise<void>((done) => {
   const late = setTimeout(done, 1000);
@@ -139,6 +188,9 @@ export class Engine {
   bloom: Bloom;
   /** Edge antialiasing on the final image (Ultra). */
   smaa: SMAAPass | null = null;
+  /** What it notes about the picture on the way (which dots are at an edge, and how much of the next one each gets). */
+  private notes: THREE.WebGLRenderTarget[] = [];
+  readonly large: Large[] = [];
   /** The pixel look: the finished frame as chunky pixels with a dithered ramp and ink edges (post/pixel.ts). */
   pixel: PixelPass;
   /** Ambient occlusion, sun-lit haze, ground fog and light shafts (needs the scene's depth). */
@@ -154,14 +206,13 @@ export class Engine {
   upscale = !quality.low && TAA_Q !== '0';
   /** Fraction of the output resolution the scene is drawn at. */
   renderScale = 1;
-  private scaleCeil = 0;
-  private scaleCeilUntil = 0;
 
   /** The scene currently being rendered (city or an interior). */
   scene: THREE.Scene;
 
   constructor(canvas: HTMLCanvasElement) {
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: headsetHere(), powerPreference: 'high-performance' });
+    reportFailuresOnly(this.renderer.getContext());
     // ?q=low renders at a lower resolution (slow GPUs, headless tests); Ultra at up to 4K.
     this.renderer.setPixelRatio(tierPixelRatio(window.innerWidth, window.innerHeight));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
@@ -193,6 +244,7 @@ export class Engine {
     this.composer.addPass(this.upscaler);
     const pin = Number(TAA_Q);
     if (this.upscale && pin > 0.3 && pin < 1) { this.renderScale = pin; this.pinned = true; }
+    this.fineness.start(this.renderer.getPixelRatio(), this.scales, this.renderScale);
     this.bloom = new Bloom();
     this.composer.addPass(this.bloom);
     this.grade = new FinalPass(this.bloom);
@@ -204,6 +256,11 @@ export class Engine {
       // SMAA on the graded image catches what multisampling can't: shader edges (window frames,
       // mullions, road paint) and specular sparkle.
       this.smaa = new SMAAPass();
+      const { _edgesRT: edges, _weightsRT: shares } = this.smaa as unknown as Record<'_edgesRT' | '_weightsRT', THREE.WebGLRenderTarget>;
+      this.notes = [edges, shares];
+      // (Whether there is an edge to the left and above, yes or no: a quarter of the room three.js takes for it, and the same picture to
+      // the dot. The shares do need all of theirs.)
+      Object.assign(edges.texture, { format: THREE.RGFormat, type: THREE.UnsignedByteType });
       this.composer.addPass(this.smaa);
     }
     this.pixel = new PixelPass(this.camera, () => this.sceneRT.depthTexture);
@@ -216,6 +273,8 @@ export class Engine {
     this.resize();
 
     window.addEventListener('resize', () => this.resize());
+    let unseen = 0;
+    document.addEventListener('visibilitychange', () => { clearTimeout(unseen); if (document.hidden) unseen = window.setTimeout(() => this.rest(), UNSEEN); });
     canvas.addEventListener('webglcontextlost', () => { this.frames.reset(); this.queries.length = 0; this.renderPass.timer = null; });
     canvas.addEventListener('webglcontextrestored', () => {
       this.gpuTimer = this.renderer.getContext().getExtension('EXT_disjoint_timer_query_webgl2');
@@ -232,14 +291,30 @@ export class Engine {
     this.pixel.mode = passMode(next);
     document.body.classList.toggle('look-pixel', pixelLook);
     // The resolution each look wants is different: start its adaptive steps over.
-    this.maxPixelRatio = 0; this.ceilingUntil = 0; this.calm = 0;
     const pr = tierPixelRatio(window.innerWidth, window.innerHeight);
     this.renderer.setPixelRatio(pr);
     this.composer.setPixelRatio(pr);
     this.resize();
+    this.fineness.start(pr, this.scales, this.renderScale);
   }
   get pixelLook() { return pixelLook; }
   get look() { return look; }
+
+  /**
+   * Nobody sees the city (another desktop, another tab, a window in front of all of it): what every frame makes anew anyway is let
+   * go of, some 700 MB on a sharp screen. The next frame makes it again.
+   */
+  private rest() {
+    if (!document.hidden || this.lost || this.renderer.xr.isPresenting) return;
+    for (const picture of [this.sceneRT, this.lowRT, this.composer.renderTarget1, this.composer.renderTarget2, ...this.notes]) picture.dispose();
+    for (const what of [this.upscaler, this.bloom, this.atmo, ...this.large]) what.rest();
+    this.rested = true;
+    // (Also for whoever draws the city before this does: the view out of a room's window.)
+    this.renderer.shadowMap.needsUpdate = true;
+    // (What is asked of the graphics chip goes out with a frame, and there comes none now.)
+    this.renderer.getContext().flush();
+  }
+  private rested = false;
 
   private frames = new WholeFrames();
   /** Whole frames in a row: 0 while the picture is lost, and after a frame that could not be drawn. */
@@ -255,20 +330,24 @@ export class Engine {
    */
   async warm(limit = 20_000) {
     try { await this.headStart(limit); } catch (e) { console.warn('The shaders were not ready ahead of time', e); }
+    // (Opened where nobody sees it, it was never hidden, and what was drawn for this would stay.)
+    this.rest();
   }
   private async headStart(limit: number) {
     const r = this.renderer, scene = this.scene, until = performance.now() + limit;
     // A shader is made for the target it draws into: the scene's own, and the post chain's, not the page.
-    const into = <T>(target: THREE.WebGLRenderTarget, draw: () => T): T => {
+    const into = <T>(target: THREE.WebGLRenderTarget | null, draw: () => T): T => {
       const was = r.getRenderTarget();
       r.setRenderTarget(target);
       try { return draw(); } finally { r.setRenderTarget(was); }
     };
-    const post = new THREE.Scene(), plane = new THREE.PlaneGeometry(2, 2);
-    for (const pass of this.composer.passes) if (pass.enabled) for (const m of Object.values(pass)) if (m instanceof THREE.ShaderMaterial) post.add(new THREE.Mesh(plane, m));
+    // (And for the shape it is drawn on: that of a full-screen pass has no normals.)
+    const post = new THREE.Scene(), page = new THREE.Scene(), plane = new THREE.PlaneGeometry(2, 2).deleteAttribute('normal');
+    const passes = this.composer.passes.filter((pass) => pass.enabled);
+    for (const pass of passes) for (const m of shadersOf(pass)) (pass === passes.at(-1) ? page : post).add(new THREE.Mesh(plane, m));
     // Each on its own: one that is refused says nothing about the other.
-    const compile = async (what: THREE.Scene, target: THREE.WebGLRenderTarget) => { await into(target, () => r.compileAsync(what, this.camera)); };
-    const ready = Promise.allSettled([compile(scene, this.sceneRT), compile(post, this.composer.renderTarget1)]);
+    const compile = async (what: THREE.Scene, target: THREE.WebGLRenderTarget | null) => { await into(target, () => r.compileAsync(what, this.camera)); };
+    const ready = Promise.allSettled([compile(scene, this.sceneRT), compile(post, this.composer.renderTarget1), compile(page, null)]);
     await Promise.race([ready, new Promise((done) => setTimeout(done, limit))]);
     plane.dispose();
 
@@ -287,8 +366,9 @@ export class Engine {
     for (const l of lights) l.layers.enable(LAYER);
     try {
       const queue = [...new Set(first.values())];
+      let few = 3;
       while (queue.length && !this.lost && performance.now() < until) {
-        const some = queue.splice(0, 3), culled = some.map((o) => o.frustumCulled);
+        const began = performance.now(), some = queue.splice(0, few), culled = some.map((o) => o.frustumCulled);
         for (const o of some) { o.layers.enable(LAYER); o.frustumCulled = false; }
         try { into(this.sceneRT, () => r.render(scene, camera)); } finally {
           some.forEach((o, i) => { o.layers.disable(LAYER); o.frustumCulled = culled[i]; });
@@ -296,6 +376,9 @@ export class Engine {
         // The first draw made the shadow map (a shader that reads one can't be drawn with until it exists): once is enough.
         r.shadowMap.autoUpdate = false;
         await framesDrawn(1);
+        // More go into the next one as long as that holds nothing up, and also where every frame takes long: waiting for them is most of the work then.
+        const took = performance.now() - began;
+        if (took < 20 || took > 60) few = Math.min(24, few * 2);
       }
     } finally {
       r.shadowMap.autoUpdate = shadows;
@@ -303,18 +386,27 @@ export class Engine {
     }
   }
 
+  private where = new Whereabouts(
+    (limit) => this.frames.settled({ next: () => framesDrawn(1), lost: () => this.lost, hidden: () => document.hidden, programs: () => this.renderer.info.programs?.length ?? 0 }, limit),
+    // How fine it is drawn is judged by the frames from here on: the ones before had a whole city to send to the graphics card.
+    () => { this.fineness.anew(); this.gpuTook.forget(); },
+  );
   /** The city is really on the screen: whole frames of what is there now have been drawn (see wholeFrames.ts). */
-  settled(limit = 3000) {
-    return this.frames.settled({ next: () => framesDrawn(1), lost: () => this.lost, hidden: () => document.hidden, programs: () => this.renderer.info.programs?.length ?? 0 }, limit);
-  }
+  settled(limit?: number) { return this.where.settled(limit); }
+  /** Another place is made ready, behind the loading screen or in the dark. Gives back what to call when it is there. */
+  leave() { return this.where.leave(); }
 
   setScene(scene: THREE.Scene) {
+    still(scene);
+    shine(scene, this.camera);
+    this.shadowAge = Infinity;
     this.scene = scene;
     this.renderPass.scene = scene;
     this.atmo.scene = scene;
     this.upscaler.reset();
   }
   private pinned = false;
+  private get scales() { return this.upscale && !this.pinned ? SCALES : [this.renderScale]; }
   private sharpen0: number | undefined;
 
   resize() {
@@ -337,6 +429,8 @@ export class Engine {
     this.atmo.needsSwap = !up;
     this.atmo.setSize(rw, rh);
     this.upscaler.enabled = up;
+    // (Its last picture is as large as the window.)
+    if (!up) this.upscaler.rest();
     // Moving, an upscaled frame is a touch softer than a native one: a little more sharpening evens it out.
     this.sharpen0 ??= this.grade.uniforms.uSharpen.value;
     this.grade.uniforms.uSharpen.value = this.sharpen0 + (up ? 0.1 : 0);
@@ -352,80 +446,64 @@ export class Engine {
     this.pixel.uniforms.uBlock.value = look === 'toy' ? 1 : Math.max(2, Math.round(THREE.MathUtils.clamp(w / 500, 2, 4) * pr));
   }
 
-  /**
-   * Adaptive resolution: if frames run long for a couple of seconds, render fewer pixels (down to
-   * 1x); when there's headroom, climb back up. Keeps flying smooth on big Retina screens. Where the
-   * browser can time the GPU (Chrome, Firefox), headroom is judged from real GPU milliseconds, so a
-   * step up is only taken if it should still fit in a 60 fps frame; elsewhere from the frame rate.
-   */
-  private frameMs = 16;
-  private judge = 0;
+  /** Adaptive resolution (see fineness.ts). Where the browser can time the GPU, headroom is judged from real GPU milliseconds. */
+  private fineness = new Fineness();
   private lastFrame = 0;
+  /** How much of the time since the last frame was left out on purpose (ms, see pace.ts). */
+  leftOut = 0;
   private gpuTimer: { TIME_ELAPSED_EXT: number; GPU_DISJOINT_EXT: number } | null = null;
   private queries: WebGLQuery[] = [];
-  /** GPU milliseconds per frame (smoothed), or 0 if the browser can't tell. */
-  gpuMs = 0;
+  private gpuTook = new Middle();
+  /** GPU milliseconds per frame (the middle of the last ones), or 0 if the browser can't tell. */
+  get gpuMs() { return this.gpuTook.value; }
   /** Time the GPU per frame (tests turn it off to run their own timer). */
   gpuTiming = true;
   /** Frames are being held back on purpose (the window is in the background): their spacing says nothing about the GPU. */
   paced = false;
-  private calm = 0;
-  private ceiling = 0;
-  private ceilingUntil = 0;
-  maxPixelRatio = 0;
+  /** The shadows are drawn anew in one frame of this many. */
+  shadowEvery = 1;
+  /** (Never drawn yet, or not of what is there now: in the next frame, whatever its turn.) */
+  private shadowAge = Infinity;
   render() {
     // Nothing can be drawn until the browser gives the picture back.
-    if (this.lost) this.lastFrame = 0;
+    if (this.lost) { this.lastFrame = 0; this.shadowAge = Infinity; }
     this.frames.draw(() => this.lost, () => this.draw());
+    this.keepShaders();
+  }
+  private kept = new WeakSet<object>();
+  private made = 0;
+  /**
+   * What was made once stays made. three.js lets go of a shader with the last thing that is drawn with it: whoever left a
+   * room and went into the next waited for the same ones again, and everything stood still meanwhile. (Not the ones that
+   * are written out here, whose key begins with a number: that is another one each time, and nobody would find them again.)
+   */
+  private keepShaders() {
+    const all = this.renderer.info.programs ?? [];
+    if (all.length === this.made) return;
+    this.made = all.length;
+    for (const p of all) if (!this.kept.has(p) && /^[a-z]/i.test(p.cacheKey)) { this.kept.add(p); p.usedTimes++; }
   }
   private draw() {
+    if (this.rested) {
+      this.rested = false;
+      for (const l of this.large) l.back();
+      this.shadowAge = Infinity;
+    }
+    const shadows = this.renderer.shadowMap;
+    shadows.autoUpdate = this.shadowEvery < 2;
+    if (!shadows.autoUpdate && ++this.shadowAge >= this.shadowEvery) { shadows.needsUpdate = true; this.shadowAge = 0; }
+    shine(this.scene, this.camera);
+    sendAhead(this.renderer, this.scene, this.camera);
     // In VR the headset sets the resolution and post-processing doesn't run per eye: draw straight out.
     if (this.renderer.xr.isPresenting) { lights.enabled = false; this.renderer.render(this.scene, this.camera); return; }
     const now = performance.now();
-    if (this.lastFrame && !this.paced) {
-      const dt = Math.min(200, now - this.lastFrame);
-      this.frameMs += (dt - this.frameMs) * 0.05;
-      this.judge += dt;
-      if (this.judge > 2000) {
-        this.judge = 0;
-        if (!this.maxPixelRatio) this.maxPixelRatio = this.renderer.getPixelRatio();
-        const pr = this.renderer.getPixelRatio();
-        const gpu = this.gpuTiming ? this.gpuMs : 0;
-        let next = pr;
-        // Frames are missing 60 fps, and (where we can tell) the GPU is what's holding them up:
-        // when the CPU is the bottleneck (a dense city's draw calls), fewer pixels wouldn't help.
-        const slow = this.frameMs > 21 && (!gpu || gpu > this.frameMs * 0.7);
-        const si = SCALES.indexOf(this.renderScale);
-        let scale = this.renderScale;
-        if (slow && this.upscale && !this.pinned && si >= 0 && si < SCALES.length - 1) {
-          // First draw fewer pixels and rebuild the full frame from several: it costs far less sharpness
-          // than shrinking the output.
-          scale = SCALES[si + 1];
-          this.scaleCeil = this.renderScale; this.scaleCeilUntil = now + 45000; this.calm = 0;
-        } else if (slow && pr > 1) {
-          next = Math.max(1, pr - (this.frameMs > 30 ? 0.5 : 0.25));
-          // Don't climb straight back to a resolution that didn't hold up.
-          this.ceiling = pr; this.ceilingUntil = now + 45000; this.calm = 0;
-        } else if (pr < this.maxPixelRatio) {
-          const up = Math.min(this.maxPixelRatio, pr + 0.25);
-          // Cost scales with pixel count: will the next step still fit in a 60 fps frame (with a margin)?
-          const fits = gpu ? this.frameMs < 18 && gpu * (up / pr) ** 2 < 14 : this.frameMs < 14;
-          const banned = now < this.ceilingUntil && up >= this.ceiling;
-          this.calm = fits && !banned ? this.calm + 1 : 0;
-          if (this.calm >= 2) { next = up; this.calm = 0; }
-        } else if (si > 0 && !this.pinned) {
-          const up = SCALES[si - 1];
-          const fits = gpu ? this.frameMs < 18 && gpu * (up / scale) ** 2 * (up === 1 ? 1.5 : 1) < 14 : this.frameMs < 14;
-          const banned = now < this.scaleCeilUntil && up >= this.scaleCeil;
-          this.calm = fits && !banned ? this.calm + 1 : 0;
-          if (this.calm >= 2) { scale = up; this.calm = 0; }
-        }
-        if (next !== pr || scale !== this.renderScale) {
-          this.renderScale = scale;
-          this.renderer.setPixelRatio(next);
-          this.composer.setPixelRatio(next);
-          this.resize();
-        }
+    if (this.lastFrame && !this.paced && this.where.here) {
+      const next = this.fineness.frame(now - this.lastFrame - this.leftOut, now, this.gpuTiming ? this.gpuMs : 0);
+      if (next) {
+        this.renderScale = next.scale;
+        this.renderer.setPixelRatio(next.pr);
+        this.composer.setPixelRatio(next.pr);
+        this.resize();
       }
     }
     this.lastFrame = this.paced ? 0 : now;
@@ -437,10 +515,7 @@ export class Engine {
     const disjoint = gl.getParameter(ext.GPU_DISJOINT_EXT);
     while (this.queries.length && gl.getQueryParameter(this.queries[0], gl.QUERY_RESULT_AVAILABLE)) {
       const q = this.queries.shift()!;
-      if (!disjoint) {
-        const ms = (gl.getQueryParameter(q, gl.QUERY_RESULT) / 1e6) * POST_SHARE;
-        this.gpuMs = this.gpuMs ? this.gpuMs + (ms - this.gpuMs) * 0.1 : ms;
-      }
+      if (!disjoint) this.gpuTook.add((gl.getQueryParameter(q, gl.QUERY_RESULT) / 1e6) * POST_SHARE);
       gl.deleteQuery(q);
     }
     // Only the scene pass is timed (shadows and the multisampled draw: where the pixels go). A timer
@@ -471,6 +546,9 @@ const FOG_K = 0.62;
 export class DayNight {
   hour = 16.5;
   drivenClock = false;
+  /** How far the light has turned since the frame before (radians). */
+  turned = 0;
+  private lightWas = new THREE.Vector3(0, 1, 0);
   speed = 1 / 60; // game hours per real second (1 game day = 24 real minutes)
   sun = new THREE.DirectionalLight(0xffffff, 3);
   hemi = new THREE.HemisphereLight(0xbfd9ff, 0x3a3226, 0.6);
@@ -509,6 +587,8 @@ export class DayNight {
    * under its lamps. Down in the street the night stays the night.
    */
   mapLift = 0;
+  /** The map camera has climbed to the clouds (0..1): they, and what falls from them, make way, so the city below stays in view. */
+  parting = 0;
   /** How misty mornings are (0 never, 1 a ground fog most calm mornings). */
   mist = 1;
   private lapse = false;
@@ -539,6 +619,7 @@ export class DayNight {
     const ultraMap = quality.ultra && engine.renderer.capabilities.maxTextureSize >= 8192;
     const map = quality.low ? 2048 : ultraMap ? 8192 : 4096;
     this.sun.shadow.mapSize.set(map, map);
+    engine.large.push(depthOnly(this.sun.shadow, engine.renderer));
     const s = this.sun.shadow.camera;
     s.left = -150; s.right = 150; s.top = 150; s.bottom = -150; s.near = 10; s.far = 2600;
     this.sun.shadow.bias = -0.0003;
@@ -573,7 +654,8 @@ export class DayNight {
   }
   /** Follow the real sun for `lat` and today's date (the streaming world); otherwise the place's stylized arc. */
   private realSun = false;
-  private declination = -23.44 * Math.cos(((2 * Math.PI) / 365) * (dayOfYear(new Date()) + 10));
+  // (Never lower than in the middle of September: with the real low sun of winter most streets of New York lie in shadow all day.)
+  private declination = Math.max(3, -23.44 * Math.cos(((2 * Math.PI) / 365) * (dayOfYear(new Date()) + 10)));
 
   /** Hand-set weather ('live' goes back to the real conditions). */
   setWeather(kind: Parameters<WeatherState['setWeather']>[0] | 'live', intensity = 1) {
@@ -606,6 +688,8 @@ export class DayNight {
       wet.value += THREE.MathUtils.clamp(want - wet.value, -rate * dt, rate * dt);
     }
     this.apply(false);
+    this.turned = this.lightDir.angleTo(this.lightWas);
+    this.lightWas.copy(this.lightDir);
     // Keep the shadow frustum around the player (wider when flying), snapped to texels to avoid shimmering.
     const reach = Math.round(this.shadowReach / 20) * 20;
     const sc = this.sun.shadow.camera;
@@ -638,10 +722,11 @@ export class DayNight {
     at.fogDensity = (this.scene.fog as THREE.FogExp2).density;
     this.dome.mesh.position.copy(cam.position);
     this.stars.position.copy(cam.position);
-    this.cloudLayer.cover = w.cover;
+    const above = 1 - this.parting;
+    this.cloudLayer.cover = w.cover * above;
     // The volumetric layer takes over from the sprite clouds where the post chain runs (not VR, not low).
     const vol = at.clouds;
-    vol.cover = this.clouds ? w.cover : 0;
+    vol.cover = this.clouds ? w.cover * above : 0;
     vol.storm = w.dark;
     const volOn = at.cloudsActive() && !this.engine.renderer.xr.isPresenting;
     this.cloudLayer.mesh.visible = this.clouds && this.cloudLayer.cover > 0 && !volOn;
@@ -652,7 +737,7 @@ export class DayNight {
     this.cloudLayer.update(dt, cam);
     vol.wind.addScaledVector(this.windV, dt);
     w.windVector(this.windV);
-    this.precip.update(dt, cam, w.rain, w.snow, this.windV, this.night);
+    this.precip.update(dt, cam, w.rain * above, w.snow * above, this.windV, this.night);
     this.lightning.update(dt, w.storm, cam.position);
     this.aurora.update(dt, cam.position, this.night, this.lat, w.cover > 0.9 ? w.cover : w.cover * 0.5, this.auroraAlways);
   }
@@ -693,7 +778,9 @@ export class DayNight {
     const overcast = OVERCAST.set(0xa3a9b1).multiplyScalar(dayLum * 1.1).lerp(SNOWY, w.snow * 0.8 * (1 - night)).multiplyScalar(1 - w.dark * 0.45 * (1 - w.snow));
     overcast.lerp(DUSTY, w.dust * (1 - night)).multiplyScalar(1 - night * 0.85);
     const g = Math.min(1, grey + w.dust * 0.7);
-    a.zenith.lerp(overcast, g); a.horizon.lerp(overcast, g); a.horizonSun.lerp(overcast, g);
+    // (Under a closed deck there is no blue left overhead, nor in the glass that mirrors it.)
+    const deck = Math.min(1, g * 1.6);
+    a.zenith.lerp(overcast, deck); a.horizon.lerp(overcast, g); a.horizonSun.lerp(overcast, g);
     haze.lerp(overcast, Math.min(1, g * 0.9 + w.fog * 0.02));
     a.cloudLit.lerp(overcast, w.dark * 0.6).multiplyScalar(1 - w.dark * 0.25);
     a.cloudShade.lerp(STORMY.set(0x4a5058).multiplyScalar(1 - night * 0.7), w.dark * 0.8);
@@ -733,7 +820,7 @@ export class DayNight {
     this.hemi.color.copy(a.hemiSky).lerp(_grey.setScalar(a.hemiSky.r * 0.3 + a.hemiSky.g * 0.59 + a.hemiSky.b * 0.11), this.realSun ? 0.55 : 0.8).lerp(overcast, g * 0.5);
     this.hemi.groundColor.copy(a.hemiGround);
     if (this.mapLift > 0) this.hemi.color.lerp(MOONLIT, this.mapLift * night * 0.55);
-    this.hemi.intensity = THREE.MathUtils.lerp(this.look.ambient ?? 1.8, 0.9 + 1.5 * this.mapLift, night) * (1 - w.dark * 0.3) * (1 + g * 0.5) + flash * 3;
+    this.hemi.intensity = THREE.MathUtils.lerp(1.8, 0.9 + 1.5 * this.mapLift, night) * (1 - w.dark * 0.3) * (1 + g * 0.5) + flash * 3;
 
     const cl = this.cloudLayer.uniforms;
     cl.uSunDir.value.copy(day > 0.02 ? this.sunDir : this.moonDir);
@@ -749,7 +836,8 @@ export class DayNight {
     const sk = this.skyline.uniforms, lum = 1 - night * 0.97;
     sk.uLit.value.setRGB(0.6, 0.57, 0.52).multiply(a.sun).multiplyScalar(lum * (1 - Math.min(0.7, g)));
     sk.uShade.value.copy(a.hemiSky).multiplyScalar(0.32 * lum).lerp(sk.uLit.value, g * 0.4);
-    sk.uGlass.value.copy(a.zenith).lerp(haze, 0.4).multiplyScalar(0.55 * lum).addScalar(0.01);
+    // (Towers mirror the sky low over the roofs, not the deep blue overhead; under a closed deck of clouds nothing is blue.)
+    sk.uGlass.value.copy(a.zenith).lerp(haze, 0.55 + 0.45 * deck).lerp(_grey.setScalar(a.zenith.r * 0.3 + a.zenith.g * 0.59 + a.zenith.b * 0.11), 0.2).multiplyScalar(0.55 * lum).addScalar(0.01);
     sk.uHaze.value.copy(haze);
     sk.uGround.value.copy(a.hemiGround).multiplyScalar(0.8);
     sk.uSunDir.value.copy(this.sunDir);
@@ -787,7 +875,7 @@ export class DayNight {
       const old = this.envRT;
       this.envRT = this.engine.pmrem.fromScene(this.skyScene, 0, 0.1, 5000);
       this.scene.environment = this.envRT.texture;
-      this.scene.environmentIntensity = THREE.MathUtils.lerp(this.look.envLight ?? 0.75, 0.5, night);
+      this.scene.environmentIntensity = THREE.MathUtils.lerp(0.75, 0.5, night);
       old?.dispose();
     }
   }

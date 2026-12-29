@@ -20,10 +20,10 @@ export interface GameCtx {
   /** Capture the city from a world point (what an interior's windows look out at). */
   cityView?: CityViewFn;
   /** The agents that are at work in this project's office, whichever app they run in. */
-  residentOffice?(name: string): { id: string; name: string; title: string; waiting: boolean; seed: number; /** The color of the model family they run on (their bot wears it). */ accent?: number; open(): void; /** What it is doing, in words that are safe for anyone to read. */ status: string }[];
+  residentOffice?(name: string): { id: string; name: string; title: string; waiting: boolean; /** In line: it has not begun. */ queued?: boolean; seed: number; /** The color of the model family they run on (their bot wears it). */ accent?: number; open(): void; /** What it is doing, in words that are safe for anyone to read. */ status: string }[];
   /** What was done on this computer may not be shown now, for any project: private ones are hidden, or nobody could say yet. */
   masked(): boolean;
-  /** Show who is at work in a building, in Activity. */
+  /** Open a building, to see who is at work in it. */
   openWork?(building: string): void;
   /** Go inside a repo's building. */
   enterBuilding(repo: Repo): Promise<void>;

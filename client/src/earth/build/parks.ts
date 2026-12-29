@@ -3,7 +3,6 @@
 // stands of big trees with clearings, and the lawns, ball fields, playgrounds, rock outcrops, water
 // and paths the map knows about stay open. Also rock outcrops, the low stone wall along a big park's
 // edge (with gaps where paths come in), and earthy banks with boulders around park lakes.
-import { isGreenPark } from './apac-climate.ts';
 import { clipRing, str, type Layers } from '../mvt.ts';
 import { Buf, hash01, hashStr, inRing, signedArea } from './geo.ts';
 import type { MeshData } from './types.ts';
@@ -15,17 +14,20 @@ export interface ParkCtx {
   size: number;
   lod: 0 | 1;
   tx: number; ty: number;
-  north: boolean; tropical: boolean;
   hAt(x: number, z: number): number;
   wetAt(x: number, z: number): boolean;
   /** A building footprint covers this spot. */
   built(x: number, z: number): boolean;
   /** A road, path or its margin covers this spot. */
   road(x: number, z: number): boolean;
+  /** Trees that are on record one by one: none are made up near them. (Null: all of them are known, none are made up at all.) */
+  known: { x: number; z: number }[] | null;
+  /** Trees that stand already, as in ParkOut. */
+  street: number[];
 }
 
 export interface ParkOut {
-  /** Park and wood trees: x, y, z, rotation, scale, kind (0 broadleaf, 1 conifer, 2 palm). */
+  /** x, y, z, rotation, wide, tall, kind (0 broadleaf, 1 conifer, as parts of the drawn one; from 10 on the habits of nycThings.ts, in meters). */
   trees: Float32Array;
   /** Boulders and outcrops: x, y, z, rotation, sx, sy, sz. */
   rocks: Float32Array;
@@ -40,6 +42,9 @@ const NONE = 0, PARK = 1, WOOD = 2, OPEN = 3, ROCK = 4, SCRUB = 5;
 const LAWN = new Set(['grass', 'meadow', 'grassland', 'garden', 'flowerbed', 'village_green', 'recreation_ground', 'allotments']);
 /** Grass areas at least this big (m²) inside a park are kept open as lawns. */
 const LAWN_MIN = 9000;
+/** What is really green in the map's park layer. (It has historic districts and planning zones as well: they must not turn a plaza or a beach into lawn and woods.) */
+const GREEN_PARKS = new Set(['national_park', 'nature_reserve', 'protected_area', 'park', 'garden', 'forest', 'state_park', 'regional_park', 'country_park']);
+export const isGreenPark = (props: Record<string, unknown>) => GREEN_PARKS.has(String(props.class ?? '').toLowerCase());
 const OPEN_USE = new Set(['pitch', 'playground', 'track', 'stadium', 'golf_course', 'parking', 'school', 'zoo', 'theme_park']);
 
 /** Value noise in [0, 1], smooth, for clustering the park's tree stands. */
@@ -96,7 +101,7 @@ export function buildParks(c: ParkCtx) {
     for (const p of f.polys) { const r = rings(p); if (r) { fillRaster(cover, n, C, r, PARK); parkPolys.push(r); } }
   }
   for (const f of layers.polys.park ?? []) {
-    if (!isGreenPark(f.props)) continue; // ---- Asia-Pacific & Latin America: heritage/planning zones aren't woods
+    if (!isGreenPark(f.props)) continue;
     for (const p of f.polys) { const r = rings(p); if (r) { fillRaster(cover, n, C, r, PARK, (o) => o === NONE); parkPolys.push(r); } }
   }
   // 2. Woods and scrub.
@@ -170,23 +175,27 @@ export function buildParks(c: ParkCtx) {
     const i = Math.floor(x / C), j = Math.floor(z / C);
     return i < 0 || j < 0 || i >= n || j >= n ? NONE : cover[j * n + i];
   };
-  const G = Math.ceil(size / D);
-  for (let gj = 0; gj < G; gj++) for (let gi = 0; gi < G; gi++) {
+  const G = Math.ceil(size / D), KNOWN = 26, kn = Math.ceil(size / KNOWN), told = new Uint8Array(kn * kn);
+  for (const t of c.known ?? []) if (t.x >= 0 && t.z >= 0 && t.x < size && t.z < size && !c.road(t.x, t.z)) {
+    const i = Math.floor(t.x / KNOWN), j = Math.floor(t.z / KNOWN);
+    for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) if (i + a >= 0 && j + b >= 0 && i + a < kn && j + b < kn) told[(j + b) * kn + i + a] = 1;
+  }
+  if (c.known) for (let gj = 0; gj < G; gj++) for (let gi = 0; gi < G; gi++) {
     const h = ((gi * 92837111) ^ (gj * 689287499) ^ seed) >>> 0;
     const x = (gi + 0.5 + (hash01(h) - 0.5) * 0.85) * D, z = (gj + 0.5 + (hash01(h + 1) - 0.5) * 0.85) * D;
     if (x < 0 || z < 0 || x >= size || z >= size) continue;
     const v = at(x, z);
-    if (v !== WOOD && v !== PARK && v !== SCRUB) continue;
+    if ((v !== WOOD && v !== PARK && v !== SCRUB) || told[Math.floor(z / KNOWN) * kn + Math.floor(x / KNOWN)]) continue;
     // Stands and clearings: big soft patches of trees, denser in the woods.
     const stand = fbm(x / 85, z / 85, seed);
     const keep = v === WOOD ? 0.94 : v === SCRUB ? 0.55 : 0.22 + 0.76 * smooth(0.24, 0.52, stand);
     if (hash01(h + 2) > keep) continue;
     if (c.road(x, z) || c.built(x, z) || c.wetAt(x, z) || (nearWater(x, z) && inWater(x, z))) continue;
     const big = v === SCRUB ? 0.55 + hash01(h + 3) * 0.35 : (v === WOOD ? 1.35 : 1.55) + hash01(h + 3) * 0.9 + (stand - 0.5) * 0.4;
-    const conifer = c.north ? hash01(h + 4) < 0.7 : v === WOOD ? hash01(h + 4) < 0.18 : hash01(h + 4) < 0.05;
-    // ---- East US: tropical city parks (Miami's Lummus Park, Bayfront Park) are mostly palms.
-    const kind = c.tropical && hash01(h + 5) < (v === PARK ? 0.7 : 0.35) ? 2 : conifer ? 1 : 0;
-    trees.push(x, c.hAt(x, z), z, hash01(h + 6) * 6.28, big * (lod === 1 ? 1.15 : 1) * Math.min(1.5, grow), kind);
+    const conifer = v === WOOD ? hash01(h + 4) < 0.18 : hash01(h + 4) < 0.05;
+    const kind = conifer ? 1 : 0;
+    const grown = big * (lod === 1 ? 1.15 : 1) * Math.min(1.5, grow);
+    trees.push(x, c.hAt(x, z), z, hash01(h + 6) * 6.28, grown, grown, kind);
   }
 
   // ---------------------------------------------------------------- rocks
@@ -312,10 +321,14 @@ export function buildParks(c: ParkCtx) {
     g.filter = `blur(${Math.max(0.6, 1.2 * P).toFixed(2)}px)`;
     g.fillStyle = 'rgba(46,66,34,0.72)';
     g.beginPath();
-    for (let q = 0; q < trees.length; q += 6) {
+    for (let q = 0; q < trees.length; q += 7) {
       const r = Math.max(0.8, trees[q + 4] * 2.6 * P);
       g.moveTo(trees[q] * P + r, trees[q + 2] * P);
       g.arc(trees[q] * P, trees[q + 2] * P, r, 0, Math.PI * 2);
+    }
+    for (let q = 0; q < c.street.length; q += 7) if (c.street[q + 6] >= 10) {
+      const x = c.street[q] * P, z = c.street[q + 2] * P, r = Math.max(0.7, c.street[q + 4] * 0.46 * P);
+      g.moveTo(x + r, z); g.arc(x, z, r, 0, Math.PI * 2);
     }
     g.fill();
     g.restore();
@@ -341,7 +354,7 @@ export function buildParks(c: ParkCtx) {
       if (spaced) meetups.push(x, c.hAt(x, z), z);
     }
   }
-  const out: ParkOut = { trees: new Float32Array(trees), rocks: new Float32Array(rocks), wall: wallBuf.out(), meetups };
+  const out: ParkOut = { trees: new Float32Array(c.street.concat(trees)), rocks: new Float32Array(rocks), wall: wallBuf.out(), meetups };
   return { out, paint };
 }
 

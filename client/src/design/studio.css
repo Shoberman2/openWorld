@@ -1,0 +1,123 @@
+/* The look of Operations, for everything that lies over the city: the same colors, letters, rows, buttons and sheets as in the
+   Operations and Project mail apps, so that the three are one product. Every name begins with "so-": the page has older ones of
+   its own. White by default; dark when that was chosen (design/theme.ts puts it on the page). */
+@font-face { font-family: Geist; src: url("/fonts/Geist-Variable.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "Geist Mono"; src: url("/fonts/GeistMono-Variable.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+
+:root {
+  /* ground */
+  --so-shell: #f3f3f2; --so-panel: #ffffff; --so-card: #ffffff; --so-dim: #f9f9f8; --so-fill: #f2f2f0; --so-hover: #f6f6f5; --so-nav-hover: #ebebe9; --so-nav-on: #e3e3e1;
+  /* lines: only around a raised surface and between the rows of a list */
+  --so-line: #e4e4e1; --so-line-2: #eeeeeb;
+  /* words */
+  --so-ink: #1a1a18; --so-ink-2: #55534c; --so-ink-3: #6b6961;
+  /* black is the accent */
+  --so-btn: #1a1a18; --so-btn-on: #ffffff; --so-btn-hover: #37372f;
+  /* state only */
+  --so-ok: #1f7a4d; --so-ok-dot: #23a566; --so-ok-soft: #eaf6ef;
+  --so-warn: #9a5208; --so-warn-dot: #e58a13; --so-warn-soft: #fdf4e7;
+  --so-bad: #b4372f; --so-bad-dot: #dc4a40; --so-bad-soft: #fcefed;
+  --so-track: #d7d7d3;
+  --so-veil: rgba(20, 20, 15, .28);
+  --so-lift-1: 0 1px 2px rgba(20, 20, 15, .05);
+  --so-lift-2: 0 2px 6px rgba(20, 20, 15, .05), 0 10px 28px rgba(20, 20, 15, .08);
+  --so-lift-3: 0 4px 14px rgba(20, 20, 15, .08), 0 24px 64px rgba(20, 20, 15, .18);
+  --so-r-row: 8px; --so-r-ctl: 12px; --so-r-card: 16px; --so-r-sheet: 24px;
+  --so-ease: cubic-bezier(.2, .7, .2, 1);
+  --so-sans: Geist, ui-sans-serif, system-ui, sans-serif; --so-mono: "Geist Mono", ui-monospace, monospace;
+}
+:root[data-theme="dark"] {
+  --so-shell: #0e0e10; --so-panel: #17171a; --so-card: #1b1b1f; --so-dim: #1a1a1e; --so-fill: #242428; --so-hover: #1f1f23; --so-nav-hover: #1b1b1f; --so-nav-on: #2a2a2f;
+  --so-line: #2b2b30; --so-line-2: #242429;
+  --so-ink: #f2f2ef; --so-ink-2: #b9b7b1; --so-ink-3: #96948d;
+  --so-btn: #f2f2ef; --so-btn-on: #17171a; --so-btn-hover: #ffffff;
+  --so-ok: #5fcb95; --so-ok-dot: #34b979; --so-ok-soft: #16271f;
+  --so-warn: #f0b35c; --so-warn-dot: #e79a2f; --so-warn-soft: #2b2115;
+  --so-bad: #f58a81; --so-bad-dot: #e5594f; --so-bad-soft: #2f1b1a;
+  --so-track: #3a3a40;
+  --so-veil: rgba(0, 0, 0, .55);
+  --so-lift-1: none; --so-lift-2: 0 10px 28px rgba(0, 0, 0, .45); --so-lift-3: 0 24px 64px rgba(0, 0, 0, .6);
+}
+
+/* Everything of this look is inside of one of these: what the page's older rules say of headings, buttons and fields ends there. */
+.so { color: var(--so-ink); font: 400 15px/1.5 var(--so-sans); letter-spacing: 0; -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; color-scheme: light; }
+:root[data-theme="dark"] .so { color-scheme: dark; }
+.so :is(h1, h2, h3, h4, p, ul, ol, dl, dd, figure) { margin: 0; padding: 0; }
+.so :is(h1, h2, h3, h4) { color: inherit; text-transform: none; }
+.so :is(ul, ol) { list-style: none; }
+.so a { color: inherit; text-decoration: none; }
+.so :is(button, input, textarea, select) { font: inherit; color: inherit; letter-spacing: inherit; }
+.so button { background: none; border: 0; padding: 0; cursor: pointer; text-align: inherit; -webkit-tap-highlight-color: transparent; }
+.so button:disabled { cursor: default; }
+.so svg { display: block; flex: none; }
+.so :focus-visible { outline: 2px solid var(--so-ink); outline-offset: 2px; }
+.so [hidden] { display: none !important; }
+.so-grow { flex: 1; min-width: 0; }
+
+/* ---------- buttons ---------- */
+/* One button, whoever draws it: words in a round shape, 44px high. Black is the thing to do, soft gray is another way to go
+   on, and what is done to one row of a list is only a word (.so-text-btn). */
+.so .so-btn, .so :is(.oww-main, .oww-second), .st-btn, .btn, .bf-btn, .city-map-card button, .ow-wmap .ow-wm-acts button, .city-first-task {
+  box-sizing: border-box; display: inline-flex; flex: none; align-items: center; justify-content: center; min-height: 44px; padding: 0 20px; border: 0; border-radius: 999px;
+  background: var(--so-fill); color: var(--so-ink); font: 600 16px/1.2 var(--so-sans); letter-spacing: -.005em; white-space: nowrap; text-decoration: none;
+  cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; transition: background .15s, opacity .15s, transform .1s;
+}
+:is(.so .so-btn, .oww-second, .st-btn, .btn, .bf-btn, .city-map-card button, .ow-wm-acts button):hover:not(:disabled) { background: var(--so-nav-on); }
+.so .so-btn.main, .so .oww-main, .st-btn.main, .btn.primary, .bf-btn:not(.ghost), .city-map-card button:first-child, .ow-wmap .ow-wm-acts button.main, .city-first-task { background: var(--so-btn); color: var(--so-btn-on); }
+:is(.so .so-btn.main, .so .oww-main, .st-btn.main, .btn.primary, .bf-btn:not(.ghost), .city-map-card button:first-child, .ow-wm-acts button.main, .city-first-task):hover:not(:disabled) { background: var(--so-btn-hover); }
+:is(.so-btn, .oww-main, .oww-second, .st-btn, .btn, .bf-btn, .city-map-card button, .ow-wm-acts button):active:not(:disabled) { transform: scale(.985); }
+:is(.so-btn, .oww-main, .oww-second, .st-btn, .btn, .bf-btn):disabled { opacity: .45; cursor: default; }
+:is(.so-btn, .oww-main, .st-btn)[aria-busy="true"] { opacity: .7; }
+/* (The class twice: more than the shape and the colors above, whatever order the page has its styles in.) */
+.list-acts .btn.btn, .bf-row .bf-btn.bf-btn { min-height: 36px; padding: 0 12px; background: none; color: var(--so-ink); font-size: 15px; }
+.list-acts .btn.btn:not(.primary), .bf-row .bf-btn.bf-btn.ghost { color: var(--so-ink-2); font-weight: 500; }
+:is(.list-acts .btn.btn, .bf-row .bf-btn.bf-btn):hover:not(:disabled) { background: var(--so-fill); color: var(--so-ink); }
+@media (pointer: coarse) { .list-acts .btn.btn, .bf-row .bf-btn.bf-btn { min-height: 44px; } }
+.so .so-text-btn, .so .oww-quiet { font-size: 15px; font-weight: 500; line-height: 1.4; color: var(--so-ink-2); padding: 7px 12px; margin: -7px 0; border-radius: 999px; white-space: nowrap; transition: background .12s, color .12s; }
+.so :is(.so-text-btn, .oww-quiet):hover:not(:disabled) { color: var(--so-ink); background: var(--so-fill); }
+.so .so-text-btn:disabled { opacity: .5; }
+.so .so-icon-btn { display: grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: 50%; color: var(--so-ink-2); transition: background .12s, color .12s, opacity .15s; }
+.so .so-icon-btn:hover:not(:disabled) { background: var(--so-fill); color: var(--so-ink); }
+.so .so-icon-btn:disabled { opacity: .4; }
+.so .so-icon-btn.solid { width: 44px; height: 44px; background: var(--so-btn); color: var(--so-btn-on); }
+.so .so-icon-btn.solid:hover:not(:disabled) { background: var(--so-btn-hover); color: var(--so-btn-on); }
+
+/* ---------- how a piece of work stands ---------- */
+.so-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--so-track); flex: none; }
+.so-dot.running { background: var(--so-ok-dot); animation: so-breathe 2.4s ease-in-out infinite; }
+.so-dot.done { background: var(--so-ok-dot); }
+.so-dot.needs_you { background: var(--so-warn-dot); }
+.so-dot.failed { background: var(--so-bad-dot); }
+.so-dot.queued { background: none; box-shadow: inset 0 0 0 1.5px var(--so-ink-3); opacity: .55; }
+@keyframes so-breathe { 50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--so-ok-dot) 18%, transparent); } }
+
+/* ---------- lists ---------- */
+.so-list { border: 1px solid var(--so-line); border-radius: var(--so-r-card); background: var(--so-card); overflow: hidden; }
+.so .so-row { position: relative; display: flex; align-items: center; gap: 12px; width: 100%; min-height: 60px; padding: 10px 16px; text-align: left; transition: background .12s; }
+.so .so-row + .so-row { box-shadow: inset 0 1px 0 var(--so-line-2); }
+.so :is(a, button).so-row:hover { background: var(--so-hover); }
+.so-row:has(.so-sub) > .so-dot { align-self: flex-start; margin-top: 7px; }
+.so-row :is(.so-name, .so-sub) { display: block; }
+.so-row .so-name { font-weight: 500; letter-spacing: -.005em; line-height: 1.4; }
+.so-row .so-sub { margin-top: 1px; font-size: 13.5px; line-height: 1.45; color: var(--so-ink-3); }
+.so-row .so-sub.bad { color: var(--so-bad); }
+.so-row .so-meta { font-size: 13.5px; color: var(--so-ink-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+/* ---------- how something comes in ---------- */
+@keyframes so-fade { from { opacity: 0; } }
+@keyframes so-slide { from { opacity: 0; transform: translateX(24px); } }
+@keyframes so-rise { from { opacity: 0; transform: translateY(10px) scale(.985); } }
+
+/* ---------- where you write ---------- */
+.so-composer { border: 1px solid var(--so-line); border-radius: var(--so-r-card); background: var(--so-card); transition: border-color .15s; }
+.so-composer:focus-within { border-color: color-mix(in srgb, var(--so-ink) 38%, var(--so-line)); }
+.so .so-composer textarea { display: block; box-sizing: border-box; width: 100%; resize: none; border: 0; outline: 0; background: none; padding: 11px 14px 2px; font-size: 16px; line-height: 1.5; min-height: 46px; max-height: 38vh; scrollbar-width: thin; }
+.so .so-composer textarea::placeholder { color: var(--so-ink-3); opacity: 1; }
+.so-composer-bar { display: flex; align-items: center; gap: 6px; padding: 2px 8px 8px 14px; }
+.so-composer-bar .so-hint { font-size: 13.5px; color: var(--so-ink-3); }
+
+@media (max-width: 860px) {
+  .so .so-icon-btn { width: 44px; height: 44px; }
+  .so .so-row { padding: 12px 14px; min-height: 64px; }
+}
+@media (prefers-reduced-motion: reduce) { .so, .so *, .so *::before, .so *::after { animation: none !important; transition: none !important; } }

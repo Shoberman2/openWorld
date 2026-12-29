@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { burntOut, flame } from './glow.ts';
+import { onePiece } from './rig.ts';
 
 // The player: your city's executive robot. A glossy white shell head with a visor-screen face, a
 // tailored navy two-piece suit (notched lapels, a white shirt, a yellow OpenWorld tie, a pocket square
@@ -47,7 +49,8 @@ const HIP_Y = 0.81;
 /** Hip height of the previous, smaller body; the seated poses below keep their old hip height above the seat. */
 const SEAT_DROP = HIP_Y - 0.71;
 
-export function makeRobot(): Robot {
+/** `whole`: in one piece over its joints, one mesh for each material (rig.ts). In parts, it can be dressed and joined another way (team/avatars.ts). */
+export function makeRobot(whole = false): Robot {
   const mats = {
     // Glazed ceramic: a clear lacquer over the white shell, and a glass visor.
     shell: new THREE.MeshPhysicalMaterial({ color: 0xf1f3f5, roughness: 0.35, metalness: 0.02, clearcoat: 1, clearcoatRoughness: 0.08 }),
@@ -240,8 +243,10 @@ export function makeRobot(): Robot {
   };
   const legL = leg(1), legR = leg(-1);
 
-  const glow = new THREE.PointLight(0x7cc4ff, 0, 5, 2);
-  glow.castShadow = false;
+  // (The eyes are left alone: they blink. So is what is hidden now: the flames, the board, and the smile.)
+  const body = whole ? onePiece(root, { of: (part) => (part.material === mats.eyeGlow ? null : part.material as THREE.Material), around: new THREE.Sphere(new THREE.Vector3(0, 1, 0), 2.6) }) : null;
+
+  const glow = flame(0x7cc4ff, 5);
   glow.position.set(0, 0.05, 0);
   root.add(glow);
   const exhaust = makeExhaust();
@@ -358,7 +363,8 @@ export function makeRobot(): Robot {
       Object.values(mats).forEach((m) => m.dispose());
       flameOuterMat.dispose(); flameInnerMat.dispose(); plumeMat.dispose(); wingMat.dispose();
       exhaust.dispose();
-      glow.dispose();
+      burntOut(glow);
+      body?.dispose();
     },
   };
 

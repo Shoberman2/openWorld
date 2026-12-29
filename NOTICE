@@ -6,13 +6,29 @@ Mapterhorn / Copernicus; Sentinel-2 cloudless imagery by EOX (CC BY 4.0);
 weather from Open-Meteo (CC BY 4.0); the character rigs in client/public/models
 come from the three.js examples (Mixamo). See README.md, "Credits".
 
+The files of the city in client/public/nyc are made by tools/nyc from the
+public records of the City of New York (NYC Open Data, free to use) and, for
+some towers, colors, signals and crosswalks, from OpenStreetMap (ODbL). As a
+database made with OpenStreetMap data those files are offered under the ODbL.
+The folder nyc/map in there holds the map itself as it is: vector tiles by
+OpenFreeMap (OpenMapTiles, data © OpenStreetMap contributors, ODbL), elevation
+by Mapterhorn (of New York: from the U.S. Geological Survey, public domain) and
+the city's aerial photo around Grand Army Plaza.
+
 Speech recognition, fetched by scripts/fetch-speech.mjs and shipped with the
 built app in client/public/speech: Transformers.js (Apache License 2.0,
 Hugging Face) and ONNX Runtime (MIT License, Microsoft). The Whisper models
 they run (MIT License, OpenAI) are downloaded by the app from Hugging Face.
 
-The marks of AI companies drawn on the agents (client/src/city/brand.ts) are
+The marks of AI companies shown beside an agent (client/src/city/brand.ts) are
 trademarks of their owners: Claude (Anthropic), ChatGPT (OpenAI), Gemini
 (Google), Grok (xAI) and Ollama. They are used only to show whose model an
-agent is running on. OpenWorld is not affiliated with or endorsed by any of
-them. The drawings come from Lobe Icons (https://github.com/lobehub/lobe-icons).
+agent is running on, and the characters in the city (client/src/city/cast.ts)
+are drawings of our own that recall them for the same reason. OpenWorld is not
+affiliated with or endorsed by any of them. The drawings of the marks come from
+Lobe Icons (https://github.com/lobehub/lobe-icons).
+
+The letters of the panels, Geist and Geist Mono (client/public/fonts), are
+licensed under the SIL Open Font License 1.1 (client/public/fonts/OFL.txt).
+The small icons in client/src/design/icons.ts are from Lucide (ISC License,
+Copyright (c) 2026 Lucide Icons and Contributors, https://lucide.dev).

@@ -27,11 +27,13 @@ test('hiding takes the saved runs and the decisions out of a public building tha
   Object.assign(globalThis, { __repo: () => new Promise((ok) => { open.push(ok); }) });
   hooks!({ resolve: (name: string, at: object, next: (name: string, at: object) => unknown) => {
     const stub = /\.css$/.test(name) ? '' : /\/api\.ts$/.test(name) ? 'export const api = { repo: () => globalThis.__repo(), logoUrl: () => "" }, pulse = { all: async () => [] }, briefing = {}, providers = {}, team = {}; export const track = () => {}, onLive = () => {}, onLiveOpen = () => {}, onLiveClose = () => {}, sendLive = () => {};'
+      // What is painted dot by dot is one dot here, and told.
+      : /\/paint\.ts$/.test(name) ? 'export const paint = (name) => { (globalThis.__painted ??= []).push(name); return { n: 1, meters: 1, map: new Uint8ClampedArray(4), normalMap: new Uint8ClampedArray(4), roughnessMap: new Uint8ClampedArray(4) }; };'
       // Its people come from a file that is loaded in a browser.
       : /\/characters\.ts$/.test(name) ? `import { Group } from ${JSON.stringify(import.meta.resolve('three'))}; export const CLOTHES = {}, disposeNpc = () => {}, makeNpc = () => ({ root: new Group(), actions: {}, mixer: { update() {}, clipAction() {}, stopAllAction() {} }, play() {}, update() {} });` : null;
     return stub === null ? next(name, at) : { url: `data:text/javascript,${encodeURIComponent(stub)}`, format: 'module', shortCircuit: true };
   } });
-  const { buildInterior } = await import('./interior.ts');
+  const { buildInterior, interiorReady } = await import('./interior.ts');
   const repo = { name: 'Shop', fullName: 'sam/Shop', description: 'A public shop', isPrivate: false, language: 'TypeScript', stars: 3, sizeKb: 100, tier: 'small', pushedAt: '2026-12-20T10:00:00Z', url: 'https://github.com/sam/Shop', openIssues: 0, floors: 4 } as unknown as Repo;
   const agent: AgentInfo = { id: 'run9', repo: 'Shop', name: 'Agent hunter2', status: 'needs_input', startedAt: '2026-12-22T07:00:00Z', endedAt: null, openAt: null, provider: 'claude', sessionId: null, folder: null };
   const full = (): RepoDetail => ({ repo, readme: '# Shop', workers: [], decisions: [{ id: 'd1', resolution: 'Move hunter2 to usage pricing', createdAt: '2026-10-01T10:00:00Z' }], agents: [agent] }) as unknown as RepoDetail;
@@ -41,7 +43,15 @@ test('hiding takes the saved runs and the decisions out of a public building tha
   const enter = async (answer: () => RepoDetail) => { const it = buildInterior(ctx, repo); await settle(); open.shift()!(answer()); return it; };
   const drawn = () => words.splice(0).join(' ');
 
-  const it = await enter(full);
+  // All that is painted in it is begun at the door, by others, and waited for.
+  const give: (() => void)[] = [], dot = { n: 1, meters: 1, map: [], normalMap: [], roughnessMap: [] };
+  Object.assign(globalThis, { Worker: class { onmessage?: (e: unknown) => void; postMessage(list: string[]) { give.push(() => { for (const what of list) this.onmessage!({ data: { what, made: dot } }); }); } } });
+  void interiorReady();
+  let there = false; const going = enter(full).then((room) => { there = true; return room; });
+  await settle(); assert.equal(there, false);
+  for (const f of give) f();
+  const it = await going;
+  assert.equal((globalThis as { __painted?: string[] }).__painted, undefined, 'nothing is painted on the page');
   assert.deepEqual([it.detail.agents.length, it.detail.decisions.length], [1, 1]);
   assert.match(drawn(), /hunter2/);
   masked = true;

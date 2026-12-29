@@ -10,37 +10,49 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 // coffee, glancing at the monitor, and turning their head toward you when you walk up.
 
 interface Template { scene: THREE.Group; clips: THREE.AnimationClip[] }
-const templates: Record<'soldier' | 'xbot', Template | null> = { soldier: null, xbot: null };
+let xbot: Template | null = null;
+/** People who were asked for before their model was there. */
+const waiting = new Map<Character, () => void>();
 
 /** Bind-pose (T-pose, meters, facing +Z) position of every Xbot bone, by name. */
 const BIND = new Map<string, THREE.Vector3>();
 const BONE = new Map<string, number>();
 
+/**
+ * The city never waits for its people longer than a moment, and opens without them where they cannot be fetched (no network at the
+ * first start): then it is tried again until they are there, and everybody who was asked for meanwhile walks in.
+ */
 export async function loadCharacters(onProgress?: (msg: string) => void) {
-  const loader = new GLTFLoader();
   onProgress?.('Loading characters…');
-  // The rigs are fetched by `npm install` (scripts/fetch-models.mjs); without them, load the same
-  // files from the three.js examples.
-  const rig = (name: string) => loader.loadAsync(`/models/${name}`)
-    .catch(() => loader.loadAsync(`https://cdn.jsdelivr.net/gh/mrdoob/three.js@r186/examples/models/gltf/${name}`));
-  const [soldier, xbot] = await Promise.all([rig('Soldier.glb'), rig('Xbot.glb')]);
-  templates.soldier = { scene: soldier.scene, clips: soldier.animations };
-  templates.xbot = { scene: xbot.scene, clips: xbot.animations };
-  for (const t of [soldier.scene, xbot.scene]) {
-    t.traverse((o) => {
-      const m = o as THREE.Mesh;
-      if (m.isMesh) {
-        m.castShadow = true; m.receiveShadow = false; m.frustumCulled = false;
-        const mat = m.material as THREE.MeshStandardMaterial;
-        if (mat.isMeshStandardMaterial) { mat.metalness = Math.min(mat.metalness, 0.2); mat.envMapIntensity = 0.5; }
-      }
-    });
-  }
-  const surf = xbot.scene.getObjectByName('Beta_Surface') as THREE.SkinnedMesh;
+  if (await Promise.race([fetchPeople().then(() => true, () => false), new Promise<boolean>((done) => setTimeout(done, 8000, false))]) || xbot) return;
+  const again = async () => { if (xbot) return; await fetchPeople().catch(() => { setTimeout(again, 30_000); }); };
+  setTimeout(again, 5000);
+}
+
+let fetching: Promise<void> | null = null;
+const fetchPeople = () => (fetching ??= fetchXbot().finally(() => { fetching = null; }));
+async function fetchXbot() {
+  const loader = new GLTFLoader();
+  // The rig is fetched by `npm install` (scripts/fetch-models.mjs); without it, load the same
+  // file from the three.js examples.
+  const rig = await loader.loadAsync('/models/Xbot.glb')
+    .catch(() => loader.loadAsync('https://cdn.jsdelivr.net/gh/mrdoob/three.js@r186/examples/models/gltf/Xbot.glb'));
+  rig.scene.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (m.isMesh) {
+      m.castShadow = true; m.receiveShadow = false; m.frustumCulled = false;
+      const mat = m.material as THREE.MeshStandardMaterial;
+      if (mat.isMeshStandardMaterial) { mat.metalness = Math.min(mat.metalness, 0.2); mat.envMapIntensity = 0.5; }
+    }
+  });
+  const surf = rig.scene.getObjectByName('Beta_Surface') as THREE.SkinnedMesh;
   surf.skeleton.bones.forEach((b, i) => {
     BONE.set(b.name, i);
     BIND.set(b.name, new THREE.Vector3().setFromMatrixPosition(new THREE.Matrix4().copy(surf.skeleton.boneInverses[i]).invert()));
   });
+  xbot = { scene: rig.scene, clips: rig.animations };
+  for (const enter of [...waiting.values()]) enter();
+  waiting.clear();
 }
 
 export type NpcRole = 'worker' | 'agent' | 'reception' | 'board' | 'pedestrian' | 'doorman' | 'resident';
@@ -105,14 +117,6 @@ function build(t: Template, clipNames: Record<string, string>, role: NpcRole = '
       mixer.addEventListener('finished', done as never);
     },
   };
-  return ch;
-}
-
-/** The player: Soldier with Idle / Walk / Run. */
-export function makePlayer(): Character {
-  const ch = build(templates.soldier!, { idle: 'Idle', walk: 'Walk', run: 'Run' });
-  ch.root.children[0].rotation.y = Math.PI; // model faces -Z; we treat +Z as forward
-  ch.play('idle', 0);
   return ch;
 }
 
@@ -806,6 +810,7 @@ function dress(ch: Character, role: NpcRole, seed: number) {
 
 /** Done with a person: stop their clips and free their skeleton's bone texture (body geometry is shared). */
 export function disposeNpc(ch: Character) {
+  waiting.delete(ch);
   ch.mixer.stopAllAction();
   ch.root.traverse((o) => { const s = o as THREE.SkinnedMesh; if (s.isSkinnedMesh) s.skeleton.dispose(); });
 }
@@ -993,6 +998,21 @@ const CUP_GEO = (() => {
 })();
 const CUP_MAT = new THREE.MeshStandardMaterial({ color: 0xf2efe8, roughness: 0.35 });
 
+/** A place for somebody whose model is still on its way: nobody is seen there until it has come. */
+function somebody(make: () => Character, role: NpcRole): Character {
+  const root = new THREE.Group(), mixer = new THREE.AnimationMixer(root);
+  let doing = 'idle';
+  const ch: Character = { root, mixer, actions: {}, current: '', role, play(name) { doing = name; }, gesture() {} };
+  waiting.set(ch, () => {
+    const real = make();
+    root.add(real.root);
+    Object.assign(ch, { actions: real.actions, life: real.life, role: real.role, gesture: real.gesture, play: (name: string, fade?: number) => { real.play(name, fade); ch.current = real.current; } });
+    mixer.update = (dt: number) => { real.mixer.update(dt); return mixer; };
+    ch.play(doing, 0);
+  });
+  return ch;
+}
+
 /**
  * A person: a desk worker, Claude agent, receptionist, board member, doorman or pedestrian, with a
  * look of their own. Clips: idle, walk, run, agree, headShake, sad, sneak. `color`/`accent` are the
@@ -1000,9 +1020,10 @@ const CUP_MAT = new THREE.MeshStandardMaterial({ color: 0xf2efe8, roughness: 0.3
  * member, which is how existing callers ask for them.
  */
 export function makeNpc(color: THREE.ColorRepresentation = 0x8899aa, accent: THREE.ColorRepresentation = 0x222222, opts: { glow?: boolean; role?: NpcRole; seed?: number } = {}): Character {
+  if (!xbot) return somebody(() => makeNpc(color, accent, opts), opts.role ?? 'worker');
   const acc = new THREE.Color(accent).getHex();
   const role: NpcRole = opts.role ?? (opts.glow ? (acc === 0x2ee6c9 || acc === 0x34e0c8 ? 'agent' : 'board') : acc === 0xffcc33 ? 'reception' : 'worker');
-  const ch = build(templates.xbot!, { idle: 'idle', walk: 'walk', run: 'run', agree: 'agree', headShake: 'headShake', sad: 'sad_pose', sneak: 'sneak_pose' }, role);
+  const ch = build(xbot, { idle: 'idle', walk: 'walk', run: 'run', agree: 'agree', headShake: 'headShake', sad: 'sad_pose', sneak: 'sneak_pose' }, role);
   // The Xbot already faces +Z, which is forward for every caller (turning a half turn here had
   // desk workers standing with their backs to their desks and people turning away from you).
   const seed = opts.seed ?? Math.floor(Math.random() * 1e6) + new THREE.Color(color).getHex();

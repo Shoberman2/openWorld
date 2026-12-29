@@ -3,8 +3,9 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express, { type Request, type Response, type NextFunction } from 'express';
-import { WebSocketServer, type WebSocket } from 'ws';
+import { WebSocketServer } from 'ws';
 import type { RepoDetail, ServerMsg } from '../shared/types.ts';
+import { RELEASE } from '../shared/release.ts';
 import { PATHS, writeConfig, logEvent } from './config.ts';
 import {
   getMe, listRepos, forShown, repoWorkers, ensureLogo, logoContentType,
@@ -14,11 +15,10 @@ import { listAgents } from './agents.ts';
 import { listDecisions } from './boardroom.ts';
 import { searchPlaces, reverse } from './geo.ts';
 import { registerTiles } from './tiles.ts';
-import { defaultCityPlace } from './defaultCity.ts';
+import { inNewYork } from '../shared/nyc.ts';
 import { registerWeather } from './weather.ts';
 import { registerUsage } from './usage.ts';
 import { registerPhotos } from './photos.ts';
-import { clipRepos, cutHiddenClips, registerClips } from './clips.ts';
 import { registerHistory } from './history.ts';
 import { httpsEnabled, startHttps } from './https.ts';
 import { registerPulse } from './pulse.ts';
@@ -31,8 +31,13 @@ import { registerTeam } from './team/index.ts';
 import { teamStats } from './team/stats.ts';
 import { registerShowcase, showcaseStats, showcaseToggle } from './showcase.ts';
 import { registerGitHubLogin, clientId as githubClientId } from './githubLogin.ts';
-import { registerLocalProjects } from './local-projects.ts';
+import { projectsNews, registerLocalProjects } from './local-projects.ts';
 import { activityFeed } from './activity-feed.ts';
+import { registerWayBack } from './way-back.ts';
+import { registerBot } from './bot.ts';
+import { registerConnections } from './connections.ts';
+import { registerStudio } from './studio.ts';
+import { listenHere } from './listen.ts';
 import { noteSocket, sendAll } from './live.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -40,6 +45,7 @@ const PORT = Number(process.env.PORT) || 4317;
 const app = express();
 // Only pages from this machine may drive it (see guard.ts).
 app.use(guardHttp);
+app.use((_req, res, next) => { res.setHeader('X-OpenWorld', RELEASE); next(); });
 // Photo uploads (large data URLs) parse their own body.
 const json1mb = express.json({ limit: '1mb' });
 app.use((req, res, next) => (req.path === '/api/photos' ? next() : json1mb(req, res, next)));
@@ -67,14 +73,15 @@ app.get('/api/me', h(async (req) => ({
   canConnect: loopback(req.socket.remoteAddress),
 })));
 
-// Hide private repos (for streaming and recording): only from this computer, like keys.
+// Hide private work (for streaming and recording): only from this computer, like keys.
 app.post('/api/settings/hide-private', h(async (req, res) => {
   const a = req.socket.remoteAddress;
   if (a && a !== '127.0.0.1' && a !== '::1' && a !== '::ffff:127.0.0.1') return res.status(403).json({ error: 'Change this on the computer running OpenWorld' });
   writeConfig({ hidePrivate: !!req.body?.on });
   logEvent('hide_private', { on: !!req.body?.on });
-  cutHiddenClips();
+  if (hidingPrivate()) talk.hide();
   places.tellProjects();
+  studio.turned();
   return { hidePrivate: hidingPrivate() };
 }));
 
@@ -127,26 +134,34 @@ app.get('/api/repos/:name/logo', h(async (req, res) => {
 
 // ---------- agents ----------
 
-// What earlier versions of Agent Lab left on this computer (agents.ts). Read only, like everything about work here: no
-// route starts, answers, stops or reviews an agent, and none sends anything to one.
+// What earlier versions of Agent Lab left on this computer (agents.ts). Read only.
 app.get('/api/agents', h(async () => listAgents()));
-app.get('/api/sshcode/activity', h(async (req, res) => {
+app.get('/api/localide/activity', h(async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   if (!loopback(req.socket.remoteAddress)) return { available: false };
   try {
     return await activityFeed(() => !hidingPrivate(), req.query.fresh === '1');
   } catch {
-    return res.status(503).json({ error: 'SSHCode activity is temporarily unavailable' });
+    return res.status(503).json({ error: 'Local IDE activity is temporarily unavailable' });
   }
 }));
 
-// ---------- real places ----------
+// The way back to a session: its window comes to the front, or it goes on in a terminal.
+registerWayBack(app, hidingPrivate);
+// The bot in the corner, that you ask about your agents and that tells them something for you.
+const talk = registerBot(app, hidingPrivate, () => broadcastAll({ type: 'bot:changed' }), undefined, (req, place) => studio.operations(req, place));
+// What Settings says of the apps that were found.
+registerConnections(app, hidingPrivate);
+// Operations, when it runs the businesses of this computer: what is done there, what waits for you, and the talk with it.
+const studio = registerStudio(app, hidingPrivate, (msg) => broadcastAll(msg));
+
+// ---------- places in the city ----------
 
 app.get('/api/geo/search', h(async (req) => searchPlaces(String(req.query.q ?? '').slice(0, 200))));
 app.get('/api/geo/reverse', h(async (req, res) => {
   const lat = Number(req.query.lat), lon = Number(req.query.lon);
-  if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 85 || Math.abs(lon) > 180) return res.status(400).json({ error: 'lat and lon are required' });
-  return defaultCityPlace(lat, lon) ?? (await reverse(Math.round(lat * 1e4) / 1e4, Math.round(lon * 1e4) / 1e4)) ?? res.status(404).json({ error: 'nothing there' });
+  if (!inNewYork({ lat, lon })) return res.status(400).json({ error: 'lat and lon in New York City are required' });
+  return (await reverse(Math.round(lat * 1e4) / 1e4, Math.round(lon * 1e4) / 1e4)) ?? res.status(404).json({ error: 'nothing there' });
 }));
 
 // ---------- local analytics ----------
@@ -195,7 +210,7 @@ app.get('/api/stats', h(async () => {
       sessionsDispatched: dispatchSessions.size,
       dispatchShare: sessions ? Math.round((dispatchSessions.size / sessions) * 1000) / 1000 : 0,
     },
-    // Learning metric for the streaming world: share of Earth sessions that leave the home district
+    // Learning metric for the streaming world: share of sessions that leave the home district
     // (fly or walk 2 km+ away, or drop in somewhere else from the map).
     explore: {
       earthSessions: earthSessions.size,
@@ -204,6 +219,7 @@ app.get('/api/stats', h(async () => {
     },
     // Learning metric for the growth loop: of the sessions that walked into one of their own buildings
     // (so a repo is connected), the share that also exported a clip (saved or downloaded). Pass mark: 0.2.
+    // (Clips are not recorded any more: this counts what a log already holds.)
     clips: (() => {
       const exported = [...enteredSessions].filter((s) => clipSaved.has(s) || clipDownloaded.has(s)).length;
       return {
@@ -234,7 +250,6 @@ registerTiles(app);
 registerWeather(app);
 registerUsage(app);
 registerPhotos(app);
-registerClips(app, (msg) => broadcastAll(msg));
 registerHistory(app);
 // ---- pulse ----
 registerPulse(app, (msg) => broadcastAll(msg));
@@ -279,12 +294,7 @@ app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
 const server = createServer(app);
 server.on('connection', localOnly);
 const sockets = [new WebSocketServer({ server, path: '/ws', verifyClient: ({ req }: { req: IncomingMessage }) => trustedRequest(req) })];
-sockets[0].on('connection', greet);
-/** A page that connects may have missed which repos are public. */
-function greet(client: WebSocket, req: IncomingMessage) {
-  noteSocket(client, req);
-  client.send(JSON.stringify(clipRepos()));
-}
+sockets[0].on('connection', (client, req) => noteSocket(client, req, projectsNews()));
 function broadcastAll(msg: ServerMsg) {
   for (const wss of sockets) sendAll(wss.clients, msg);
 }
@@ -294,16 +304,18 @@ team.attach(() => sockets);
 if (httpsEnabled()) {
   startHttps(app, Number(process.env.HTTPS_PORT) || PORT + 1, (srv, allowed) => {
     const wss = new WebSocketServer({ server: srv, path: '/ws', verifyClient: ({ req }: { req: IncomingMessage }) => allowed(req) && trustedRequest(req) });
-    wss.on('connection', greet);
+    wss.on('connection', (client, req) => noteSocket(client, req, projectsNews()));
     sockets.push(wss);
   });
 }
 
-server.listen(PORT, () => {
-  console.log(`OpenWorld server on http://localhost:${PORT}`);
-  // warm the repo cache (and kick off logo discovery) so the city loads fast
-  listRepos().catch((e) => console.warn('GitHub not ready:', e.message));
-});
+if (!await listenHere(server, PORT)) {
+  console.error(`Port ${PORT} is taken. OpenWorld may be running already: http://localhost:${PORT}. To run this one beside it, set PORT to another number.`);
+  process.exit(1);
+}
+console.log(`OpenWorld server on http://localhost:${PORT}`);
+// warm the repo cache (and kick off logo discovery) so the city loads fast
+listRepos().catch((e) => console.warn('GitHub not ready:', e.message));
 
 // A stray rejection in a background job (a pulse refresh) shouldn't take the whole server down.
 process.on('unhandledRejection', (e) => console.warn('Unhandled:', e instanceof Error ? e.message : e));

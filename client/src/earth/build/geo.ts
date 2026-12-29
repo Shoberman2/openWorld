@@ -3,43 +3,96 @@
 import { ShapeUtils, Vector2 } from 'three';
 import type { MeshData } from './types.ts';
 
+type Kind = Float64Array<ArrayBuffer> | Float32Array<ArrayBuffer> | Uint32Array<ArrayBuffer> | Uint8Array<ArrayBuffer>;
+/**
+ * A list of numbers that grows. A plain list does the same, but what it took does not go back to the computer in Chrome or in the
+ * app when it is done with: a city of real houses left over half a gigabyte behind that nobody could use.
+ */
+export class Numbers {
+  /** Those in it, and room for more. */
+  private all: Kind | null = null;
+  length = 0;
+  /** `make`: as what they are kept. It has to hold them just as whoever reads them needs them. */
+  constructor(private make: new (n: number | ArrayBuffer) => Kind = Float64Array) {}
+
+  push(...n: number[]): void;
+  // (Called for every corner of a city: no list is made for what it is given.)
+  push(a?: number, b?: number, c?: number, d?: number) {
+    const n = arguments.length, i = this.length;
+    if (!n) return;
+    const all = this.all && i + n <= this.all.length ? this.all : this.grow(i + n);
+    if (n > 4) for (let q = 0; q < n; q++) all[i + q] = arguments[q];
+    // (One that is missing is told as it is: it becomes NaN, as in a plain list, and is found.)
+    else { all[i] = a!; if (n > 1) all[i + 1] = b!; if (n > 2) all[i + 2] = c!; if (n > 3) all[i + 3] = d!; }
+    this.length = i + n;
+  }
+
+  private grow(to: number): Kind {
+    const was = this.all, size = Math.max(64, to, was ? was.length * 2 : 0), old = was?.buffer as (ArrayBuffer & { transfer?(bytes: number): ArrayBuffer }) | undefined;
+    // (Where a browser can, the old piece is gone at once, and not when it cleans up next.)
+    if (was && old?.transfer) return (this.all = new this.make(old.transfer(size * was.BYTES_PER_ELEMENT)));
+    const more = new this.make(size);
+    if (was) more.set(was);
+    return (this.all = more);
+  }
+
+  /** Those in it now, to read. (Not to be kept: after the next `push` they may lie somewhere else.) */
+  read(): Kind { return this.all ? this.all.subarray(0, this.length) : new this.make(0); }
+  get(i: number) { return this.all![i]; }
+
+  /** Lets go of all of them. */
+  drop() {
+    (this.all?.buffer as (ArrayBuffer & { transfer?(bytes: number): ArrayBuffer }) | undefined)?.transfer?.(0);
+    this.all = null; this.length = 0;
+  }
+  /** All of them as an array of its own, to give away. The list is empty afterwards. */
+  give<T>(as: new (from: Kind) => T): T { const made = new as(this.read()); this.drop(); return made; }
+}
+
 /** Growable indexed mesh buffer. */
 export class Buf {
-  pos: number[] = [];
-  idx: number[] = [];
-  nrm: number[] = [];
-  uv: number[] = [];
-  col: number[] = [];
-  fac: number[] = [];
-  seed: number[] = [];
+  pos = new Numbers();
+  idx = new Numbers(Uint32Array);
+  nrm = new Numbers();
+  uv = new Numbers();
+  col = new Numbers(Uint8Array);
+  fac = new Numbers(Float32Array);
+  seed = new Numbers(Float32Array);
+  /** What is known of a wall's building, four bytes a corner (nyc.ts). Only as far as there is any: `known` fills up the rest. */
+  dim = new Numbers(Uint8Array);
   get count() { return this.pos.length / 3; }
 
   v(x: number, y: number, z: number) { this.pos.push(x, y, z); return this.count - 1; }
   tri(a: number, b: number, c: number) { this.idx.push(a, b, c); }
-  quad(a: number, b: number, c: number, d: number) { this.idx.push(a, b, c, a, c, d); }
+  quad(a: number, b: number, c: number, d: number) { this.idx.push(a, b, c); this.idx.push(a, c, d); }
 
-  /** Finish: typed arrays; normals computed (smooth per shared vertex) unless provided. */
+  /** Corners so far without it get none. */
+  known() { for (let i = this.dim.length, n = this.count * 4; i < n; i += 4) this.dim.push(0, 0, 0, 0); }
+
+  /** Finish: typed arrays; normals computed (smooth per shared vertex) unless provided. Nothing is left in here then. */
   out(opts: { normals?: boolean } = {}): MeshData | null {
     if (!this.idx.length) return null;
-    const pos = new Float32Array(this.pos);
-    const m: MeshData = { pos, idx: new Uint32Array(this.idx) };
-    if (this.nrm.length) m.nrm = toInt8(this.nrm);
-    else if (opts.normals !== false) m.nrm = toInt8(computeNormals(pos, m.idx!));
-    if (this.uv.length) m.uv = new Float32Array(this.uv);
-    if (this.col.length) m.col = new Uint8Array(this.col);
-    if (this.fac.length) m.fac = new Float32Array(this.fac);
-    if (this.seed.length) m.seed = new Float32Array(this.seed);
+    // (In 16 bits the last number means "begin a new strip" to the graphics chip: no corner is called that.)
+    const few = this.count < 65535, pos = this.pos.give(Float32Array), idx = few ? this.idx.give(Uint16Array) : this.idx.give(Uint32Array);
+    const m: MeshData = { pos, idx };
+    if (this.nrm.length) { m.nrm = toInt8(this.nrm.read()); this.nrm.drop(); }
+    else if (opts.normals !== false) m.nrm = toInt8(computeNormals(pos, idx));
+    if (this.uv.length) m.uv = this.uv.give(Float32Array);
+    if (this.col.length) m.col = this.col.give(Uint8Array);
+    if (this.fac.length) m.fac = this.fac.give(Float32Array);
+    if (this.seed.length) m.seed = this.seed.give(Float32Array);
+    if (this.dim.length) { for (let i = this.dim.length; i < (pos.length / 3) * 4; i += 4) this.dim.push(0, 0, 0, 0); m.dim = this.dim.give(Uint8Array); }
     return m;
   }
 }
 
-function toInt8(n: number[] | Float32Array) {
+function toInt8(n: ArrayLike<number>) {
   const o = new Int8Array(n.length);
   for (let i = 0; i < n.length; i++) o[i] = Math.max(-127, Math.min(127, Math.round(n[i] * 127)));
   return o;
 }
 
-export function computeNormals(pos: Float32Array, idx: Uint32Array) {
+export function computeNormals(pos: Float32Array, idx: Uint32Array | Uint16Array) {
   const n = new Float32Array(pos.length);
   for (let i = 0; i < idx.length; i += 3) {
     const a = idx[i] * 3, b = idx[i + 1] * 3, c = idx[i + 2] * 3;

@@ -29,7 +29,6 @@ export function resetToken() {
   meCache = null;
   reposCache = null;
   taken = asked;
-  reposChanged();
 }
 
 export class GitHubError extends Error {
@@ -106,7 +105,7 @@ query($cursor: String) {
                  orderBy: {field: PUSHED_AT, direction: DESC}) {
       pageInfo { hasNextPage endCursor }
       nodes {
-        id name description diskUsage pushedAt createdAt stargazerCount homepageUrl isPrivate isArchived url
+        name description diskUsage pushedAt createdAt stargazerCount homepageUrl isPrivate isArchived url
         owner { login }
         primaryLanguage { name color }
         pullRequests { totalCount }
@@ -119,10 +118,6 @@ query($cursor: String) {
 let reposCache: { at: number; repos: Repo[] } | null = null;
 /** Lists are numbered as they are asked for. One from before the account changed, or older than the one that is in, is not kept. */
 let asked = 0, taken = 0;
-const watchers = new Set<() => void>();
-/** Runs each time the list of repos is replaced or forgotten: what was public may be private now, or nobody can say. */
-export function onReposChanged(fn: () => void) { watchers.add(fn); }
-function reposChanged() { for (const fn of watchers) fn(); }
 const defaultBranch = new Map<string, string>();
 
 /** Private repos are left out (Settings, or OPENWORLD_PUBLIC_ONLY=1) so the world can be streamed or recorded safely. */
@@ -131,11 +126,6 @@ export const hidingPrivate = () => process.env.OPENWORLD_PUBLIC_ONLY === '1' || 
 /** While private repos are hidden: true for each one that is not known to be public (past agent runs on it are hidden too). */
 export const isHiddenRepo = (name: string) =>
   hidingPrivate() && reposCache?.repos.find((r) => r.name.toLowerCase() === name.toLowerCase())?.isPrivate !== false;
-
-/** The repos that are public by the newest list, by GitHub's own id. */
-export const publicRepos = () => (reposCache?.repos ?? []).flatMap(({ id, name, isPrivate }) => (id && isPrivate === false ? [{ id, name }] : []));
-/** What the newest list says of this very repo. Undefined: it is not in there, or there is no list. */
-export const repoById = (id: string) => (id ? reposCache?.repos.find((r) => r.id === id) : undefined);
 
 /** The repos the world shows: all of them, or only the public ones, re-ranked into tiers among themselves. */
 export async function listRepos(): Promise<Repo[]> {
@@ -187,7 +177,6 @@ async function allRepos(): Promise<Repo[]> {
         2.0 * recency +
         Math.log1p(n.stargazerCount);
       return {
-        id: typeof n.id === 'string' ? n.id : undefined,
         name: n.name,
         owner: n.owner.login,
         fullName: `${n.owner.login}/${n.name}`,
@@ -219,7 +208,6 @@ async function allRepos(): Promise<Repo[]> {
 
   taken = n;
   reposCache = { at: Date.now(), repos };
-  reposChanged();
   // discover logos in the background
   void discoverAllLogos(repos);
   return repos;

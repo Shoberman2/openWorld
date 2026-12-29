@@ -5,6 +5,7 @@ import type { TeamMember } from '../../../shared/types.ts';
 import { track } from '../api.ts';
 import { esc } from '../interact.ts';
 import { initials, safeColor, teamApi, whereLine, workLine, type TeamStore } from './store.ts';
+import { why } from '../esc.ts';
 
 export interface PhoneTeam {
   /** Draw the app into the phone's screen. */
@@ -18,8 +19,6 @@ interface Actions {
   waypointTo(id: string): void;
   callHere(): Promise<void>;
   wave(): void;
-  /** False in the classic cities: there are no real positions to share there. */
-  hasWorld: boolean;
 }
 
 type Seg = 'people' | 'invite';
@@ -60,7 +59,7 @@ export function makePhoneTeam(store: TeamStore, act: Actions): PhoneTeam {
     if (busy) return;
     busy = true; note = '';
     redraw();
-    try { await fn(); } catch (e) { note = (e as Error).message; }
+    try { await fn(); } catch (e) { note = why(e); }
     busy = false;
     redraw();
   }
@@ -90,7 +89,7 @@ export function makePhoneTeam(store: TeamStore, act: Actions): PhoneTeam {
         ${work ? `<small class="tm-work">${esc(work)}</small>` : ''}
         ${(m.online ? m.work?.agents ?? [] : []).slice(0, 3).map((a) => `<small class="tm-agent"><i class="ac-pulse"></i>${esc(a.name)}${a.status === 'needs_input' ? ' needs input' : ''}</small>`).join('')}
       </div>
-      ${canGo ? `<div class="tv-acts"><button class="pbtn sm" data-tp="${esc(m.id)}" ${teleporting ? 'disabled' : ''}>${teleporting === m.id ? 'Going…' : 'Teleport'}</button><button class="pbtn ghost sm" data-wp="${esc(m.id)}" ${store.geo(m.id) && act.hasWorld ? '' : 'disabled'}>Waypoint</button></div>` : ''}
+      ${canGo ? `<div class="tv-acts"><button class="pbtn sm" data-tp="${esc(m.id)}" ${teleporting ? 'disabled' : ''}>${teleporting === m.id ? 'Going…' : 'Teleport'}</button><button class="pbtn ghost sm" data-wp="${esc(m.id)}" ${store.geo(m.id) ? '' : 'disabled'}>Waypoint</button></div>` : ''}
     </div>`;
   }
 
@@ -98,7 +97,7 @@ export function makePhoneTeam(store: TeamStore, act: Actions): PhoneTeam {
     const st = store.state!;
     const here = st.members.filter((m) => m.online), away = st.members.filter((m) => !m.online);
     let html = '<div class="pv-scroll tm">';
-    if (st.status === 'online' && here.length) html += `<div class="tm-quick"><button class="pbtn ghost sm" data-wave>Wave</button><button class="pbtn ghost sm" data-call ${act.hasWorld && st.shareLocation ? '' : 'disabled'}>Call everyone here</button></div>`;
+    if (st.status === 'online' && here.length) html += `<div class="tm-quick"><button class="pbtn ghost sm" data-wave>Wave</button><button class="pbtn ghost sm" data-call ${st.shareLocation ? '' : 'disabled'}>Call everyone here</button></div>`;
     if (here.length) html += `<h5 class="home-h">Online · ${here.length}</h5>${here.map(person).join('')}`;
     else html += `<div class="msg-empty"><b>${st.status === 'online' ? 'Nobody else is here yet' : 'Not connected'}</b><p>${st.status === 'online' ? 'Send a teammate the invite. They show up here, and in the world, when they join.' : esc(st.error ?? 'Trying to reach the team…')}</p>${st.status === 'online' && st.canEdit ? '<button class="pbtn sm" data-seg="invite">Get the invite</button>' : ''}</div>`;
     if (away.length) html += `<h5 class="home-h">Away</h5>${away.map(person).join('')}`;

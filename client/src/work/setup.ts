@@ -2,17 +2,17 @@
 // here reaches a model or another app. It is kept where it was left: a restart, or a move to another city (which loads
 // the page again), goes on from the same question.
 //
-// It owns one element that the Activity window shows. Taking a step, or a change in what it asks about, draws it again.
+// It owns one element that the panel shows (panel.ts). Taking a step, or a change in what it asks about, draws it again.
 import type { ChatFolder, ChatProject, TourProgress } from '../../../shared/types.ts';
 import { SAVED } from './folderPage.ts';
 import { HEADS, LAST, NAME_MAX, STEPS, TITLE, addedSays, after, folderChoices, foundSays, resumeFrom, says, shortPath, stepFrom, tidyName, type Facts, type StepId } from './setupFlow.ts';
 
 export interface SetupHooks {
-  /** The Chairman's name now ('' when he was never given one). */
+  /** The operator's name now ('' when there never was one). */
   name(): string;
   /** How things stand now: the keys, the projects, the alerts. Read whenever something is drawn. */
   facts(): Omit<Facts, 'called'>;
-  /** It is over. `name`: '' keeps "Chairman". `how`: gone through, or passed up. */
+  /** It is over. `name`: '' keeps "Operator". `how`: gone through, or passed up. */
   named(name: string, how: 'tour' | 'skipped'): void;
   /** Look for project folders on this computer. Only ever called when asked for: the computer may ask to allow it. */
   findFolders(): Promise<ChatFolder[]>;
@@ -137,7 +137,7 @@ export function startSetup(hooks: SetupHooks, resume: TourProgress | null = null
         field.placeholder = had || TITLE;
         field.autocomplete = 'off';
         field.spellcheck = false;
-        field.setAttribute('aria-label', 'A name for the Chairman');
+        field.setAttribute('aria-label', 'A name for the operator');
         save.type = 'submit';
         save.disabled = true;
         field.addEventListener('input', () => { save.disabled = !tidyName(field.value); });

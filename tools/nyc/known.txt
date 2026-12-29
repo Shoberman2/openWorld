@@ -1,0 +1,424 @@
+# Well-known buildings: what they are really clad in. Building number (BIN) or "a:" and the lot's address, the facade kind, its color, and
+# (for curtain walls) the system: grid, ribbon or fins, "light" where frames and spandrels have the wall's color instead of near-black.
+# kinds: see STYLES in client/src/earth/build/facades.ts, or glass
+1089709 glass grid light b7bec3
+1090180 glass fins light 9fb3c4
+1085792 glass grid light a9bcc6   # Whitehall Terminal of the Staten Island Ferry, rebuilt in glass in 2005
+1023728 limestone cfc6b2
+1090825 glass grid light a9b9c4
+1088817 grid e9e6df
+1035787 grid e9e6df
+1088961 glass grid 7d97ad
+1088797 glass grid 8fa6b8
+1090777 glass grid 6f7f8c
+1091590 glass fins light 9aa6ad
+3000370 pier 3a332c
+13000370 limestone d9d4c6   # the Dime Savings Bank at its foot, white marble
+1090122 glass grid 8ea3b4
+1088565 glass fins 5f83a8
+1090274 glass grid light c9cdd0
+1089972 glass grid 8fa5b8
+1088795 glass grid a3b5c4
+1090184 limestone d6cdb9
+1091887 grid d5c7b0
+1089428 limestone d3c9b6
+1036474 glass ribbon light cfd4d8
+1089411 glass grid 93a7b7
+1089694 glass grid 8ca1b3
+1090832 glass grid 8a9daf
+1087268 glass grid a8bcc9
+1087485 grid b9bec3
+1038909 glass grid 3b352c
+1076262 limestone d9d2c2
+1001021 glass fins light b4bcc2
+1001007 deco c8b597
+1001018 deco cfc4ae
+1086160 glass grid light b5c3cd
+1090479 pier dcd8cf
+1090524 glass fins light c9b9a3
+1089771 glass grid 7f97ad
+1090365 grid cfc6b5
+4624423 glass grid 8396a8
+1091905 grid b3b3ae
+1089698 glass grid 9db3c4
+1090526 limestone d8ccb4
+1090192 glass grid 8fa9bf
+1089831 glass grid 8ca3b5
+1076177 grid a79c8e
+4005166 glass grid 6f8fae
+1087186 glass grid light cfd2d2
+1084455 prewar a9774f
+1090562 arch 4a4643
+1022706 pier cfc8ba
+1023157 grid b9a08a
+3396962 glass grid 99a8b3
+1086510 glass grid light 9fb4c6
+1090495 glass ribbon light d5d8da
+1087239 glass ribbon light a7b3bb
+1000057 grid b09a86
+1000058 grid b09a86
+1087217 grid b09a86
+1000059 grid b09a86
+1000060 grid b09a86
+1024849 glass grid 8197a9
+1085682 glass grid 8d9ca8
+1001068 glass ribbon 202224
+1014387 glass grid 2f3235
+4622937 glass grid 6e8ca6
+1090115 glass grid 93a2ad
+1035404 grid 8d918f   # 383 Madison Avenue
+1000830 deco cbc1ad
+1028168 glass grid 8f9ca6   # frames of bronze
+11028168 limestone c9c0ae   # and its base
+1026318 glass grid 5f7485
+1090179 glass grid a9b6bd
+1083346 grid 8b8174
+1001004 glass grid light a9b6b8   # 60 Wall Street
+1034199 deco c2b08d
+1089664 glass grid 7e95a8
+1085969 glass grid 1c2126
+1024714 pier 4a3f36
+1091010 glass fins light 8a6b4e
+1076268 glass grid light a2a9ad
+1090233 glass grid 9fb4c3
+1036082 pier e6e3dc
+1086069 glass grid 7f95a6
+1077862 limestone d3c6ab
+1001027 glass grid 1d1c1b
+1022693 pier 8d5a49
+1085962 glass grid 8a9dab
+1035071 glass grid 24211f
+1035335 office c0ae90
+1090475 grid c4bba9
+1030358 limestone d3c9b5
+1024812 pier 2a2b2d
+1035794 glass grid 2a2622
+1076173 pier a98c7d
+1090386 glass grid a0afb9
+1000005 grid 9a958c
+1076193 glass ribbon 4b6a7d
+1000815 limestone d5ccba
+1036467 glass grid 8fa9ab
+1037988 pier 3b3a38
+1090257 glass grid 9cabb5
+1086135 glass grid 4a525a
+1083719 glass grid 30383f
+1090860 glass grid a2b1bb
+1077363 limestone cfc4ae
+1087947 condobrick b79b78
+4307108 glass grid 3f7a78
+1036144 glass grid 20262b
+1036460 pier c3bba9
+1087264 glass grid 6f93b3
+1090617 glass grid 7f9fa6
+1087119 glass grid 7f9fa6
+1034196 pier d9d0bf
+1087769 glass grid 4c4844
+1035481 glass grid 2e2823
+1017601 deco b99f7c
+1076203 office b98d6c
+1036152 deco b89468
+1035434 glass grid 4f6b7c
+1084771 deco c5bcab
+1076205 glass grid 77828b
+1036205 pier 8f8a80
+1035769 pier b59a8a
+1088437 glass grid 6c8aa2
+1089722 glass grid 8fa4b4
+1036459 deco b67f5c
+1023161 glass grid 2d3033
+1089376 glass grid light b7c0c5
+1016741 beaux d9d3c5
+1085975 condobrick d8c9a5
+1028836 glass grid 2d3134
+1022678 pier cbc3b4
+1000874 glass grid 3e5557
+1024895 pier 3c342d
+1015937 grid d0c6b2
+1089439 glass grid 8ea3b5
+1034537 glass grid 5c6c7b
+1022709 pier c8c2b5
+1083869 glass grid 35584f
+1035778 glass ribbon light 4f5b56
+1038577 glass grid 1f2325
+1024727 grid a9a49c
+1076844 glass grid 5e8390
+1035727 glass ribbon light 8a5646
+1036223 glass fins 4b5358
+1071414 glass grid 1e1f21
+1034510 pier 8e877b
+1036228 grid a9917f
+1036153 office 98a2a7
+1079043 pier cfcac0
+1019483 pier 4a4138
+1000819 deco c2b394
+1014408 office b8a07c
+1027191 glass grid 5b4a33
+1082746 grid b7a894
+1069590 condobrick b48f74
+1001394 beaux d6cebe
+1036926 grid 8b6f5a
+1000867 grid 8a98a0
+1083717 pier b7ad9c
+1080824 pier c2b9a9
+1000020 glass ribbon 7f9fb0
+1035440 glass grid 6a747a
+1001241 office bda988
+1035462 glass grid 3a342e
+1001026 beaux cfc3ac
+1014460 office b5a183
+1035728 deco c2ab84
+1035321 deco b0926f
+1036446 glass grid 8c9498
+1085972 glass grid 7ea0a8
+1085517 blank b59d8b
+1001025 beaux d0c6b4
+1035771 glass grid 7d8a93
+1036465 glass fins 4a3626
+1040751 prewar c2a888
+1087537 pier 9a5238
+1041908 limestone d3c4a3
+1040809 limestone cdbd9f
+1084667 glass grid 5d7386
+1071457 glass ribbon light c9c8c3
+1023158 pier b9b4a8
+1082153 postwar cdc9c0
+3059183 deco c6ae87
+1037174 pier 7a6542
+1083875 glass grid 5f8b86
+1017595 glass grid 8e979b
+1083860 limestone d9d2c2
+1022631 glass grid 1e1e20
+1000006 grid a39b8e
+1034517 grid a9836f
+1001005 limestone d2c8b4
+1023159 postwar cfc6ae
+1036061 deco d1cbbd
+1025450 postwar a88768
+1081406 pier 2b2c2e
+1034522 glass grid 4d565c
+1023163 grid 90a2ad
+1024926 glass ribbon light 5f9a93
+1001228 deco a5815c
+1034520 glass grid light 8fa7b8
+1036903 prewar bfa987
+1037546 deco e0dccf
+1035319 office c7bfae
+1036185 beaux cbb994
+1083094 grid b8b0a2
+1000811 beaux cfc5b1
+1036086 glass grid 8a9298
+1038549 glass ribbon light 7d4b40
+1035464 glass grid 8fa2aa
+1037165 pier 5a5048
+1035355 deco b59c79
+1002192 deco 94603f
+1035251 pier cfc6b4
+# Around Grand Army Plaza and Central Park South
+a:754 5 AVENUE beaux dfdacd
+a:745 5 AVENUE deco d3cdc0
+a:730 5 AVENUE limestone d6cbb4
+a:727 5 AVENUE limestone cfc8b9
+a:750 5 AVENUE beaux dfdacd
+a:785 5 AVENUE postwar d8d2c4
+a:800 5 AVENUE postwar cdbfa6
+a:1 EAST 60 STREET beaux ddd8cb
+a:40 CENTRAL PARK SOUTH prewar b08d6c
+a:50 CENTRAL PARK SOUTH prewar b49c80
+a:100 CENTRAL PARK SOUTH prewar b59a7a
+a:106 CENTRAL PARK SOUTH deco c9b48e
+a:110 CENTRAL PARK SOUTH condobrick c7b394
+a:120 CENTRAL PARK SOUTH prewar a97f5f
+a:128 CENTRAL PARK SOUTH prewar b8926f
+a:150 CENTRAL PARK SOUTH deco d9d3c5
+a:160 CENTRAL PARK SOUTH deco c6a983
+a:200 CENTRAL PARK SOUTH postwar d9d5cb
+a:210 CENTRAL PARK SOUTH postwar c9bfae
+a:230 CENTRAL PARK SOUTH prewar a9825f
+a:240 CENTRAL PARK SOUTH deco c0986c
+a:24 WEST 58 STREET prewar b9a182
+a:390 PARK AVENUE glass grid 5d8480
+a:430 PARK AVENUE glass grid 6f858c
+a:445 PARK AVENUE glass ribbon light b8b2a4
+a:450 PARK AVENUE glass grid 1d1f21
+a:460 PARK AVENUE glass grid 7e8f95
+a:499 PARK AVENUE glass grid 17191b
+a:500 PARK AVENUE glass grid light 9aa8a6
+a:502 PARK AVENUE prewar b3916d
+a:10 COLUMBUS CIRCLE glass grid 5f7485
+a:2 COLUMBUS CIRCLE blank dcd6ca
+a:1 COLUMBUS CIRCLE glass grid 5f7485
+a:15 CENTRAL PARK WEST limestone d8ccb2
+a:25 CENTRAL PARK WEST deco b7936a
+a:55 CENTRAL PARK WEST deco a8764f
+a:115 CENTRAL PARK WEST deco c1a67c
+a:145 CENTRAL PARK WEST prewar cbb893
+a:211 CENTRAL PARK WEST prewar c0a07a
+a:300 CENTRAL PARK WEST prewar c4aa82
+1085630 grid c7c3bb
+1028637 prewar c9a77c
+# Stadiums, museums, courts, churches, stations: the tax list has no word for most of them, or takes them for apartment houses.
+2114490 church c9c1ae
+4536844 church 94573f
+3398156 blank 5b3b2d
+4458807 blank b9bec3
+4467715 blank a9694d
+1083846 civic b59a8c
+1090575 civic b59a8c
+3029667 beaux d8d0bd
+1081022 plain e4dccb   # Metropolitan Opera
+1081023 plain e4dccb   # David Geffen Hall
+1028831 plain e4dccb   # David H. Koch Theater
+1028834 grid d6cdbd
+1083872 pier d8d3c6
+1083874 grid d6d2c7
+1089239 blank 9eacb5
+1005709 blank c6c9cb
+1041666 blank 5c5a57
+1046980 federal 8a4a3a
+1084820 beaux d3c9b4
+1083268 grid 6d5144
+1079147 beaux ddd4c1
+1079146 beaux d8d1c2
+1001670 beaux cbc4b6
+1085748 beaux cdc5b5
+1001677 limestone cfc8ba
+1001020 plain cfcabd   # Federal Hall
+1078981 beaux d9d3c5
+1001028 plain 6b5044   # Trinity Church
+1001231 church 7d6452
+1000042 beaux c6c0b3
+1001108 limestone b2a792
+1000003 civic 71907a
+1077335 blank 8d5c49
+1082706 plain aca598
+1081792 church c9bfab
+1057391 plain d6d1c6   # Grant's Tomb
+1084472 beaux d0c8b8
+1082165 beaux c9bea8
+1036450 church b78c72
+1081210 church cdc3ae
+1034531 plain cbc2b0   # Saint Thomas Church
+1023449 beaux a4664d
+1081145 limestone d3c9b5
+1081142 limestone e2dbcc
+1035762 beaux d2c7b2
+1034801 beaux cfc4ae
+1081206 limestone dfd9cc
+1085964 beaux 96503c
+3000256 beaux d5d0c3
+3029665 plain ddd4bf   # Brooklyn Public Library
+3059185 plain dccba6   # Brooklyn Academy of Music
+4441124 blank 5d6e86
+4542276 blank e6e3db
+4795027 glass grid light a9bcc8
+5000086 beaux 8d4b3a
+1014130 prewar 8b3f32
+1008788 beaux 7a5143
+1030903 beaux cfc6b3
+1030544 beaux cdc1a9
+# Towers finished after 2021, from photographs and documents.
+3426300 glass grid 4b5259
+3429537 grid 465059
+1090820 grid e2dbc9
+4623739 condobrick ae9b8e
+4623738 condobrick a8988f
+1091855 grid e9e6df
+1090661 condobrick b5b3ae
+1091688 condobrick 474543
+3426503 grid 5a5c60
+4619459 condobrick 8f4f40
+2129132 condobrick 8a5244
+3425050 grid dedad2
+1091643 glass grid 5d6b70
+3425051 grid b9b6ae
+a:34 CENTRAL PARK SOUTH pier bdaa97   # the Park Lane, as in photographs beside the Plaza's walls
+# Finished or at full height since 2024, off photographs and renderings of 2026 (standing.json has the sources)
+1091844 glass grid light 9dbab6   # 1710 Broadway
+1091798 condobrick a27857   # 1448 Third Avenue
+1035721 glass fins light bbd4de   # 665 Fifth Avenue, Rolex
+1091745 grid c4bdb0   # 80 Clarkson Street
+1091832 condobrick ddd3bc   # 1487 First Avenue
+3429317 glass ribbon 5a6265   # 89 DeKalb Avenue
+1037551 glass ribbon light 757f88   # 219 East 42nd Street
+1091943 grid a8a9b0   # 1484 First Avenue
+3000605 grid c5b79f   # 275 Atlantic Avenue
+1091876 condobrick 8a4a3a   # 401 East 51st Street
+1091782 condobrick 9a5548   # 126 Lafayette Street
+2003543 condobrick a5a6a1   # 1387 University Avenue
+3335900 grid 4a4c4e   # 362 Livingston Street
+3430710 grid d4d7d9   # 150 Lawrence Street
+1091974 grid c4c2bd   # 1655 First Avenue
+1091988 prewar b9a78d   # 38 Gramercy Park East
+1091874 grid c4c2bd   # 355 East 86th Street
+1046789 limestone c9bba6   # 1122 Madison Avenue
+3429697 grid b8a478   # 307 Bond Street
+3335904 grid 4a4c4e   # 370 Livingston Street
+1091866 condobrick d6c8ac   # 200 West 88th Street
+1091830 condobrick b9a48c   # 171 East 86th Street
+1091084 condobrick d9c9ac   # 211 West 84th Street
+1091952 grid b5b8b5   # 636 West 158th Street
+1091812 condobrick 7d4630   # 125 Chrystie Street
+1090695 grid d9cfc0   # 10 West 17th Street
+1091085 grid cfcfd2   # 150 East 91st Street
+3429554 grid c9ccce   # 380 Fourth Avenue
+1091716 condobrick 967665   # 111 East 123rd Street
+3430638 condobrick a39c95   # 2683 Atlantic Avenue
+3429563 condobrick 8a4d45   # 288 Fourth Avenue
+4626420 grid 93867c   # 89-25 162nd Street
+1091906 grid a7aba5   # 622 Eleventh Avenue
+2001020 condobrick b3a99a   # 261 Grand Concourse
+3428952 condobrick a2604a   # 254 Euclid Avenue
+2129799 condobrick d2cabf   # 315 Grand Concourse
+3395579 condobrick c2b3a8   # 526 Baltic Street
+3430709 grid cac4c0   # 131 Concord Street
+1041153 plain cbbfa8   # Temple Emanu-El
+1073031 beaux 8a4a3c   # Cooper Hewitt
+1046843 beaux 9c5a48   # Neue Galerie
+1081682 plain d6c9ae   # St. Vartan's Cathedral
+1008997 plain d9d5c8   # Grace Church
+3250346 church 8b4a3a   # Basilica of St. James
+1082908 blank a5876e   # Madison Square Garden
+1022581 glass grid 8fa0a8   # One Times Square, glass since its rebuilding
+1063557 plain c4b89f   # United Palace, blind walls
+5000063 civic 9a5a48   # Staten Island Borough Hall
+1081864 civic c9c5b8   # Hispanic Society
+1003778 church bfa27c   # Eldridge Street Synagogue: cream brick
+1027183 plain 7f8a93   # USS Intrepid
+1028816 plain a5a49c   # New York Historical
+1090953 plain 8b8a84   # the lighthouse of Roosevelt Island
+3395901 plain 956650   # Green-Wood Cemetery, main gate
+5037281 plain cdb68d   # Staten Island Range Light
+4542152 plain d5d5d0   # Kennedy Airport, control tower
+1090245 plain efede6   # St. Nicholas, Liberty Park
+1086428 plain 93543f   # Castle Williams
+4000548 civic 9c5240   # MoMA PS1
+1012541 loft 8f5341   # Chelsea Market
+2116692 civic b98a68   # Bronx Zoo, Astor Court
+2116677 civic b98a68   # Bronx Zoo, Astor Court
+5157467 civic 9a5a45   # ballpark at St. George
+3337842 glass grid light cdd8d6   # Brooklyn Botanic Garden, Palm House
+4043492 rowbrick 8b4a3a   # Louis Armstrong House
+4439074 civic e4e1d8   # Museum of the Moving Image
+3031049 plain e2c433   # Brooklyn Children's Museum
+1083810 plain cdc3ad   # Metropolitan Museum of Art
+4458851 pier d9d4c8   # Queens Museum
+4542179 glass grid light b4bfc4   # Kennedy Airport, Terminal 4
+5163514 plain 8f8c84   # Battery Weed
+2097319 civic 9c978b   # Fordham University, Keating Hall
+1012280 glass ribbon light dfe6ea   # IAC Building
+1089384 glass grid 4c565b   # Fulton Center
+1090548 glass ribbon light c2ccd0   # Pier 17
+1083837 plain 7d7b75   # Belvedere Castle
+1018103 civic 86604c   # 69th Regiment Armory
+1046786 plain d2c8b4   # St. Ignatius Loyola
+4437649 plain c9bda4   # Forest Hills Stadium
+1086559 limestone cfc6b4   # Claremont Hall, 100 Claremont Avenue
+1091776 limestone d3cabb   # 255 East 77th Street
+1091044 limestone d1c8b7   # 200 East 83rd Street
+1088749 limestone cdc4b1   # One Madison Avenue, the nine floors of 1932
+11088749 glass grid light a7b3ba   # and its tower of 2023
+1090627 glass ribbon light b9ab97   # Casoni, 989 Sixth Avenue: champagne-colored glass
+3426510 grid d2ccc1   # Eagle + West: pale precast
+3428862 grid d2ccc1
+3428861 grid d2ccc1

@@ -1,27 +1,25 @@
 // Contract shared by the local server (server/) and the game client (client/).
+import type { StudioWork, Team } from './studio.ts';
 
-export type CityId = 'nyc' | 'sf' | 'miami' | 'boston';
-
-// ---------- Real places (OpenStreetMap) ----------
+// ---------- Places in New York City (OpenStreetMap; what is in the city is said in nyc.ts) ----------
 // GET /api/geo/search?q=          -> GeoPlace[]
 // GET /api/geo/reverse?lat=&lon=  -> GeoPlace
 // GET /api/tiles/{v|dem|sat}/z/x/y -> map tiles (vector, terrain, imagery), cached in ~/.openworld/cache/tiles
 
 export interface GeoPlace {
   name: string;
-  label: string; // "Times Square, New York, United States"
+  label: string; // "Times Square, Manhattan"
   lat: number;
   lon: number;
-  countryCode: string;
   kind: string;
+  /** What to look at from there. */
+  look?: { lat: number; lon: number };
 }
 
 /** Building size class, derived from how "big" a repo is (commits, size, PRs, live site). */
 export type Tier = 'landmark' | 'tower' | 'midrise' | 'small';
 
 export interface Repo {
-  /** GitHub's own id of it (the GraphQL node id). A name can go to another repo, also one of another account. Only your repos have it. */
-  id?: string;
   name: string;
   owner: string;
   fullName: string;
@@ -45,10 +43,16 @@ export interface Repo {
   brandColor: string;
   /** A famous public project from the showcase (GET /api/showcase), not one of yours: look around, change nothing. */
   showcase?: boolean;
-  /** A local SSHCode project with a building and activity, without a connected GitHub repo. */
-  sshcodeProject?: string;
+  /** A local Local IDE project with a building and activity, without a connected GitHub repo. */
+  localideProject?: string;
   /** A chat project (or the General room) with its own building, without a connected GitHub repo. */
   chatProject?: string;
+  /** A business in Operations with a building of its own, without a connected GitHub repo (shared/studio.ts). */
+  business?: string;
+  /** Its place in the plan of the city, when it has one in the middle: 0 is the first (client/src/earth/downtown.ts). Only a page gives it. */
+  rank?: number;
+  /** What it is called, where that is not the name of its repo or folder: by its business in Operations. Only a page gives it. */
+  called?: string;
 }
 
 export interface Me {
@@ -146,8 +150,10 @@ export type ServerMsg =
   | { type: 'team:ping'; ping: TeamPing }
   | { type: 'team:event'; kind: 'join' | 'leave'; id: string; name: string }
   | { type: 'chat:projects'; projects: ChatProject[]; hidden: boolean }
-  /** Which repos are public by the server's newest list: on connecting, and each time that list is replaced or forgotten (none). */
-  | { type: 'clips:public'; repos: { id: string; name: string }[] };
+  /** The talk with the bot is not what it was: a page that shows it reads it again (GET /api/bot). Only for pages on this computer. */
+  | { type: 'bot:changed' }
+  /** What Operations is doing is not what it was: a page that shows it reads it again (GET /api/studio). Only for pages on this computer. */
+  | { type: 'studio:changed' };
 
 // ---------- Work pulse: the live state of each repo, drawn onto its building ----------
 // GET /api/pulse            -> RepoPulse[]   (refreshed in the background ~every 2 min; WS pulse:update on change)
@@ -285,6 +291,16 @@ export interface ProviderStatus {
   saved: { set: boolean; last4: string | null };
 }
 
+/** One app with agents on this computer. `sessions`: those in the city now; of these `working` are at work and `asks` need you. */
+export interface Connection { name: string; sessions: number; working: number; asks: number; /** It is here, and could not be read just now. */ unread?: true }
+export interface Connections {
+  apps: Connection[];
+  /** The AI app the bot thinks with. Null: none is signed in. */
+  bot: string | null;
+  /** Private projects are hidden: nothing is said of the apps. */
+  hidden: boolean;
+}
+
 export interface ProvidersState {
   providers: ProviderStatus[];
   /** The one that was picked in an earlier version, else the first one here: the Chairman wears its colors. */
@@ -305,7 +321,7 @@ export interface CompatStatus {
   fromEnv: boolean;
 }
 
-// ---------- Building history (the "Replay history" film at an HQ) ----------
+// ---------- Building history ("Replay history" in a building that is opened up) ----------
 // GET /api/repos/:name/history -> RepoHistory   (cached on disk; GitHub's stats can take a few seconds the first time)
 export interface RepoHistory {
   repo: string;
@@ -326,31 +342,6 @@ export interface RepoHistory {
   /** True for 'estimate': the curve is a guess and must be labelled as one. */
   approximate: boolean;
   fetchedAt: string;
-}
-
-// ---------- Clips (photo mode / an HQ's "Record clip") ----------
-// POST /api/clip-takes?repo=&repoId=            -> { take }     (before the first frame; empty: that repo is not known to be public)
-// POST /api/clip-takes/:take/end                -> { public }   (after the last one: whether it was public all the while, by the server's own lists)
-// POST /api/clips?repo=&repoId=&take=&kind=&aspect=&seconds=  body: the video bytes (video/mp4 or video/webm) -> ClipInfo
-//   repoId: Repo.id. It is kept when the take says that this repo was public all the while it was filmed, or, saved without a take
-//   at all, when it is known to be public now. Without it nobody can tell later which repo it is of.
-// GET  /api/clips                               -> ClipInfo[]   (newest first)
-// GET  /api/clips/:name                         -> the video
-// While private repos are hidden, the last two only know the clips whose repo, by its id and its name, is known to be public.
-export interface ClipInfo {
-  name: string;
-  url: string;
-  /** Where it is on this computer, e.g. "~/.openworld/clips/2026-…-orbit.mp4". Empty while private repos are hidden: a folder can have a private name. */
-  path: string;
-  repo: string;
-  kind: string;
-  aspect: string;
-  bytes: number;
-  takenAt: string;
-  /** It was saved, and may not be shown while private repos are hidden: neither what it is of nor where it is is said. */
-  hidden?: true;
-  /** Only in the answer to saving it: it was saved without a repo that anybody can tell, so it is never shown while they are hidden. (Without this, `hidden` is for now: its repo is not known to be public at this moment.) */
-  unclassified?: true;
 }
 
 // ---------- Teammates (server/team, client/src/team) ----------
@@ -449,22 +440,31 @@ export interface TeamPing { from: string; name: string; lat: number; lon: number
 /** Page -> its own server, over /ws. */
 export type ClientMsg = { type: 'team:pose'; pose: TeamPoseReport };
 
-export interface SshcodeProject {
+export interface LocalIdeProject {
   id: string;
   name: string;
+  /** The business of Operations that it is (StudioBusiness.id), by its folder or its repository, and never by its name. */
+  business?: string;
+  /** Its repository on GitHub, where that has another name and its owner wrote it down (server/project-names.ts). */
+  repo?: string;
 }
 
-export interface SshcodeRun {
+export interface LocalIdeRun {
   id: string;
   threadId?: string;
-  /** A session of another app on this computer (server/local-sessions.ts): it is seen here, and answered only there. */
+  /** A session of another app on this computer (server/local-sessions.ts), "<app>:<its id there>": it is seen here, and answered only there. */
   sessionId?: string;
   href?: string | null;
+  /** The app or the terminal it is open in or kept in ("Terminal", "Cursor"), when OpenWorld can bring that to the front. */
+  place?: string;
+  /** It is closed, and a command takes it up again: in a new window of this terminal, or '' where that has to be typed. */
+  again?: string;
   parentResidentId?: string;
   startedAt?: string;
-  /** Stable across prompts in the same SSHCode thread. */
+  /** Stable across prompts in the same Local IDE thread. */
   residentId: string;
   projectId: string;
+  /** What it is about, in the few words its app has for it. For a page: short, and '' when it says nothing or may hold something private. */
   title: string;
   /** Its latest step in plain words, while it works (shared/steps.ts). */
   doing?: string;
@@ -472,17 +472,19 @@ export interface SshcodeRun {
   model: string | null;
   status: string;
   finishedAt: string | null;
+  /** The piece of work of Operations (StudioWork) that this is: its session, or, where it has none, what Operations does by itself or waits for. */
+  studio?: { id: string; team: Team; title: string; by: StudioWork['by']; /** A question that only starts the next work of a business (StudioAsk.starts). */ starts?: true };
 }
 
-export interface SshcodeActivity {
-  projects: SshcodeProject[];
-  active: SshcodeRun[];
-  recent: SshcodeRun[];
+export interface LocalIdeActivity {
+  projects: LocalIdeProject[];
+  active: LocalIdeRun[];
+  recent: LocalIdeRun[];
   /** Who is waiting for you, and for which kind of answer. What was asked is not in here. */
-  inbox: SshcodeWaiting[];
+  inbox: LocalIdeWaiting[];
 }
 
-export interface SshcodeWaiting {
+export interface LocalIdeWaiting {
   id: string;
   threadId: string;
   projectId: string;

@@ -4,9 +4,14 @@
 // impostor quad shaded as a lumpy sunlit crown, which is how the park reads from the air: a green
 // canopy of individual round crowns with lawns and paths between them. Plus boulders and park walls.
 import * as THREE from 'three';
+import { painted } from '../painter.ts';
 import type { ParkOut } from './build/parks.ts';
+import { FIRST_HABIT } from './build/nycThings.ts';
+import { ATLAS_COLS, ATLAS_ROWS, H, W } from './crowns.ts';
 import { quality } from '../engine.ts';
-import { coniferTree, lollipopTree, palmTree, treeMat } from './style.ts';
+import { weld } from '../weld.ts';
+import { cityTreeKinds, type CityTreeKind } from './cityTrees.ts';
+import { coniferTree, lollipopTree, treeMat } from './style.ts';
 
 /** Full leaf-card trees within this distance of the viewer. */
 const NEAR = 90;
@@ -34,15 +39,18 @@ const fadeR = { value: new THREE.Vector2(MID - FADE, MID) };
 const CROWN = [
   { y: 5.0, w: 6.6, h: 5.8 }, // broadleaf
   { y: 4.0, w: 4.6, h: 7.8 }, // conifer
-  { y: 7.2, w: 7.6, h: 4.2 }, // palm
 ];
 
 let shared: ReturnType<typeof makeShared> | null = null;
 function makeShared() {
   return {
-    near: [lollipopTree(), coniferTree(), palmTree()],
-    mid: [lollipopTree(true), coniferTree(true), palmTree()],
-    imp: CROWN.map(() => crownFan()),
+    // The two of the generator (woods past the city limits, in parts of the size they are drawn at), and the city's own.
+    kinds: [
+      { kind: 0, near: lollipopTree(), far: lollipopTree(true), tint: [1, 1, 1], tall: 1, wide: 1, crown: CROWN[0], look: 0 },
+      { kind: 1, near: coniferTree(), far: coniferTree(true), tint: [1, 1, 1], tall: 1, wide: 1, crown: CROWN[1], look: 1 },
+      ...cityTreeKinds(),
+    ].map((k) => ({ ...k, near: weld(k.near), far: weld(k.far) })) as CityTreeKind[],
+    imp: crownFan(),
     impMat: CROWN.map((_, k) => impostorMaterial(k)),
     rock: rockGeometry(),
     // Manhattan schist: dark grey, a little warm, glinting with mica where it's worn.
@@ -51,104 +59,24 @@ function makeShared() {
   };
 }
 
-/**
- * Crown sprites, painted once: each cell is a cluster of leafy spheres (clumps) packed into a crown
- * outline. RG = the view-facing normal of whichever clump is on top (so the crown shades as round
- * lumps under the sun), B = albedo (darker in the crevices between clumps), A = coverage.
- * Cells: 4 broadleaf variants, 2 conifer spires (side view), a conifer tuft (top view), a palm.
- */
-const ATLAS_COLS = 4, ATLAS_ROWS = 2, CELL = 256;
+/** The crowns as a texture. It is there once the painter is done, which the city waits for (see `crownsReady`). */
 function crownAtlas() {
-  const W = ATLAS_COLS * CELL, H = ATLAS_ROWS * CELL;
-  const data = new Uint8Array(W * H * 4);
-  let seed = 7;
-  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-  type Clump = { x: number; y: number; r: number; z: number };
-  const paint = (cell: number, clumps: Clump[]) => {
-    const ox = (cell % ATLAS_COLS) * CELL, oy = Math.floor(cell / ATLAS_COLS) * CELL;
-    for (let py = 0; py < CELL; py++) for (let px = 0; px < CELL; px++) {
-      // -1..1, y up.
-      const x = ((px + 0.5) / CELL) * 2 - 1, y = 1 - ((py + 0.5) / CELL) * 2;
-      let best = -1e9, nx = 0, ny = 0, nz = 1, edge = 1;
-      for (const c of clumps) {
-        const dx = (x - c.x) / c.r, dy = (y - c.y) / c.r, d2 = dx * dx + dy * dy;
-        if (d2 >= 1) continue;
-        const h = Math.sqrt(1 - d2);
-        const top = c.z + h * c.r;
-        if (top > best) { best = top; nx = dx; ny = dy; nz = h; edge = h; }
-      }
-      const o = ((oy + py) * W + ox + px) * 4;
-      if (best < -1e8) { data[o] = 128; data[o + 1] = 128; data[o + 2] = 0; data[o + 3] = 0; continue; }
-      // Bend toward the whole crown's sphere so the big form still reads, lumps on top of it.
-      const gx = x * 0.55, gy = y * 0.55;
-      let fx = nx * 0.75 + gx, fy = ny * 0.75 + gy;
-      const l = Math.hypot(fx, fy);
-      if (l > 0.97) { fx *= 0.97 / l; fy *= 0.97 / l; }
-      const ao = 0.55 + 0.45 * Math.min(1, edge * 1.6);
-      data[o] = Math.round((fx * 0.5 + 0.5) * 255);
-      data[o + 1] = Math.round((fy * 0.5 + 0.5) * 255);
-      data[o + 2] = Math.round(Math.min(1, ao * (0.88 + rnd() * 0.12)) * 255);
-      data[o + 3] = 255;
-      void nz;
-    }
-  };
-  // Broadleaf: clumps inside a rounded crown, bigger ones in the middle.
-  for (let v = 0; v < 4; v++) {
-    const cl: Clump[] = [];
-    const n = 26 + v * 4;
-    for (let i = 0; i < n; i++) {
-      const a = rnd() * Math.PI * 2, rr = Math.sqrt(rnd()) * 0.62;
-      const r = 0.2 + rnd() * 0.16 + (0.62 - rr) * 0.25;
-      const x = Math.cos(a) * rr, y = Math.sin(a) * rr * 0.9 + 0.02;
-      cl.push({ x, y, r, z: Math.sqrt(Math.max(0, 1 - (x * x + y * y))) * 0.8 });
-    }
-    paint(v, cl);
-  }
-  // Conifer spires: tiers of clumps narrowing to a tip.
-  for (let v = 0; v < 2; v++) {
-    const cl: Clump[] = [];
-    for (let i = 0; i < 34; i++) {
-      const t = rnd(), y = -0.95 + t * 1.75, w = (1 - t) * 0.62 + 0.04;
-      const x = (rnd() * 2 - 1) * w * 0.8;
-      cl.push({ x, y, r: 0.1 + w * 0.32, z: (1 - Math.abs(x) / (w + 0.01)) * 0.5 });
-    }
-    paint(4 + v, cl);
-  }
-  // Conifer from above: a tuft of needles around the leader.
-  {
-    const cl: Clump[] = [];
-    for (let i = 0; i < 30; i++) {
-      const a = rnd() * Math.PI * 2, rr = Math.sqrt(rnd()) * 0.7;
-      cl.push({ x: Math.cos(a) * rr, y: Math.sin(a) * rr, r: 0.18 + (0.7 - rr) * 0.3, z: (0.7 - rr) * 1.2 });
-    }
-    paint(6, cl);
-  }
-  // Palm: fronds radiating from the crown, as strings of small clumps.
-  {
-    const cl: Clump[] = [];
-    for (let k = 0; k < 9; k++) {
-      const a = (k / 9) * Math.PI * 2 + rnd() * 0.3;
-      for (let j = 1; j <= 7; j++) {
-        const t = j / 7;
-        cl.push({ x: Math.cos(a) * t * 0.9, y: Math.sin(a) * t * 0.55 - t * t * 0.3, r: 0.13 - t * 0.05, z: 0.5 - t * 0.3 });
-      }
-    }
-    paint(7, cl);
-  }
-  const tex = new THREE.DataTexture(data, W, H, THREE.RGBAFormat);
+  const tex = new THREE.DataTexture(null, W, H, THREE.RGBAFormat);
   tex.flipY = false;
   tex.generateMipmaps = true;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.magFilter = THREE.LinearFilter;
   tex.anisotropy = 4;
-  tex.needsUpdate = true;
+  painting = painted('crowns').then((data) => { tex.image.data = data; tex.needsUpdate = true; });
   return tex;
 }
-let atlas: THREE.DataTexture | null = null;
+let atlas: THREE.DataTexture | null = null, painting: Promise<void> | null = null;
+/** Every tree has its crown. */
+export const crownsReady = () => painting ?? Promise.resolve();
 
-/** A disc fan (center + 12 rim vertices, radius 0.5) that the vertex shader bends into a crown outline. */
+/** A disc fan (center + 20 rim vertices, radius 0.5) that the vertex shader bends into a crown outline. */
 function crownFan() {
-  const n = 12, pos = [0, 0, 0], idx: number[] = [];
+  const n = 20, pos = [0, 0, 0], idx: number[] = [];
   for (let i = 0; i < n; i++) { const a = (i / n) * Math.PI * 2; pos.push(Math.cos(a) * 0.5, Math.sin(a) * 0.5, 0); }
   for (let i = 0; i < n; i++) idx.push(0, 1 + i, 1 + ((i + 1) % n));
   const g = new THREE.BufferGeometry();
@@ -178,30 +106,28 @@ function impostorMaterial(kind: number) {
       .replace('#include <project_vertex>', `
         // Billboard: the crown center in view space, the quad spread in screen-aligned axes.
         vec4 wc = modelMatrix * instanceMatrix * vec4(0.0, ${c.y.toFixed(2)}, 0.0, 1.0);
-        float sc = length(instanceMatrix[0].xyz);
+        float sc = length(instanceMatrix[0].xyz), su = length(instanceMatrix[1].xyz);
         float dv = distance(wc.xyz, uViewer);
         float grow = smoothstep(uFade.x, uFade.y, dv);
         vec4 mvPosition = viewMatrix * wc;
         // Seen from above, a crown is round: blend the outline's height toward its width.
         float above = clamp(normalize(cameraPosition - wc.xyz).y, 0.0, 1.0);
-        float hh = mix(${c.h.toFixed(2)}, ${c.w.toFixed(2)}, above * above);
+        float hh = mix(${c.h.toFixed(2)} * su, ${c.w.toFixed(2)} * sc, above * above);
         float rnd = fract(sin(dot(instanceMatrix[3].xz, vec2(12.9898, 78.233))) * 43758.5453);
         // The outline: rim vertices pulled in and out into lumps (no alpha cut-outs, so the GPU can
         // reject hidden crowns before shading them).
         vec2 rim = position.xy * 2.0;
         float ang = atan(rim.y, rim.x), s6 = rnd * 6.2831;
         ${kind === 0
-          ? 'rim *= 0.84 + 0.08 * sin(ang * 5.0 + s6) + 0.05 * sin(ang * 9.0 - s6 * 1.7);'
-          : kind === 1
-            ? `float wsp = (1.0 - (rim.y + 1.0) * 0.5) * 0.92 + 0.05;
+          ? 'rim *= 0.86 + 0.06 * sin(ang * 5.0 + s6) + 0.07 * sin(ang * 9.0 - s6 * 1.7);'
+          : `float wsp = (1.0 - (rim.y + 1.0) * 0.5) * 0.92 + 0.05;
                vec2 spire = vec2(rim.x * wsp * (0.92 + 0.06 * sin(rim.y * 9.0 + s6)), rim.y * 0.97);
-               rim = mix(spire, rim * (0.88 + 0.06 * sin(ang * 7.0 + s6)), smoothstep(0.45, 0.8, above));`
-            : 'rim *= mix(0.3, 1.0, pow(abs(cos(ang * 4.5 + s6)), 0.7));'}
+               rim = mix(spire, rim * (0.88 + 0.06 * sin(ang * 7.0 + s6)), smoothstep(0.45, 0.8, above));`}
         vLoc = rim;
-        mvPosition.xy += rim * 0.5 * vec2(${c.w.toFixed(2)}, hh) * sc * grow;
+        mvPosition.xy += rim * 0.5 * vec2(${c.w.toFixed(2)} * sc, hh) * grow;
         mvPosition.z += 0.3 * sc * ${(c.w * 0.5).toFixed(2)};
         // Which sprite: a variant per tree (broadleaf), spire or tuft by view angle (conifer).
-        ${kind === 0 ? 'float cell = floor(rnd * 3.999);' : kind === 1 ? 'float cell = above > 0.62 ? 6.0 : 4.0 + step(0.5, rnd);' : 'float cell = 7.0;'}
+        ${kind === 0 ? 'float cell = floor(rnd * 3.999);' : 'float cell = above > 0.62 ? 6.0 : 4.0 + step(0.5, rnd);'}
         // Mirror half the trees for more variety.
         vMir = rnd > 0.5 ? -1.0 : 1.0;
         vec2 uq = (rim * 0.5 + 0.5) * vec2(rnd > 0.5 ? -1.0 : 1.0, 1.0) + vec2(rnd > 0.5 ? 1.0 : 0.0, 0.0);
@@ -224,7 +150,7 @@ function impostorMaterial(kind: number) {
         diffuseColor.rgb *= crown.b * 1.15;`)
       .replace('#include <normal_fragment_maps>', 'normal = impN;');
   };
-  m.customProgramCacheKey = () => `park-impostor-${kind}`;
+  m.customProgramCacheKey = () => `park-impostor-${kind}-v2`;
   return m;
 }
 
@@ -248,13 +174,15 @@ function rockGeometry() {
 
 /** One chunk's parks: the tree tiers, boulders and walls. */
 export class ParkLayer {
-  private near: (THREE.InstancedMesh | null)[] = [];
+  private near: THREE.InstancedMesh[] = [];
   private imps: THREE.InstancedMesh[] = [];
   private thin = 1;
-  private mid: (THREE.InstancedMesh | null)[] = [];
-  private byKind: number[][] = [[], [], []];
+  private mid: THREE.InstancedMesh[] = [];
+  /** Per kind that stands here: which trees. */
+  private byKind: number[][] = [];
   private mats: Float32Array;
   private pos: Float32Array;
+  private cols: Float32Array;
   private at = new THREE.Vector3(1e9, 0, 0);
   private idle = false;
   private radius = 0;
@@ -263,67 +191,77 @@ export class ParkLayer {
   constructor(private o: ParkOut, group: THREE.Group, private lod: 0 | 1) {
     shared ??= makeShared();
     const sh = shared;
-    const t = o.trees, n = t.length / 6;
+    const t = o.trees, n = t.length / 7;
     // ?q=low keeps half the trees (the canopy still reads; it's the far tier that costs).
     const stride = quality.low ? 2 : 1;
     this.mats = new Float32Array(Math.ceil(n / stride) * 16);
     this.pos = new Float32Array(Math.ceil(n / stride) * 3);
+    this.cols = new Float32Array(Math.ceil(n / stride) * 3);
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), v = new THREE.Vector3(), sc = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+    const of = new Map(sh.kinds.map((k, i) => [k.kind, i])), all: number[][] = sh.kinds.map(() => []);
     let k = 0, minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
     for (let i = 0; i < n; i += stride, k++) {
-      const s = t[i * 6 + 4];
-      q.setFromAxisAngle(up, t[i * 6 + 3]);
-      m4.compose(v.set(t[i * 6], t[i * 6 + 1] - 0.1, t[i * 6 + 2]), q, sc.set(s, s * (0.9 + (k % 5) * 0.05), s));
+      const at = i * 7, which = of.get(t[at + 6]) ?? 0, d = sh.kinds[which], w = t[at + 4] / d.wide, h = (k * 0.6180339) % 1;
+      q.setFromAxisAngle(up, t[at + 3]);
+      m4.compose(v.set(t[at], t[at + 1] - 0.1, t[at + 2]), q, sc.set(w, (t[at + 5] / d.tall) * (0.93 + (k % 5) * 0.035), w));
       m4.toArray(this.mats, k * 16);
-      this.pos.set([t[i * 6], t[i * 6 + 1] + 4, t[i * 6 + 2]], k * 3);
-      this.byKind[t[i * 6 + 5]].push(k);
-      minX = Math.min(minX, t[i * 6]); maxX = Math.max(maxX, t[i * 6]); minZ = Math.min(minZ, t[i * 6 + 2]); maxZ = Math.max(maxZ, t[i * 6 + 2]);
+      this.pos.set([t[at], t[at + 1] + 4, t[at + 2]], k * 3);
+      // No two are of quite the same green.
+      this.cols.set([(0.84 + h * 0.3) * d.tint[0], (0.88 + ((k * 0.37) % 1) * 0.22) * d.tint[1], (0.82 + h * 0.2) * d.tint[2]], k * 3);
+      all[which].push(k);
+      minX = Math.min(minX, t[at]); maxX = Math.max(maxX, t[at]); minZ = Math.min(minZ, t[at + 2]); maxZ = Math.max(maxZ, t[at + 2]);
     }
     this.cx = (minX + maxX) / 2; this.cz = (minZ + maxZ) / 2; this.radius = Math.hypot(maxX - minX, maxZ - minZ) / 2;
-    const tint = new THREE.Color();
-    for (let kind = 0; kind < 3; kind++) {
-      const ids = this.byKind[kind];
-      if (!ids.length) { this.near.push(null); this.mid.push(null); continue; }
-      // Impostors: every tree, static, in shuffled order so far chunks can draw a thinned-out subset.
-      shuffle(ids, kind + this.byKind[0].length);
-      const imp = new THREE.InstancedMesh(sh.imp[kind], sh.impMat[kind], ids.length);
+    // From far away: one crown each, in two meshes (round ones, spires), static, in shuffled order so far chunks can draw a thinned-out subset.
+    CROWN.forEach((box, look) => {
+      const ids = all.flatMap((list, i) => (sh.kinds[i].look === look ? list.map((id) => [id, i]) : []));
+      if (!ids.length) return;
+      const order = ids.map((_, i) => i);
+      shuffle(order, look + ids.length);
+      const imp = new THREE.InstancedMesh(sh.imp, sh.impMat[look], ids.length), arr = imp.instanceMatrix.array as Float32Array, cols = new Float32Array(ids.length * 3);
       this.imps.push(imp);
-      const arr = imp.instanceMatrix.array as Float32Array;
-      const cols = new Float32Array(ids.length * 3);
-      ids.forEach((id, j) => {
+      order.forEach((from, j) => {
+        const [id, kind] = ids[from], c = sh.kinds[kind].crown, wide = c.w / box.w, high = c.h / box.h;
         arr.set(this.mats.subarray(id * 16, id * 16 + 16), j * 16);
-        const h = (id * 0.6180339) % 1;
-        // Leaf greens, varied tree to tree; matched to the leaf atlas under the same sun.
-        if (kind === 1) tint.setRGB(0.1 + h * 0.03, 0.17 + h * 0.04, 0.09);
-        else tint.setRGB(0.15 + h * 0.07, 0.25 + h * 0.08 + ((id * 0.37) % 1) * 0.04, 0.08 + h * 0.03);
-        tint.toArray(cols, j * 3);
+        const up0 = arr[j * 16 + 5];
+        for (const e of [0, 1, 2, 8, 9, 10]) arr[j * 16 + e] *= wide;
+        arr[j * 16 + 5] = up0 * high; arr[j * 16 + 13] += up0 * (c.y - box.y * high);
+        // (The leaves' own green under the same sun: see leafAtlas.)
+        const base = look ? [0.055, 0.098, 0.05] : [0.115, 0.19, 0.058];
+        for (let e = 0; e < 3; e++) cols[j * 3 + e] = this.cols[id * 3 + e] * base[e];
       });
       imp.instanceColor = new THREE.InstancedBufferAttribute(cols, 3);
       imp.computeBoundingSphere();
+      // (They never change: once the graphics chip has them, nobody else needs them.)
+      const free = function (this: THREE.BufferAttribute) { (this as unknown as { array: unknown }).array = null; };
+      imp.instanceMatrix.onUpload(free); imp.instanceColor.onUpload(free);
       // The quads grow out of the instance points; pad the bounds so frustum culling keeps edge crowns.
       if (imp.boundingSphere) imp.boundingSphere.radius += 20;
       imp.name = 'park-impostors';
       imp.castShadow = false; imp.receiveShadow = false;
       group.add(imp);
-      if (lod !== 0) { this.near.push(null); this.mid.push(null); continue; }
+    });
+    if (lod === 0) all.forEach((ids, which) => {
+      if (!ids.length) return;
+      this.byKind.push(ids);
       // Room for as many trees as can stand within the tier's radius (a tree per ~25 m² at most).
       const make = (g: THREE.BufferGeometry, shadow: boolean, r: number) => {
         const cap = Math.min(ids.length, Math.ceil((Math.PI * r * r) / 25));
         const im = new THREE.InstancedMesh(g, treeMat, cap);
         im.name = 'park-trees';
-        (im.instanceMatrix.array as Float32Array).set(arr.subarray(0, cap * 16));
         im.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3).fill(1), 3);
         // Bounds of the whole stand, so frustum culling holds wherever the near trees are.
-        im.boundingSphere = imp.boundingSphere!.clone();
+        im.boundingSphere = new THREE.Sphere(new THREE.Vector3(this.cx, 0, this.cz), this.radius + 60);
         im.count = 0;
         im.castShadow = shadow; im.receiveShadow = true;
         im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        im.instanceColor.setUsage(THREE.DynamicDrawUsage);
         group.add(im);
         return im;
       };
-      this.near.push(make(sh.near[kind], true, NEAR));
-      this.mid.push(make(sh.mid[kind], false, MID));
-    }
+      this.near.push(make(sh.kinds[which].near, true, NEAR));
+      this.mid.push(make(sh.kinds[which].far, false, MID));
+    });
     // Boulders.
     const r = o.rocks, nr = r.length / 7;
     if (nr) {
@@ -350,7 +288,11 @@ export class ParkLayer {
       w.castShadow = true; w.receiveShadow = true;
       group.add(w);
     }
+    if (lod === 1) this.forget();
   }
+
+  /** From afar a tree is its crown and no more: what else is known of each one is let go. */
+  private forget() { this.mats = this.pos = this.cols = new Float32Array(0); this.o = { ...this.o, trees: new Float32Array(0), wall: null }; }
 
   /** Re-sort the near and mid tiers around the viewer (chunk-local coordinates). */
   split(x: number, y: number, z: number) {
@@ -366,7 +308,7 @@ export class ParkLayer {
     const far = Math.hypot(x - this.cx, z - this.cz) - this.radius > MID + 20;
     if (far) {
       if (this.idle) return;
-      for (const m of [...this.near, ...this.mid]) if (m) m.count = 0;
+      for (const m of [...this.near, ...this.mid]) m.count = 0;
       this.idle = true;
       this.at.set(1e9, 0, 0);
       return;
@@ -374,30 +316,33 @@ export class ParkLayer {
     this.idle = false;
     if (this.at.distanceToSquared(new THREE.Vector3(x, y, z)) < 100) return;
     this.at.set(x, y, z);
-    const P = this.pos, M = this.mats, n2 = NEAR * NEAR, m2 = MID * MID;
-    for (let kind = 0; kind < 3; kind++) {
-      const near = this.near[kind], mid = this.mid[kind];
-      if (!near || !mid) continue;
-      const na = near.instanceMatrix.array as Float32Array, ma = mid.instanceMatrix.array as Float32Array;
+    const P = this.pos, M = this.mats, C = this.cols, n2 = NEAR * NEAR, m2 = MID * MID;
+    this.byKind.forEach((ids, kind) => {
+      const near = this.near[kind], mid = this.mid[kind], nc = near.instanceMatrix.count, mc = mid.instanceMatrix.count;
       let ni = 0, mi = 0;
-      const nCap = near.instanceMatrix.count, mCap = mid.instanceMatrix.count;
-      for (const id of this.byKind[kind]) {
-        const dx = P[id * 3] - x, dy = P[id * 3 + 1] - y, dz = P[id * 3 + 2] - z;
-        const d2 = dx * dx + dy * dy + dz * dz;
-        if (d2 < n2 && ni < nCap) na.set(M.subarray(id * 16, id * 16 + 16), (ni++) * 16);
-        else if (d2 < m2 && mi < mCap) ma.set(M.subarray(id * 16, id * 16 + 16), (mi++) * 16);
+      const put = (im: THREE.InstancedMesh, i: number, id: number) => {
+        (im.instanceMatrix.array as Float32Array).set(M.subarray(id * 16, id * 16 + 16), i * 16);
+        (im.instanceColor!.array as Float32Array).set(C.subarray(id * 3, id * 3 + 3), i * 3);
+      };
+      for (const id of ids) {
+        const dx = P[id * 3] - x, dy = P[id * 3 + 1] - y, dz = P[id * 3 + 2] - z, d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 < n2 && ni < nc) put(near, ni++, id);
+        else if (d2 < m2 && mi < mc) put(mid, mi++, id);
       }
-      near.count = ni; mid.count = mi;
-      near.instanceMatrix.needsUpdate = true; mid.instanceMatrix.needsUpdate = true;
-    }
+      for (const [im, count] of [[near, ni], [mid, mi]] as const) {
+        if (!count && !im.count) continue;
+        im.count = count;
+        im.instanceMatrix.needsUpdate = true; im.instanceColor!.needsUpdate = true;
+      }
+    });
   }
 
   /** Trunk and boulder colliders, in world coordinates. */
   colliders(x0: number, z0: number, add: (b: { minX: number; maxX: number; minZ: number; maxZ: number; maxY: number }) => void) {
     const t = this.o.trees;
-    for (let i = 0; i < t.length; i += 6) {
-      const x = t[i] + x0, z = t[i + 2] + z0, r = 0.35 * t[i + 4];
-      add({ minX: x - r, maxX: x + r, minZ: z - r, maxZ: z + r, maxY: t[i + 1] + 3 * t[i + 4] });
+    for (let i = 0; i < t.length; i += 7) {
+      const own = t[i + 6] >= FIRST_HABIT, x = t[i] + x0, z = t[i + 2] + z0, r = own ? 0.12 + t[i + 5] * 0.018 : 0.35 * t[i + 4];
+      add({ minX: x - r, maxX: x + r, minZ: z - r, maxZ: z + r, maxY: t[i + 1] + (own ? t[i + 5] * 0.3 : 3 * t[i + 4]) });
     }
     const r = this.o.rocks;
     for (let i = 0; i < r.length; i += 7) {

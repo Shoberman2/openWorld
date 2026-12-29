@@ -7,15 +7,24 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { needCity } from './city-files.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const out = join(root, '.vercel', 'output');
+needCity(root);
 rmSync(out, { recursive: true, force: true });
 
 console.log('Building the client (web demo)…');
 execFileSync('npx', ['vite', 'build', '--config', 'client/vite.config.ts', '--outDir', join(out, 'static'), '--emptyOutDir'], {
   cwd: root, stdio: 'inherit', env: { ...process.env, OPENWORLD_DEMO_BUILD: '1' },
 });
+
+// Use the same runtime fallback as desktop. The raw character rig is not distributable.
+rmSync(join(out, 'static', 'models', 'Xbot.glb'), { force: true });
+rmSync(join(out, 'static', 'models', 'Soldier.glb'), { force: true });
+
+// (The map that ships with the app is of no use there: the demo server asks for its tiles.)
+rmSync(join(out, 'static', 'nyc', 'map'), { recursive: true, force: true });
 
 console.log('Bundling the demo server…');
 const fn = join(out, 'functions', 'api.func');

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { CanvasPanel } from './canvasPanel.ts';
 import type { XrPhoneSource } from './phoneSource.ts';
-import { STANDING, type Standing } from '../../../shared/work.ts';
+import { standsAs, type Standing } from '../../../shared/work.ts';
 import { xrSettings } from './settings.ts';
 
 /** What the wrist phone shows, and what it can do in the game. */
@@ -18,7 +18,7 @@ export interface WristHooks {
 type Page = { tab: 'agents'; scroll: number } | { tab: 'ride' } | { tab: 'vr' };
 
 const W = 480, H = 800, ROW = 92, LIST_TOP = 64, LIST_BOTTOM = 700;
-const STANDING_COLOR: Record<Standing, string> = { work: '#4cd97b', ask: '#ffcc33', done: '#8fa3ff', error: '#ff6b6b' };
+const STANDING_COLOR: Record<Standing, string> = { work: '#4cd97b', ask: '#ffcc33', queued: '#aab', done: '#8fa3ff', error: '#ff6b6b' };
 
 /**
  * The phone on your left wrist in VR: who is at work, vehicles and VR settings. Point the right controller
@@ -75,7 +75,7 @@ export class WristPhone {
     else this.vr(p);
 
     // Tab bar.
-    const tabs: { id: Page['tab']; label: string }[] = [{ id: 'agents', label: 'Activity' }, { id: 'ride', label: 'Ride' }, { id: 'vr', label: 'VR' }];
+    const tabs: { id: Page['tab']; label: string }[] = [{ id: 'agents', label: 'Agents' }, { id: 'ride', label: 'Ride' }, { id: 'vr', label: 'VR' }];
     tabs.forEach((t, i) => {
       const x = 12 + i * 153;
       const on = pg.tab === t.id;
@@ -105,7 +105,7 @@ export class WristPhone {
       p.rect(16, y, W - 104, ROW - 10, 14, 'rgba(255,255,255,0.07)');
       p.rect(30, y + 20, 14, 14, 7, STANDING_COLOR[x.standing]);
       p.text(x.project, 54, y + 27, 22, '#fff', 700, 'left', W - 170);
-      p.text(`${x.inside ? `${x.app} in ${x.inside}` : x.app} · ${x.step || STANDING[x.standing]}`, 34, y + 60, 19, '#aab', 400, 'left', W - 150);
+      p.text(`${x.inside ? `${x.app} in ${x.inside}` : x.app} · ${x.step || standsAs(x)}`, 34, y + 60, 19, '#aab', 400, 'left', W - 150);
     });
   }
 

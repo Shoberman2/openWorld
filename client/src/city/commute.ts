@@ -36,7 +36,7 @@ function closest(net: RoadNet, point: THREE.Vector3, mode: Mode): Snap[] {
   return result.sort((a, b) => a.distance - b.distance).slice(0, 4);
 }
 
-function networkRoute(net: RoadNet, from: THREE.Vector3, to: THREE.Vector3, mode: Mode, left: boolean) {
+function networkRoute(net: RoadNet, from: THREE.Vector3, to: THREE.Vector3, mode: Mode) {
   const starts = closest(net, from, mode), ends = closest(net, to, mode);
   if (!starts.length || !ends.length) return { points: [], sections: [] };
   const forward = (edge: NEdge) => mode === 'walk' || edge.lanesF > 0;
@@ -100,7 +100,7 @@ function networkRoute(net: RoadNet, from: THREE.Vector3, to: THREE.Vector3, mode
     }
   }
   const points: THREE.Vector3[] = [];
-  for (const section of best) for (const point of sectionPoints(section, mode, left)) {
+  for (const section of best) for (const point of sectionPoints(section, mode)) {
     if (!points.length || points.at(-1)!.distanceToSquared(point) > .08) points.push(point);
   }
   return { points, sections: best };
@@ -144,7 +144,7 @@ export function wayLength(way: Way) {
 }
 
 /** The middle of the lane a car keeps to along a way, between two distances from its start. */
-function lanePoints(way: Way, a: number, b: number, left: boolean) {
+function lanePoints(way: Way, a: number, b: number) {
   const points: THREE.Vector3[] = [], t = { x: 0, z: 0, y: 0, tx: 0, tz: 0 };
   let done = 0;
   for (const [i, step] of way.steps.entries()) {
@@ -152,7 +152,7 @@ function lanePoints(way: Way, a: number, b: number, left: boolean) {
     const lo = Math.max(s0, s0 + a - done), hi = Math.min(s1, s0 + b - done);
     done += s1 - s0;
     if (hi < lo) continue;
-    const offset = laneOffset(step.e, step.dir, curbLane(step.e, step.dir, left), left);
+    const offset = laneOffset(step.e, step.dir, curbLane(step.e, step.dir));
     const travel = (s: number) => (step.dir > 0 ? s : step.e.len - s);
     const via = step.e.cum.map(travel).filter((s) => s > lo && s < hi).sort((p, q) => p - q);
     for (const s of [lo, ...via, hi]) {
@@ -164,19 +164,19 @@ function lanePoints(way: Way, a: number, b: number, left: boolean) {
   return points;
 }
 
-/** Where the car stands at the curb at one end of its way (the nearside curb for the country), and where its driver stands beside it. */
-function curbside(step: Way['steps'][number], s: number, left: boolean) {
+/** Where the car stands at the curb at one end of its way (on its right), and where its driver stands beside it. */
+function curbside(step: Way['steps'][number], s: number) {
   const t = { x: 0, z: 0, y: 0, tx: 0, tz: 0 };
   along(step.e, step.dir > 0 ? s : step.e.len - s, t);
-  const park = curbOffset(step.e, step.dir, left, CAR_WIDTH, CURB_GAP), side = left ? -1 : 1;
+  const park = curbOffset(step.e, step.dir, CAR_WIDTH, CURB_GAP);
   const at = (d: number) => new THREE.Vector3(t.x - t.tz * step.dir * d, t.y, t.z + t.tx * step.dir * d);
-  return { car: at(park), door: at(park + side * (CAR_WIDTH * .5 + .55)) };
+  return { car: at(park), door: at(park + CAR_WIDTH * .5 + .55) };
 }
 
 /** A car's route from curb to curb: it pulls out into its lane over a few meters, and pulls in again at the end. */
-function curbToCurb(way: Way, left: boolean) {
-  const start = curbside(way.steps[0], way.from, left), end = curbside(way.steps.at(-1)!, way.to, left);
-  const points = [start.car, ...lanePoints(way, PULL, wayLength(way) - PULL, left), end.car];
+function curbToCurb(way: Way) {
+  const start = curbside(way.steps[0], way.from), end = curbside(way.steps.at(-1)!, way.to);
+  const points = [start.car, ...lanePoints(way, PULL, wayLength(way) - PULL), end.car];
   return { points, from: start.door, to: end.door };
 }
 
@@ -229,14 +229,14 @@ export function leadOut(way: Way, ahead: number): Way {
   return { steps, from: way.to, to: Math.min(steps.at(-1)!.e.len, to + left), through: true };
 }
 
-function sectionPoints({ edge, from, to }: Section, mode: Mode, left = false) {
+function sectionPoints({ edge, from, to }: Section, mode: Mode) {
   if (Math.abs(to - from) < .25) return [];
   const direction = from <= to ? 1 : -1;
   const t = { x: 0, z: 0, y: 0, tx: 0, tz: 0 };
   const via = edge.cum.filter((s) => s > Math.min(from, to) && s < Math.max(from, to));
-  // Walking stays along the sidewalk on roads. Cars keep to the nearside lane for the city, like the rest of the traffic.
+  // Walking stays along the sidewalk on roads. Cars keep to the lane by the curb, like the rest of the traffic.
   if (mode === 'drive') {
-    const offset = laneOffset(edge, direction, curbLane(edge, direction, left), left);
+    const offset = laneOffset(edge, direction, curbLane(edge, direction));
     return [from, ...(direction === 1 ? via : via.reverse()), to].map((s) => {
       along(edge, s, t);
       return new THREE.Vector3(t.x - t.tz * direction * offset, t.y, t.z + t.tx * direction * offset);
@@ -284,18 +284,18 @@ export function neighborhoodWalk(net: RoadNet, home: THREE.Vector3, seed: number
   return null;
 }
 
-export function commute(net: RoadNet | null, from: THREE.Vector3, to: THREE.Vector3, driveLeft: boolean, canWalkDirect: boolean): Leg[] {
+export function commute(net: RoadNet | null, from: THREE.Vector3, to: THREE.Vector3, canWalkDirect: boolean): Leg[] {
   if (from.distanceToSquared(to) < 1) return [];
   if (net && !canWalkDirect && from.distanceTo(to) >= 66) {
-    const way = wayOf(networkRoute(net, from, to, 'drive', driveLeft).sections);
+    const way = wayOf(networkRoute(net, from, to, 'drive').sections);
     if (way) {
       // The car waits at the curb and is left at the curb: they step off the sidewalk into it, and out onto the sidewalk again.
-      const drive = curbToCurb(way, driveLeft);
+      const drive = curbToCurb(way);
       // A long way between a door and the car goes along the sidewalks, like any other walk.
-      const onFoot = (a: THREE.Vector3, b: THREE.Vector3) => (a.distanceTo(b) > 16 ? [a, ...networkRoute(net, a, b, 'walk', driveLeft).points, b] : [a, b]);
+      const onFoot = (a: THREE.Vector3, b: THREE.Vector3) => (a.distanceTo(b) > 16 ? [a, ...networkRoute(net, a, b, 'walk').points, b] : [a, b]);
       return [{ mode: 'walk', points: onFoot(from, drive.from) }, { mode: 'drive', points: drive.points, way }, { mode: 'walk', points: onFoot(drive.to, to) }];
     }
   }
-  const foot = net && !canWalkDirect ? networkRoute(net, from, to, 'walk', driveLeft).points : [];
+  const foot = net && !canWalkDirect ? networkRoute(net, from, to, 'walk').points : [];
   return foot.length || canWalkDirect ? [{ mode: 'walk', points: [from, ...foot, to] }] : [];
 }

@@ -115,8 +115,11 @@ export class Bloom extends Pass {
     }
   }
 
+  /** Nobody looks: every frame makes them anew. */
+  rest() { for (const t of [...this.down, ...this.up]) t.dispose(); }
+
   dispose() {
-    for (const t of [...this.down, ...this.up]) t.dispose();
+    this.rest();
     for (const m of [this.pre, this.dn, this.upm]) m.dispose();
     this.quad.dispose();
   }

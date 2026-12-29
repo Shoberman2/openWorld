@@ -1,4 +1,4 @@
-// What the screen between the landing page and the city is saying, as plain rules (loading.ts draws it).
+// What the screen between the first page and the city is saying, as plain rules (loading.ts draws it).
 // A failure stays until the picture is really back or the page is loaded again: nothing that merely finishes hides it.
 
 /**

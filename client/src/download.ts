@@ -1,7 +1,8 @@
 // Keep the direct links on a published build even while the next version is being packaged.
 import { QUICK_START, REPO_URL, WINDOWS_RELEASE } from './demo.ts';
 
-export const RELEASE = '1.0.18';
+import { RELEASE } from '../../shared/release.ts';
+export { RELEASE };
 export const installer = (arch: 'arm64' | 'x64') =>
   `${REPO_URL}/releases/download/v${RELEASE}/OpenWorld-${RELEASE}-mac-${arch}.dmg`;
 export const windowsInstaller = `${REPO_URL}/releases/download/windows-v${WINDOWS_RELEASE}/OpenWorld-${WINDOWS_RELEASE}-windows-x64-setup.exe`;
@@ -25,7 +26,7 @@ export function showDownloads() {
     </div>
     <p><strong>Windows · ${WINDOWS_RELEASE}</strong> · Run the setup file. This build is unsigned, so Windows may warn about the publisher.</p>
     <p><strong>macOS 13 or later · ${RELEASE}</strong> · Check About This Mac for your chip. Open the DMG and drag OpenWorld into Applications. This build is not notarized by Apple.</p>
-    <p><strong>No Activity in ${RELEASE}</strong> · These installers and their source ZIPs are an older version. To see your sessions and go back to them, <a href="${QUICK_START}" target="_blank" rel="noopener">run the current source</a>.</p>
+    <p><strong>Your own projects</strong> · Open the desktop app to follow local sessions. On Linux, <a href="${QUICK_START}" target="_blank" rel="noopener">run the current source</a>.</p>
     <div class="ow-sources">
       <a href="${REPO_URL}/releases/latest" target="_blank" rel="noopener">GitHub releases</a>
       <a href="${sourceZip}">Mac ${RELEASE} source (ZIP)</a>

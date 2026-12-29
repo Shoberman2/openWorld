@@ -56,8 +56,8 @@ function fit(g: CanvasRenderingContext2D, s: string, maxW: number) {
   return `${s}…`;
 }
 
-const FONT = 'Inter, system-ui, sans-serif';
-const MONO = '"JetBrains Mono", ui-monospace, monospace';
+const FONT = 'Geist, system-ui, sans-serif';
+const MONO = '"Geist Mono", ui-monospace, monospace';
 
 // ---------- Floors ----------
 

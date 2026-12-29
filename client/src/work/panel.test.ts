@@ -1,127 +1,34 @@
-// Activity, the briefing, the pulse and the wrist phone when private projects are hidden from another window: what they
+// The operator's window, the briefing, the pulse and the wrist phone when private projects are hidden from another window: what they
 // showed is gone in the same breath, not at the next turn of a timer. Without a browser: enough of a page to hold text.
 import assert from 'node:assert/strict';
-import * as nodeModule from 'node:module';
-import { setImmediate as turn } from 'node:timers/promises';
 import test from 'node:test';
-import type { AgentInfo, Briefing, RepoPulse, SshcodeActivity, SshcodeRun } from '../../../shared/types.ts';
-import { allWork, workItems, type WorkItem } from './items.ts';
+import type { AgentInfo, Briefing, RepoPulse, LocalIdeActivity, LocalIdeRun } from '../../../shared/types.ts';
+import { El, live, named, page, settle, skip } from '../page-fixture.ts';
+import type { WorkItem } from './items.ts';
+import type { WorkHooks } from './panel.ts';
 import { SavedRuns } from './savedRuns.ts';
 
-const hooks = (nodeModule as unknown as { registerHooks?: (h: object) => void }).registerHooks;
-const skip = hooks ? false : 'this Node cannot stand in for the page';
 const SECRET = /hunter2|8a02819a/;
-
-class El extends EventTarget {
-  children: El[] = []; parent: El | null = null; own = ''; html = ''; dataset: Record<string, string> = {}; attrs = new Map<string, string>(); hidden = false; className = ''; tabIndex = 0; scrollTop = 0; value = ''; type = ''; disabled = false; open = false;
-  style = { setProperty() {}, cursor: '' };
-  classList = { add: (c: string) => { this.className += ` ${c}`; }, remove: (c: string) => { this.className = this.className.split(' ').filter((x) => x !== c).join(' '); }, contains: (c: string) => this.className.split(' ').includes(c), toggle() {} };
-  constructor(readonly tag: string) { super(); }
-  get textContent(): string { return this.own + this.html + this.children.map((c) => c.textContent).join(' '); }
-  set textContent(v: string) { this.children = []; this.html = ''; this.own = v; }
-  get innerHTML() { return this.html; }
-  set innerHTML(v: string) { this.children = []; this.own = ''; this.html = v; }
-  get childElementCount() { return this.children.length; }
-  get parentElement() { return this.parent; }
-  get isConnected(): boolean { return this === page.body || !!this.parent?.isConnected; }
-  append(...nodes: (El | string)[]) { for (const n of nodes) if (typeof n === 'string') this.own += n; else { n.remove(); n.parent = this; this.children.push(n); } }
-  appendChild(n: El) { this.append(n); return n; }
-  replaceChildren(...nodes: El[]) { for (const c of this.children) c.parent = null; this.children = []; this.own = this.html = ''; this.append(...nodes); }
-  remove() { if (this.parent) this.parent.children = this.parent.children.filter((c) => c !== this); this.parent = null; }
-  setAttribute(k: string, v: string) { this.attrs.set(k, v); }
-  getAttribute(k: string) { return this.attrs.get(k) ?? null; }
-  hasAttribute(k: string) { return this.attrs.has(k); }
-  removeAttribute(k: string) { this.attrs.delete(k); }
-  all(): El[] { return [this, ...this.children.flatMap((c) => c.all())]; }
-  contains(n: unknown) { return this.all().includes(n as El); }
-  // Only what is asked for here: a class, an id or a data attribute. (What is written as HTML is held as text.)
-  querySelectorAll(what: string) { const part = what.split(' ').at(-1)!, data = /^\[data-([\w-]+)\]$/.exec(part)?.[1]; return this.all().slice(1).filter((n) => (data ? data in n.dataset : part[0] === '.' ? n.classList.contains(part.slice(1)) : false)); }
-  querySelector(what: string): El | null { return this.querySelectorAll(what)[0] ?? (/^\.(panel-|close|bf-toast-line)|^button$|^\[data-close\]$/.test(what) ? this.slot(what) : null); }
-  private slots = new Map<string, El>();
-  private slot(what: string) { if (!this.slots.has(what)) { const n = new El('div'); this.slots.set(what, n); n.parent = this; this.children.push(n); } return this.slots.get(what)!; }
-  focus() { page.activeElement = this; }
-  blur() { page.activeElement = page.body; }
-  click() { this.dispatchEvent(new Event('click')); }
-}
-const ids = new Map<string, El>();
-const page = { body: new El('body'), activeElement: null as El | null, hidden: false, title: 'OpenWorld', createElement: (tag: string) => new El(tag), hasFocus: () => true,
-  getElementById(id: string) { if (!ids.has(id)) { const n = new El('div'); ids.set(id, n); page.body.append(n); } return ids.get(id)!; }, querySelectorAll: (what: string) => page.body.querySelectorAll(what), querySelector: (what: string) => page.body.querySelector(what), addEventListener() {} };
-const settle = async () => { for (let i = 0; i < 8; i++) await turn(); };
-
-const live = { on: [] as ((m: unknown) => void)[] };
-if (hooks) {
-  Object.assign(globalThis, { window: globalThis, document: page, HTMLElement: El, HTMLInputElement: class extends El {}, CSS: { escape: (x: string) => x }, matchMedia: () => ({ matches: false }), __live: live, __ask: {} });
-  Object.assign(globalThis, { location: { search: '', href: 'http://localhost/' }, addEventListener() {} });
-  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: () => null, setItem() {}, removeItem() {} } });
-  hooks({ resolve(name: string, at: object, next: (name: string, at: object) => unknown) {
-    const stub = /\.css$/.test(name) ? '' : /\/api\.ts$/.test(name) ? `export const track = () => {}; export const onLive = (f) => { globalThis.__live.on.push(f); }; export const onLiveOpen = () => {}; export const onLiveClose = () => {};
-      export const briefing = { get: () => globalThis.__ask.briefing(), seen: async () => {} }; export const pulse = { all: () => globalThis.__ask.pulse() }; export const api = {};`
-      : /\/(prefs)\.ts$/.test(name) ? 'export const prefs = { chatTheme: "light" }; export const onPrefs = () => {}; export const setPref = () => {};'
-      : /\/city\/signals\.ts$/.test(name) ? 'export const windowTexture = () => null;' : /\/city\/entrance\.ts$/.test(name) ? 'export const setEntranceLocks = () => {};' : /\/city\/worklight\.ts$/.test(name) ? 'export const officeLit = () => false;'
-      : /\/loading\.ts$/.test(name) ? 'export const loading = { afterwards() {} };' : /\/keymap\.ts$/.test(name) ? 'export const keymap = { label: () => "E" }, kbd = () => "E";' : /\/download\.ts$/.test(name) ? 'export const showDownloads = () => {};' : /\/demo\.ts$/.test(name) ? 'export const DEMO = false, REPO_URL = "";' : null;
-    return stub === null ? next(name, at) : { url: `data:text/javascript,${encodeURIComponent(stub)}`, format: 'module', shortCircuit: true };
-  } });
-}
+/** The operator's window with nothing going on. */
+const HOOKS: WorkHooks = { items: () => [], find: () => undefined, go() {}, pick() {}, keys: () => null, city: async () => null };
 const ask = () => (globalThis as unknown as { __ask: { briefing: () => Promise<Briefing>; pulse: () => Promise<RepoPulse[]> } }).__ask;
 
-test('Activity lets go of every session at once', { skip }, async (ctx) => {
+test('the operator lets go of what was said about sessions at once, and the setup and the folders stay', { skip }, async (ctx) => {
   ctx.mock.timers.enable({ apis: ['setInterval'] });
-  const { installWork } = await import('./panel.ts');
-  const ID = '8a02819a-4187-49d2-bd92-b18cdad839c7', copied: string[] = [];
-  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { clipboard: { writeText: async (x: string) => { copied.push(x); } } } });
-  const run: SshcodeRun = { id: 'r', residentId: 'who', projectId: 'p', title: '', provider: 'Codex desktop', sessionId: `codex:${ID}`, model: null, status: 'waiting', startedAt: '2026-12-22T10:00:00Z', finishedAt: null };
-  const old: AgentInfo = { id: 'n1', repo: 'hunter2-saved', name: 'Agent Nova', status: 'done', startedAt: '2026-12-22T07:00:00Z', endedAt: null, openAt: null, provider: 'claude', sessionId: ID.replace(/7$/, '8'), folder: 'workspaces/hunter2-saved-agents/n1' };
-  let feed: SshcodeActivity | null, hidden: boolean, reply: (list: AgentInfo[]) => void = () => {};
-  const saved = new SavedRuns(new Map(), { hidden: () => hidden, ask: () => new Promise((ok) => { reply = ok; }) });
-  const place = () => 'hunter2-shop';
-  const panel = installWork({ items: (b) => workItems(feed, saved.runs.values(), place, b), find: (by) => allWork(feed, saved.runs.values(), place).find((x: WorkItem) => (by.key ? x.key === by.key : x.id === by.id)), fresh: async () => ({ activity: feed, unsure: [] }), latest: () => run,
-    resident: () => null, look: () => ({ color: '#fff', kind: 'x' }), follow() {}, arrival() {}, enter() {}, home() {}, freshSaved: (still) => saved.read(still), settings() {}, keys: () => null });
-  const root = panel.el as unknown as El, press = (label: string) => { const b = root.all().find((n) => n.tag === 'button' && n.textContent === label); assert.ok(b, `${label} in ${root.textContent}`); b.click(); return b; };
-  const show = () => { hidden = false; feed = { projects: [{ id: 'p', name: 'hunter2-shop' }], active: [run], recent: [], inbox: [] }; saved.runs.set('n1', old); };
-  const hide = () => { hidden = true; feed = null; saved.forget(); panel.revoke(); };
-  const nothing = (said: string) => { assert.doesNotMatch(root.textContent, SECRET, said); assert.equal(root.all().filter((n) => 'back' in n.dataset || 'key' in n.dataset).length, 0, said); };
-
-  for (const [what, open] of Object.entries({ 'one session': () => panel.open({ agent: 'sshcode:who' }), 'a saved run': () => panel.open({ agent: 'openworld:n1' }), 'the list': () => panel.open(), 'one building': () => { saved.runs.set('n2', { ...old, id: 'n2', repo: 'hunter2-shop' }); panel.open({ building: 'hunter2-shop' }); } })) {
-    show();
-    open();
-    assert.match(root.textContent, SECRET, what);
-    assert.equal(root.children[0].children[1].children[0].textContent === 'Activity', what === 'the list', what);
-    // No timer has run, and none has to.
-    hide();
-    nothing(what);
-    assert.ok(panel.isOpen, 'it stays open');
-    assert.equal(root.children[0].children[1].children[0].textContent, 'Activity', what);
-    assert.equal(root.textContent.includes('closed or is hidden now'), /session|run/.test(what), what);
-    panel.close();
-  }
-  // Closed, its heading does not keep a name either.
-  show();
-  panel.open({ agent: 'sshcode:who' });
-  panel.close();
-  nothing('closed');
-  hide();
-  nothing('hidden while closed');
-  assert.ok(!panel.isOpen);
-
-  // The id of a saved run is copied when the answer to that click is the same run, and never otherwise.
-  const click = async (answer: AgentInfo[], meanwhile?: () => void) => { show(); panel.open({ agent: 'openworld:n1' }); copied.length = 0; press('Copy session ID'); meanwhile?.(); reply(answer); await settle(); return copied.join(); };
-  assert.equal(await click([old]), old.sessionId);
-  for (const other of [{ provider: 'codex' }, { repo: 'hunter2-other' }, { folder: null }, { sessionId: ID }] as Partial<AgentInfo>[]) { assert.equal(await click([{ ...old, ...other }]), '', JSON.stringify(other)); assert.match(root.textContent, /has changed/); }
-  assert.equal(await click([old], hide), '');
-  nothing('hidden during the click');
-  assert.equal(saved.runs.size, 0);
-  assert.equal(await click([{ ...old, id: 'n9' }], () => press('Back')), '');
-  assert.deepEqual([...saved.runs.keys()], ['n1'], 'an answer for a page that was left is not taken in');
-  // The project list and the setup have their own rules: they are not closed.
-  show();
-  panel.open();
-  press('Projects');
-  hide();
+  const { installWork } = await import('./panel.ts'), panel = installWork(HOOKS), root = panel.el as unknown as El, heading = () => root.all().find((n) => n.tag === 'h2')!.textContent;
+  ctx.after(() => root.remove());
+  assert.deepEqual([panel.isOpen, panel.at], [false, '']);
+  panel.show('projects');
+  assert.deepEqual([panel.at, heading()], ['projects', 'Projects']);
+  panel.revoke();
   assert.match(root.textContent, /A project folder gets a building/);
-  root.remove();
+  // There is nothing to go back to when no setup is going on.
+  assert.equal(root.all().find((n) => named(n, 'Back'))!.hidden, true);
+  panel.close();
+  assert.deepEqual([panel.isOpen, root.textContent.includes('A project folder')], [false, false]);
 });
 
-test('Finish project is a label in the list and on the door: work goes on under it, and the keyboard stays where it was', { skip }, async (ctx) => {
+test('Finish project is a label on the folder and on the door: work goes on under it, and the keyboard stays where it was', { skip }, async (ctx) => {
   ctx.mock.timers.enable({ apis: ['setInterval'] });
   const { projects } = await import('./projects.ts'), { installWork } = await import('./panel.ts');
   const asked: string[] = [];
@@ -135,13 +42,8 @@ test('Finish project is a label in the list and on the door: work goes on under 
   Object.assign(projects as unknown as { sure: boolean }, { sure: true });
   projects.hidden = false;
   projects.list = [{ id: 'general', name: 'General', dir: null }, ...['a', 'b'].map((id) => ({ id, name: `hunter2-${id}`, dir: `/home/sam/hunter2-${id}` }))];
-  const run: SshcodeRun = { id: 'r', residentId: 'who', projectId: 'p', title: '', provider: 'Codex', sessionId: 'codex:8a02819a-4187-49d2-bd92-b18cdad839c7', model: null, status: 'running', startedAt: '2026-12-22T10:00:00Z', finishedAt: null };
-  const feed: SshcodeActivity = { projects: [{ id: 'p', name: 'hunter2-a' }], active: [run], recent: [], inbox: [] }, place = () => 'hunter2-a';
-  const panel = installWork({ items: (b) => workItems(feed, [], place, b), find: (by) => allWork(feed, [], place).find((x) => (by.key ? x.key === by.key : x.id === by.id)), fresh: async () => ({ activity: feed, unsure: [] }), latest: () => run,
-    resident: () => null, look: () => ({ color: '#fff', kind: 'x' }), follow() {}, arrival() {}, enter() {}, home() {}, freshSaved: async () => true, settings() {}, keys: () => null });
-  const root = panel.el as unknown as El, buttons = (label: string) => root.all().filter((n) => n.tag === 'button' && n.textContent === label);
-  panel.open();
-  buttons('Projects')[0].click();
+  const panel = installWork(HOOKS), root = panel.el as unknown as El, buttons = (label: string) => root.all().filter((n) => n.tag === 'button' && n.textContent === label);
+  panel.show('projects');
   assert.deepEqual([buttons('Finish project').length, buttons('Reopen project').length, buttons('Remove').length], [2, 0, 2]);
   assert.match(root.textContent, /Finished is a label in OpenWorld\. Sessions in the project go on/);
   const second = buttons('Finish project')[1];
@@ -155,21 +57,25 @@ test('Finish project is a label in the list and on the door: work goes on under 
   assert.match(root.textContent, /Finished · /);
   buttons('Finish project')[0].click();
   await settle();
-  // Its session is still at work, on the list, with the way back to it.
-  panel.open({ building: 'hunter2-a' });
-  assert.match(root.textContent, /Working/);
-  assert.ok(root.textContent.includes('8a02819a-4187-49d2-bd92-b18cdad839c7'));
-  // And its door is open and says so. Only an empty one says that the project is finished.
+  // Its door is open and says so while somebody is at work there. Only an empty one says that the project is finished.
   const made = page.createElement, g = new Proxy({}, { get: () => () => ({ addColorStop() {}, data: [] }), set: () => true });
   page.createElement = (tag: string) => Object.assign(made(tag), tag === 'canvas' ? { getContext: () => g, width: 0, height: 0 } : {});
   const { Offices, officeRepo } = await import('./offices.ts');
   let working = 1;
   const site = { repo: officeRepo(projects.list[1]) }, home = { repo: officeRepo(projects.list[0]) }, sites = new Map([[site.repo.name, site], [home.repo.name, home]]);
   const offices = new Offices({ scene: { add() {} }, sites: () => sites, night: () => 0, work: (s: unknown) => (s === site ? working : 0) } as never), door = site as never;
+  // The headquarters is the tallest there is, and never locked.
+  assert.deepEqual([home.repo.tier, offices.isHeadquarters(home as never), offices.locked(home as never), offices.doorWords(home as never)], ['landmark', true, false, 'Open · the operator is in']);
   assert.ok(offices.finished(door));
   assert.deepEqual([offices.locked(door), offices.doorWords(door)], [false, 'Open · 1 agent working']);
   working = 0;
   assert.deepEqual([offices.locked(door), offices.doorWords(door)], [true, 'Finished']);
+  // Somebody in it who is only in line has the door open, and is not said to be working.
+  let queued = 1;
+  const line = new Offices({ scene: { add() {} }, sites: () => sites, night: () => 0, work: () => working, queued: () => queued } as never);
+  working = 1; assert.deepEqual([line.locked(door), line.doorWords(door)], [false, 'Open · 1 queued']);
+  working = 3; assert.equal(line.doorWords(door), 'Open · 2 agents working');
+  queued = 0; assert.equal(line.doorWords(door), 'Open · 3 agents working');
   page.createElement = made;
   root.remove();
 });
@@ -323,11 +229,11 @@ test('the briefing on show follows its agents: one at work leaves it, one that a
   Object.assign(projects as unknown as { sure: boolean }, { sure: true });
   projects.hidden = false;
   const saved = (n: number, waits = true): AgentInfo => ({ id: `run${n}`, repo: 'Shop', name: 'Agent Nova', status: waits ? 'needs_input' : 'stopped', startedAt: `2026-12-22T07:00:0${n}Z`, endedAt: null, openAt: waits ? '2026-12-22T10:00:00.000Z' : null, provider: 'codex', sessionId: `session-${n}`, folder: null });
-  const run = (n: number, over: object = {}): SshcodeRun => ({ id: `r${n}`, residentId: `w${n}`, projectId: 'p', title: '', provider: 'Codex', sessionId: `codex:session-${n}`, model: null, status: 'completed', startedAt: '2026-12-22T07:00:00Z', finishedAt: '2026-12-22T07:10:00Z', ...over });
+  const run = (n: number, over: object = {}): LocalIdeRun => ({ id: `r${n}`, residentId: `w${n}`, projectId: 'p', title: '', provider: 'Codex', sessionId: `codex:session-${n}`, model: null, status: 'completed', startedAt: '2026-12-22T07:00:00Z', finishedAt: '2026-12-22T07:10:00Z', ...over });
   // What the server would say, and what main.ts does with it.
   let server = [saved(7), saved(5)], asked = 0, reads = 0;
   const said = (): Briefing => ({ since: '2026-12-22T10:00:00Z', headline: 'As the server says.', finished: [], needsInput: server.filter((a) => a.status === 'needs_input'), failingCi: [], newPrs: [] });
-  const feed: SshcodeActivity = { projects: [{ id: 'p', name: 'Shop' }], active: [], recent: [run(5), run(7)], inbox: [] };
+  const feed: LocalIdeActivity = { projects: [{ id: 'p', name: 'Shop' }], active: [], recent: [run(5), run(7)], inbox: [] };
   // An answer is what the server had when it was asked, however late it comes. `slow`: they wait here until they are let go.
   let slow: (() => void)[] | null = null;
   const answer = <T>(now: T) => (slow ? new Promise<T>((ok) => { slow!.push(() => ok(now)); }) : Promise.resolve(now));
@@ -364,7 +270,7 @@ test('the briefing on show follows its agents: one at work leaves it, one that a
   await news();
   assert.deepEqual([buttons(), waiting(currentBriefing()!), currentBriefing()?.headline, reads, asked], ['run7,run5', 2, '2 agents have questions.', 2, before]);
   assert.match(toasts.textContent, /2 agents have questions/);
-  assert.deepEqual([city.itemsIn().map((x) => x.standing), city.pick('openworld:run5')?.id], [['ask', 'ask'], 'sshcode:w5']);
+  assert.deepEqual([city.itemsIn().map((x) => x.standing), city.pick('openworld:run5')?.id], [['ask', 'ask'], 'localide:w5']);
   // Both at work: nothing is left to read, and the note goes.
   await at(5);
   await at(7);

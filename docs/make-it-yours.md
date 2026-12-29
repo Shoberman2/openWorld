@@ -1,6 +1,6 @@
 # Make It Yours
 
-OpenWorld is MIT licensed and built to be changed. This page is the short way in: run it without spending anything, poke at the running city, then add a city or draw it in a look of your own. For setup and pull request rules, see [CONTRIBUTING.md](../CONTRIBUTING.md).
+OpenWorld is MIT licensed and built to be changed. This page is the short way in: run it without spending anything, poke at the running city, then add a place to start from or draw the city in a look of your own. For setup and pull request rules, see [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 ## Run It With Scripted Agents
 
@@ -40,30 +40,25 @@ Nothing here is a stable API. It is there so you can find out how a part behaves
 
 ## Draw A Character
 
-Every agent is a small character built in code, in `client/src/city/bot.ts`: one smooth body with a face drawn on it, the mark of the company whose model it runs on the belly and the back, and an antenna light that says what the work is doing. Each company's models share one character. `botAccent(provider, model)` picks the family's map color, `botFamily(color)` names the family (`claude`, `openai`, `gemini`, `grok`, `local`, `other`), and the `SUIT` table gives each family its body, limbs, hands, feet and eyes. The marks and their tile colors live in `client/src/city/brand.ts` (`BRANDS`), which also draws the small app icons on tags and in Activity.
+Every AI is a character of its own, built in code. What each one is made of is in `client/src/city/cast.ts`: one shape for each joint (body, head, arms, legs, hands and feet, and what swings on the head), with its colors on its corners. `client/src/city/face.ts` draws the faces, and `client/src/city/bot.ts` has the joints and the manners, which are the same for all of them. `botAccent(provider, model)` picks the family's map color and `botFamily(color)` names the family (`claude`, `openai`, `gemini`, `grok`, `local`, `other`). The marks and their tile colors live in `client/src/city/brand.ts` (`BRANDS`), which draws the small app icons on tags and bubbles.
 
-To add a family, give it a color in `botAccent`, a row in `SUIT` and an entry in `BRANDS`. A company's mark may be used for one thing only: to say whose model an agent runs on. Use the company's own drawing unchanged, in its own colors, and say where it came from in the pull request.
+To add a family, give it a color in `botAccent`, a maker in `cast.ts` and an entry in `BRANDS`. Make its outline its own: people tell the characters apart from far away, and `cast.test.ts` checks that no two are alike, that nobody is too wide for a car seat and that a city full of them stays light. A company's mark may be used for one thing only: to say whose model an agent runs on. Use the company's own drawing unchanged, in its own colors, and say where it came from in the pull request.
 
-## Add A City
+## Add A Place To Start In
 
-A starting city is one entry in `client/src/landing/cities.ts`:
+OpenWorld is New York City. The places under **Where to** are entries of `CITY_PLACES` in `shared/nyc.ts`:
 
 ```ts
-{
-  id: 'tokyo', name: 'Tokyo', zoom: 16,
-  line: 'Shibuya from the real map, starting at the scramble crossing under its big screens.',
-  place: { name: 'Shibuya Crossing', label: 'Shibuya Crossing, Tokyo, Japan', lat: 35.6595, lon: 139.7005, countryCode: 'jp', kind: 'square' },
-},
+{ id: 'astoria', short: 'Queens, under the elevated train', place: place('Astoria', 'Queens', 40.7668, -73.9216) },
 ```
 
-1. Add your entry to `CITY_CHOICES` and its `id` to the `CityChoice` type above it.
-2. That is all the code. The title screen draws the card's map from `place` and `zoom`, and the world streams in around that spot from map tiles, so anywhere on Earth works.
-3. Pick a spot with tall buildings close together. The map opens on the whole downtown, and your projects move into real buildings near the start, the biggest into the tallest towers.
-4. The cards sit four across (`.lp-cities` in `client/src/landing/landing.css`). With a fifth, change the grid there and the count in the heading in `client/src/landing/index.ts`.
+1. Add your entry: a name of its own, what it is known for in a few words, the borough, and a spot on a street or a square there.
+2. That is all the code. The start screen, the menu under the name of the place and the map (**M**) have it, and the city streams in around that spot from map tiles. `shared/nyc.test.ts` checks that it is inside the city limits and that no two are alike.
+3. Pick a spot with buildings close together. The map opens on the streets around it, and your projects move into real buildings near the start, the ones that matter most into the tallest.
 
-Places within about 30 km of a city's start count as that city, so two entries should be farther apart than that.
+The city limits are in the same file (`CITY_LIMITS`), and `inNewYork` is the one function that decides what lies inside them, for the page and the server.
 
-Want it to feel like the real place? Hand-built landmarks live in `client/src/earth/landmarks/` (the Shibuya scramble and its screens are in `apac-models.ts` and `apac-street.ts`), and the taxis of a region are tinted in `client/src/earth/apac-traffic.ts`.
+Want a place to look more like itself? Landmarks live in `client/src/earth/landmarks/`. Most famous buildings need nothing there: they stand as the city measured them, and only their name is given, by building number, in `NAMED` (`catalog.ts`). One that needs more has an entry in `LANDMARKS` (`catalog.ts`, `nyc-catalog.ts`): where it stands, how it is turned, how high it is and which buildings of the map it takes the place of. Its shape is in `exact-models.ts` (the survey's own walls and roofs from `measured.json`, with what a survey from the air cannot see put on by hand), `exact-towers.ts` (newer than the survey), `exact-places.ts`, `exact-parks.ts`, or `bridges.ts` (the great bridges; where they run and how high is in `build/nyc-bridges.ts`, for their roads too). `measured.test.ts` keeps every place, turn and height as measured: a new landmark needs its measurement there first.
 
 ## Draw A New Look
 
@@ -77,13 +72,13 @@ To add one:
 
 Tune it live before you write anything down: the uniforms are on `__ow.engine.pixel.uniforms`, so `uBlur`, `uVibe`, `uCel` and `uInk` can be changed from the console while the city runs. The toy look's blur follows the map camera through `focus()` in the same file.
 
-## Change Activity
+## Change What Lies Over The City
 
-The Activity window is plain TypeScript and CSS, no framework: `client/src/work/panel.ts` and `work.css`. Its colors are tokens at the top of `work.css`, with the dark set right under them. What may be said about a session, and which links lead back to one, is in `shared/work.ts`. Keep both lists closed: a new app gets a link only when it is known to open exactly that session.
+The talk with the operator and the line at the foot of the window (`client/src/work/`) and the floors of a building (`client/src/floors/`) are plain TypeScript and CSS, no framework. They share one look: the colors, light and dark, are tokens in `client/src/design/studio.css`, and the rows, buttons and dots are there as well. What may be said about a session, and which links lead back to one, is in `shared/work.ts`. Keep both lists closed: a new app gets a link only when it is known to open exactly that session.
 
 ## Good First Changes
 
-- A new starting city, with a landmark or two.
+- A new place to start from, with a landmark or two.
 - A look of your own: night neon, blueprint, paper cutout.
 - A new store interior in `client/src/rooms/stores.ts`.
 - A provider adapter in `server/providers/`.

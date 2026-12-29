@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import type { Briefing } from '../../shared/types.ts';
 import type { WorkItem } from './work/items.ts';
+import { inTheDark } from './glow.ts';
 import { drawBriefingMonitor } from './ui/briefing.ts';
 import type { EarthApi } from './earth/index.ts';
 import type { BuildingHit, Chunk } from './earth/chunks.ts';
@@ -615,8 +616,7 @@ export function buildHomeInterior(o: HomeOpts): GenericInterior & { refreshView(
     // Stars are point sprites sized for the screen: in a 512px cube face they'd come out as big squares.
     const starsOn = stars.visible;
     dome.position.copy(viewPos); stars.visible = false;
-    o.city.updateMatrixWorld();
-    cubeCam.update(o.renderer, o.city);
+    inTheDark(o.city, () => { o.city.updateMatrixWorld(); cubeCam.update(o.renderer, o.city); });
     dome.position.copy(pd); stars.position.copy(ps); stars.visible = starsOn;
     (cube.texture as THREE.Texture & { needsPMREMUpdate?: boolean }).needsPMREMUpdate = true;
     viewTimer = 0;

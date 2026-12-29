@@ -135,11 +135,19 @@ export class Colliders {
   /** Fraction (0..1) along from→to before hitting a box (for the camera). */
   rayFraction(from: THREE.Vector3, to: THREE.Vector3): number {
     const steps = THREE.MathUtils.clamp(Math.ceil(from.distanceTo(to) / 5), 8, 160);
-    const p = new THREE.Vector3();
+    const p = new THREE.Vector3(), c = this.cell;
+    // A box is in the list of every cell it covers, so one that has the point in it (or a hand's width away) is in the few cells right there.
+    let x0 = NaN, x1 = NaN, z0 = NaN, z1 = NaN, here: Box[][] = [];
     for (let i = 1; i <= steps; i++) {
       const f = i / steps;
       p.lerpVectors(from, to, f);
-      for (const b of this.near(p.x, p.z)) {
+      const l = Math.floor((p.x - 0.25) / c), r = Math.floor((p.x + 0.25) / c), n = Math.floor((p.z - 0.25) / c), s = Math.floor((p.z + 0.25) / c);
+      if (!(r - l < 2 && s - n < 2)) continue; // (nowhere)
+      if (l !== x0 || r !== x1 || n !== z0 || s !== z1) {
+        x0 = l; x1 = r; z0 = n; z1 = s; here = [];
+        for (let x = l; x <= r; x++) for (let z = n; z <= s; z++) { const list = this.cells.get(`${x},${z}`); if (list) here.push(list); }
+      }
+      for (const list of here) for (const b of list) {
         if (p.y < b.maxY && p.x > b.minX - 0.25 && p.x < b.maxX + 0.25 && p.z > b.minZ - 0.25 && p.z < b.maxZ + 0.25
           && (b.minY === undefined || p.y > b.minY) && (!b.poly || inPoly(b.poly, p.x, p.z))) {
           return Math.max(0.08, (i - 1) / steps);

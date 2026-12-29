@@ -45,6 +45,18 @@ test('your projects', { skip: hooks ? false : 'this Node cannot stand in for the
     return { p, page, clean };
   };
 
+  await ctx.test('told by another part of the page that they are hidden, they go at once, and the list is asked for', async () => {
+    const { p, clean } = await start();
+    let told = 0;
+    p.on(() => { told++; });
+    p.hiddenElsewhere();
+    clean();
+    assert.deepEqual([p.hidden, p.unsure, told], [true, false, 1]);
+    // It has the last word: they were shown again since, say.
+    await next(READ).answer(places());
+    assert.deepEqual([p.hidden, p.list.length], [false, 2]);
+  });
+
   await ctx.test('what was found and said goes when they are hidden, and is not back by itself', async () => {
     const { p, page, clean } = await start();
     void page.find();
@@ -180,6 +192,24 @@ test('your projects', { skip: hooks ? false : 'this Node cannot stand in for the
       await wait(1000);
     }
     assert.deepEqual([lists, p.turn, p.hidden, p.unsure], [[2, 2], turn, false, false]);
+  });
+
+  await ctx.test('cut off for a moment only, nothing is taken away: the server says how it stands with the new connection', async () => {
+    const { p } = await start(), turn = p.turn, shown: boolean[] = [];
+    p.on(() => { shown.push(p.hidden); });
+    live.close();
+    await wait(50);
+    live.open();
+    say(false);
+    // The answer to what is asked besides takes its time on a busy computer.
+    await wait(5000);
+    await next(READ).answer(places());
+    assert.deepEqual([p.turn, p.hidden, p.unsure, p.list.length, shown.includes(true)], [turn, false, false, 2, false]);
+    // And when they were hidden meanwhile, they go with that same word.
+    live.close();
+    live.open();
+    say(true);
+    assert.deepEqual([p.hidden, p.unsure, p.list.length], [true, false, 1]);
   });
 
   await ctx.test('cut off, nothing private stays until the server says it may', async () => {

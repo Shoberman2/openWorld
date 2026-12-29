@@ -114,7 +114,7 @@ async function readCli(
 ): Promise<Usage> {
   // Even prompt-free CLI sessions can write bookkeeping. Keep their login read-only.
   if (process.platform !== 'darwin') return unavailable();
-  // SSHCode can set TMPDIR inside the protected home.
+  // Local IDE can set TMPDIR inside the protected home.
   const scratch = await mkdtemp(join('/private/tmp', 'openworld-usage-'));
   try {
     const env = await setup(scratch);

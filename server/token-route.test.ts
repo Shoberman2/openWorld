@@ -34,7 +34,7 @@ globalThis.fetch = async (url, init) => {
   return new URL(url).pathname === '/user' ? Response.json({ login: 'sam', name: 'Sam', avatar_url: null }) : new Response('', { status: 404 });
 };`);
   const [port, httpsPort] = [await freePort(), await freePort()];
-  const env: NodeJS.ProcessEnv = { PATH: bin, HOME: root, USERPROFILE: root, OPENWORLD_HOME: home, OPENWORLD_LOCAL_SESSIONS: '0', OPENWORLD_SSHCODE_DB: join(root, 'none.sqlite'), OPENWORLD_GITHUB_CLIENT_ID: 'played', OPENWORLD_HTTPS: '1', PORT: String(port), HTTPS_PORT: String(httpsPort) };
+  const env: NodeJS.ProcessEnv = { PATH: bin, HOME: root, USERPROFILE: root, OPENWORLD_HOME: home, OPENWORLD_LOCAL_SESSIONS: '0', OPENWORLD_LOCALIDE_DB: join(root, 'none.sqlite'), OPENWORLD_GITHUB_CLIENT_ID: 'played', OPENWORLD_HTTPS: '1', PORT: String(port), HTTPS_PORT: String(httpsPort) };
   proc = spawn(process.execPath, ['--import', 'tsx', '--import', pathToFileURL(join(root, 'github.mjs')).href, join(ROOT, 'server', 'index.ts')], { cwd: ROOT, env, stdio: 'ignore' });
   for (let i = 0; !(await fetch(`http://127.0.0.1:${port}/api/me`).then((r) => r.ok, () => false)); i++) { assert.ok(proc.exitCode === null && i < 300, 'the server did not start'); await wait(100); }
 
@@ -68,6 +68,15 @@ globalThis.fetch = async (url, init) => {
   ]) {
     const { status, error } = await headset(method, path, method === 'DELETE' ? undefined : {});
     assert.deepEqual([path, status, /on the computer running OpenWorld/.test(error ?? '')], [path, 403, true]);
+  }
+  // And so is what looks into your work, or acts on it: the operator, Operations, your sessions and folders.
+  for (const [method, path] of [
+    ['GET', '/api/bot'], ['POST', '/api/bot'], ['POST', '/api/bot/answer'], ['POST', '/api/bot/press'], ['POST', '/api/bot/stop'], ['DELETE', '/api/bot'],
+    ['GET', '/api/studio'], ['POST', '/api/studio/open'], ['POST', '/api/work/show'], ['POST', '/api/work/again'], ['POST', '/api/work/copy'],
+    ['GET', '/api/connections'], ['GET', '/api/local/folders'], ['DELETE', '/api/local/projects/one'], ['PATCH', '/api/local/projects/one'],
+  ]) {
+    const { status, error } = await headset(method, path, method === 'GET' || method === 'DELETE' ? undefined : {});
+    assert.deepEqual([method, path, status, /on the computer (that runs|running) OpenWorld/.test(error ?? '')], [method, path, 403, true]);
   }
   assert.deepEqual(config(), saved);
 

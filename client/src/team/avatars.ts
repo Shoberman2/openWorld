@@ -24,7 +24,7 @@ const STATES = new Set<string>(['idle', 'walk', 'run', 'jump', 'fall', 'fly', 'l
 const RIDES = new Set<string>(['skate', 'bike', 'jeep', 'plane', 'kayak', 'boat', 'shuttle']);
 
 export interface AvatarDeps {
-  earth: EarthApi | null;
+  earth: EarthApi;
   labels: Labels;
   /** Where the player is, in the scene being drawn. */
   me: () => THREE.Vector3;
@@ -262,7 +262,7 @@ export class Avatars {
       let ok = false;
       if (scene && p.in === 'hq') {
         if (!outdoors && deps.sameInterior(m)) { this.v.set(fin(p.x), fin(p.y), fin(p.z)); ok = true; }
-      } else if (scene && !p.in && outdoors && deps.earth && p.lat != null && p.lon != null) {
+      } else if (scene && !p.in && outdoors && p.lat != null && p.lon != null) {
         const L = deps.earth.frame.toLocal(p.lat, p.lon);
         let y = fin(p.alt) - deps.earth.e0;
         // On the ground, stand on this world's ground (the two terrains can differ by a few centimeters).
@@ -341,7 +341,7 @@ export class Avatars {
   // ---- "come here" markers: a tall beam and a ring on the ground where a teammate called from ----
   private updateBeacons(now: number, scene: THREE.Scene | null) {
     const earth = this.deps.earth;
-    const pings = earth ? this.store.livePings() : [];
+    const pings = this.store.livePings();
     for (const [key, b] of [...this.beacons]) {
       if (pings.includes(b.ping) && scene) continue;
       b.group.removeFromParent();
@@ -349,7 +349,7 @@ export class Avatars {
       this.deps.labels.remove(`tm-ping:${key}`);
       this.beacons.delete(key);
     }
-    if (!scene || !earth) return;
+    if (!scene) return;
     for (const p of pings) {
       const key = `${p.from}:${p.ts}`;
       let b = this.beacons.get(key);

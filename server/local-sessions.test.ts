@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -7,14 +8,16 @@ import test from 'node:test';
 
 const id = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
 const lines = (...rows: unknown[]) => rows.map((r) => JSON.stringify(r)).join('\n') + '\n';
+/** One by one: the home folder is only looked up in the environment as long as this is the object Node made. */
+const restore = (before: NodeJS.ProcessEnv) => { for (const key of Object.keys(process.env)) if (!(key in before)) delete process.env[key]; Object.assign(process.env, before); };
 
 test('sessions of other AI apps are found, read and left alone', { skip: process.platform === 'win32' }, async (ctx) => {
   const sqlite = await import('node:sqlite').catch(() => null);
   if (!sqlite) return ctx.skip('this Node has no SQLite');
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'openworld-sessions-'))), before = { ...process.env };
-  ctx.after(() => { process.env = before; rmSync(root, { recursive: true, force: true }); });
+  ctx.after(() => { restore(before); rmSync(root, { recursive: true, force: true }); });
   const at = (...p: string[]) => join(root, ...p), dir = (...p: string[]) => (mkdirSync(at(...p), { recursive: true }), at(...p));
-  Object.assign(process.env, { OPENWORLD_HOME: dir('ow'), OPENWORLD_SSHCODE_DB: join(dir('ssh', 'userdata'), 'state.sqlite'), CLAUDE_CONFIG_DIR: dir('claude'), CODEX_HOME: dir('codex'), GROK_HOME: dir('grok'), PATH: `${dir('bin')}${delimiter}${before.PATH}` });
+  Object.assign(process.env, { HOME: root, OPENWORLD_HOME: dir('ow'), OPENWORLD_LOCALIDE_DB: join(dir('ssh', 'userdata'), 'state.sqlite'), OPENWORLD_TERMINALS: '0', CLAUDE_CONFIG_DIR: dir('claude'), CODEX_HOME: dir('codex'), GROK_HOME: dir('grok'), PATH: `${dir('bin')}${delimiter}${before.PATH}` });
 
   dir('work', 'shop', '.git'); dir('work', 'shop', 'web'); dir('work', 'shop-fix');
   writeFileSync(at('work', 'shop-fix', '.git'), `gitdir: ${at('work', 'shop')}/.git/worktrees/shop-fix\n`);
@@ -35,7 +38,7 @@ test('sessions of other AI apps are found, read and left alone', { skip: process
   chat(3, at('work', 'shop'), 'sdk-ts');
   const old = chat(4, at('work', 'shop'), 'cli'); utimesSync(old, new Date(0), new Date(0));
   const open = [{ sessionId: id(1), cwd: at('work', 'shop', 'web'), name: 'Fix  the cart', kind: 'interactive', status: 'busy', startedAt: 1 }, { sessionId: id(2), cwd: at('work', 'shop-fix'), name: 'Look', kind: 'interactive', status: 'idle', startedAt: 1 },
-    { sessionId: id(3), cwd: at('work', 'shop'), name: 'run by SSHCode', kind: 'interactive', status: 'busy', startedAt: 1 }, { sessionId: id(4), cwd: at('work', 'shop'), name: 'left behind', kind: 'background', state: 'blocked', startedAt: 1 },
+    { sessionId: id(3), cwd: at('work', 'shop'), name: 'run by Local IDE', kind: 'interactive', status: 'busy', startedAt: 1 }, { sessionId: id(4), cwd: at('work', 'shop'), name: 'left behind', kind: 'background', state: 'blocked', startedAt: 1 },
     { sessionId: '../../secret', cwd: at('work', 'shop'), name: 'bad id', kind: 'interactive', status: 'busy', startedAt: 1 }];
   writeFileSync(at('bin', 'claude'), `#!/bin/sh\n[ "$*" = "agents --json" ] && cat <<'JSON'\n${JSON.stringify(open)}\nJSON\n`); chmodSync(at('bin', 'claude'), 0o755);
 
@@ -44,14 +47,14 @@ test('sessions of other AI apps are found, read and left alone', { skip: process
   codex.exec('CREATE TABLE threads (id TEXT, cwd TEXT, title TEXT, name TEXT, originator TEXT, model TEXT, source TEXT, archived INT, created_at_ms INT, updated_at_ms INT, rollout_path TEXT)');
   const say = (role: string, text: string, kind: string) => ({ type: 'response_item', payload: { type: 'message', role, content: [{ type: 'input_text', text }], internal_chat_message_metadata_passthrough: { content_item_kinds: [kind] } } });
   const turn = (type: string) => ({ type: 'event_msg', payload: { type } });
-  writeFileSync(at('codex', 'working.jsonl'), lines(turn('task_started'), turn('task_complete'), say('user', 'house rules', 'agents_md.instructions'), say('user', 'Add dark mode', 'user.text'), say('user', 'tick', 'user.heartbeat'), turn('task_started'), say('assistant', 'On it.', 'output')));
-  writeFileSync(at('codex', 'done.jsonl'), lines(turn('task_started'), turn('task_complete')));
+  dir('codex', 'sessions'); writeFileSync(at('codex', 'sessions', 'working.jsonl'), lines(turn('task_started'), turn('task_complete'), say('user', 'house rules', 'agents_md.instructions'), say('user', 'Add dark mode', 'user.text'), say('user', 'tick', 'user.heartbeat'), turn('task_started'), say('assistant', 'On it.', 'output')));
+  writeFileSync(at('codex', 'sessions', 'done.jsonl'), lines(turn('task_started'), turn('task_complete')));
   const add = codex.prepare('INSERT INTO threads VALUES (?, ?, ?, NULL, ?, NULL, ?, 0, ?, ?, ?)');
-  add.run(id(5), at('work', 'shop'), 'Add dark mode', 'Codex Desktop', 'vscode', now, now, at('codex', 'working.jsonl'));
-  add.run(id(6), at('work', 'shop'), 'Rename it', 'codex-tui', 'cli', now, now, at('codex', 'done.jsonl'));
-  add.run(id(7), at('work', 'shop'), 'run by SSHCode', 'SSHCode', 'vscode', now, now, at('codex', 'done.jsonl'));
-  add.run(id(8), at('work', 'shop'), 'a helper', 'codex-tui', '{"subagent":{}}', now, now, at('codex', 'done.jsonl'));
-  add.run(id(9), at('work', 'shop'), 'last month', 'codex-tui', 'cli', 0, 0, at('codex', 'done.jsonl'));
+  add.run(id(5), at('work', 'shop'), 'Add dark mode', 'Codex Desktop', 'vscode', now, now, at('codex', 'sessions', 'working.jsonl'));
+  add.run(id(6), at('work', 'shop'), 'Rename it', 'codex-tui', 'cli', now, now, at('codex', 'sessions', 'done.jsonl'));
+  add.run(id(7), at('work', 'shop'), 'run by Local IDE', 'Local IDE', 'vscode', now, now, at('codex', 'sessions', 'done.jsonl'));
+  add.run(id(8), at('work', 'shop'), 'a helper', 'codex-tui', '{"subagent":{}}', now, now, at('codex', 'sessions', 'done.jsonl'));
+  add.run(id(9), at('work', 'shop'), 'last month', 'codex-tui', 'cli', 0, 0, at('codex', 'sessions', 'done.jsonl'));
   codex.close();
 
   // Grok Build: a folder for each.
@@ -63,8 +66,8 @@ test('sessions of other AI apps are found, read and left alone', { skip: process
   };
   grok('grok-session-1', at('work', 'shop')); grok('grok-session-2', at('ssh', 'userdata', 'search'));
 
-  // SSHCode knows this one as its own.
-  const ssh = new sqlite.DatabaseSync(process.env.OPENWORLD_SSHCODE_DB!);
+  // Local IDE knows this one as its own.
+  const ssh = new sqlite.DatabaseSync(process.env.OPENWORLD_LOCALIDE_DB!);
   ssh.exec('CREATE TABLE orchestration_v2_projection_provider_threads (payload_json TEXT)');
   ssh.prepare('INSERT INTO orchestration_v2_projection_provider_threads VALUES (?)').run(JSON.stringify({ nativeThreadRef: { nativeId: id(3) } }));
   ssh.close();
@@ -77,17 +80,19 @@ test('sessions of other AI apps are found, read and left alone', { skip: process
   const found = await localSessions();
   assert.deepEqual(found.map((s) => `${s.app} ${s.id.slice(-1)} ${s.label}: ${s.status}`).sort(), ['claude 1 Claude Code: running', 'claude 2 Claude desktop: idle', 'codex 5 Codex desktop: running', 'codex 6 Codex: idle', 'grok 1 Grok Build: idle']);
 
-  // One building for a repository, its folders and its worktrees, also when SSHCode has it under its own name.
+  // One building for a repository, its folders and its worktrees, also when Local IDE has it under its own name.
   const alone = withLocalSessions(null, found);
   assert.deepEqual(alone.projects.map((p) => p.name), ['shop']);
   assert.match(alone.projects[0].id, /^folder:[0-9a-f]{16}$/);
   assert.deepEqual([alone.active.length, alone.recent.length], [2, 3]);
-  assert.ok([...alone.active, ...alone.recent].every((r) => r.sessionId && !r.threadId && !r.href));
+  // (Only a thread of the Codex app has a link here.)
+  assert.ok([...alone.active, ...alone.recent].every((r) => r.sessionId && !r.threadId && (r.href ?? '') === (r.sessionId === `codex:${id(5)}` ? `codex://threads/${id(5)}` : '')));
   assert.ok(alone.active.every((r) => !r.finishedAt) && alone.recent.every((r) => r.finishedAt));
   const both = withLocalSessions({ projects: [{ id: 'p1', name: 'Shop' }], active: [], recent: [], inbox: [] }, found);
   assert.deepEqual([both.projects.length, both.active[0].projectId], [1, 'p1']);
-  // What was asked of them stays where it is: no title, message or folder is in what the page gets.
-  assert.doesNotMatch(JSON.stringify(both), /Fix the cart|Add dark mode|Name a boat|Found it|On it|Boaty/);
+  // What each is about, and nothing that was said in it: no message or folder is in what the page gets.
+  assert.deepEqual([...new Set([...both.active, ...both.recent].map((r) => r.title))].filter(Boolean).sort(), ['Add dark mode', 'Fix the cart', 'Look', 'Name a boat', 'Rename it']);
+  assert.doesNotMatch(JSON.stringify(both), /Found it|On it|Boaty/);
   assert.doesNotMatch(JSON.stringify(both), new RegExp(root));
 
   // Nothing of theirs was changed, and nothing was left beside it.
@@ -109,15 +114,15 @@ test('a turn that writes a lot is still going, and a new one does not say what t
   const sqlite = await import('node:sqlite').catch(() => null);
   if (!sqlite) return ctx.skip('this Node has no SQLite');
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'openworld-turns-'))), before = { ...process.env };
-  ctx.after(() => { process.env = before; rmSync(root, { recursive: true, force: true }); });
+  ctx.after(() => { restore(before); rmSync(root, { recursive: true, force: true }); });
   const at = (...p: string[]) => join(root, ...p), dir = (...p: string[]) => (mkdirSync(at(...p), { recursive: true }), at(...p));
-  Object.assign(process.env, { OPENWORLD_HOME: dir('ow'), OPENWORLD_SSHCODE_DB: join(dir('ssh', 'userdata'), 'state.sqlite'), CLAUDE_CONFIG_DIR: dir('claude'), CODEX_HOME: dir('codex'), GROK_HOME: dir('grok'), PATH: `${dir('bin')}${delimiter}${before.PATH}` });
+  Object.assign(process.env, { HOME: root, OPENWORLD_HOME: dir('ow'), OPENWORLD_LOCALIDE_DB: join(dir('ssh', 'userdata'), 'state.sqlite'), OPENWORLD_TERMINALS: '0', CLAUDE_CONFIG_DIR: dir('claude'), CODEX_HOME: dir('codex'), GROK_HOME: dir('grok'), PATH: `${dir('bin')}${delimiter}${before.PATH}` });
   delete process.env.OPENWORLD_LOCAL_SESSIONS;
   dir('work', 'shop', '.git');
   const open = [{ sessionId: id(1), cwd: at('work', 'shop'), name: 'Fix the cart', kind: 'interactive', status: 'busy', startedAt: 1 }];
   writeFileSync(at('bin', 'claude'), `#!/bin/sh\ncat <<'JSON'\n${JSON.stringify(open)}\nJSON\n`); chmodSync(at('bin', 'claude'), 0o755);
 
-  const claude = join(dir('claude', 'projects', at('work', 'shop').replace(/[^a-zA-Z0-9]/g, '-')), `${id(1)}.jsonl`), codex = at('codex', 'one.jsonl');
+  const claude = join(dir('claude', 'projects', at('work', 'shop').replace(/[^a-zA-Z0-9]/g, '-')), `${id(1)}.jsonl`), codex = join(dir('codex', 'sessions'), 'one.jsonl');
   const grok = (f: string) => join(dir('grok', 'sessions', 'x', 'grok-session-1'), f);
   const ago = (seconds: number) => new Date(Date.now() - seconds * 1000).toISOString();
   const event = (payload: object) => ({ type: 'event_msg', payload }), edit = event({ type: 'item_completed', item: { type: 'FileChange', changes: { '/a/old.ts': {} } } });
@@ -132,7 +137,7 @@ test('a turn that writes a lot is still going, and a new one does not say what t
   db.exec('CREATE TABLE threads (id TEXT, cwd TEXT, title TEXT, name TEXT, originator TEXT, model TEXT, source TEXT, archived INT, created_at_ms INT, updated_at_ms INT, rollout_path TEXT)');
   db.prepare("INSERT INTO threads VALUES (?, ?, 'Add dark mode', NULL, 'codex-tui', NULL, 'cli', 0, ?, ?, ?)").run(id(5), at('work', 'shop'), Date.now(), Date.now(), codex); db.close();
 
-  const { localSessions, forgetLocalSessions, linesBack } = await import('./local-sessions.ts');
+  const { localSessions, forgetLocalSessions } = await import('./local-sessions.ts'), { linesBack } = await import('./last-lines.ts');
   const now = async () => { forgetLocalSessions(); return Object.fromEntries((await localSessions()).map((s) => [s.app, `${s.status}: ${s.doing}`])); };
   assert.deepEqual([...linesBack(codex)], readFileSync(codex, 'utf8').split('\n').reverse());
   assert.deepEqual(await now(), { claude: 'running: Editing old.ts', codex: 'running: Editing old.ts', grok: 'running: Reading old.ts' });
@@ -161,10 +166,11 @@ test('a turn that writes a lot is still going, and a new one does not say what t
   appendFileSync(grok('chat_history.jsonl'), lines({ type: 'assistant', tool_calls: [{ name: 'run_terminal_cmd', arguments: '{"command":"npm test"}' }] })); assert.equal((await now()).grok, 'running: Running the tests');
 });
 
-test('projects are told apart by their folder, and found again under the name SSHCode gives them', async (ctx) => {
+test('projects are told apart by their folder, and found again under the name Local IDE gives them', async (ctx) => {
   const { withLocalSessions } = await import('./local-sessions.ts');
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'openworld-projects-')));
-  ctx.after(() => rmSync(root, { recursive: true, force: true }));
+  // (In a home of its own: a folder that is only in a temporary one is no project.)
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'openworld-projects-'))), before = { ...process.env }; Object.assign(process.env, { HOME: root, USERPROFILE: root });
+  ctx.after(() => { restore(before); rmSync(root, { recursive: true, force: true }); });
   const session = (n: number, ...path: string[]) => { mkdirSync(join(root, ...path, '.git'), { recursive: true });
     return { app: 'codex' as const, id: id(n), label: 'Codex', title: `Task ${n}`, dir: join(root, ...path), model: null, status: 'idle' as const, startedAt: '', updatedAt: n, file: '' }; };
   const all = [session(1, 'acme', 'apps', 'web'), session(2, 'globex', 'apps', 'web'), session(3, 'shop-api'), session(4, '日本'), session(5, '한국'), session(6, 'acme', 'apps', 'web')];
@@ -175,9 +181,13 @@ test('projects are told apart by their folder, and found again under the name SS
   assert.equal(recent.filter((r) => r.projectId === projects[2].id).length, 2);
   assert.equal(new Set(projects.map((p) => p.id)).size, 6);
   assert.doesNotMatch(JSON.stringify(projects), new RegExp(root));
-  // Only one of them is here: it is the one SSHCode has.
+  // The file of a worktree is one short line. What is larger, or is no plain file, is not read.
+  const large = join(root, 'large'); mkdirSync(large); writeFileSync(join(large, '.git'), `gitdir: ${join(root, 'acme')}/.git/worktrees/x\n${'x'.repeat(20_000)}`); assert.deepEqual(withLocalSessions(null, [{ ...session(9, 'none'), dir: large }]).projects.map((p) => p.name), ['large']);
+  // One that did not finish is told apart from one that did.
+  assert.deepEqual(withLocalSessions(null, [{ ...all[0], cut: true as const, unended: true as const }, { ...all[1], unended: true as const }, { ...all[2], cut: true as const }]).recent.map((r) => r.status).sort(), ['completed', 'interrupted', 'interrupted']);
+  // Only one of them is here: it is the one Local IDE has.
   assert.equal(withLocalSessions(ssh, all.slice(0, 1)).recent[0].projectId, 'p2');
-  // SSHCode has two of that name: nobody can say which one it is.
+  // Local IDE has two of that name: nobody can say which one it is.
   const two = withLocalSessions({ ...ssh, projects: [...ssh.projects, { id: 'p3', name: 'WEB' }] }, all.slice(0, 1));
   assert.match(two.recent[0].projectId, /^folder:/);
   // Folders that differ in a dash only are two projects as well.
@@ -187,9 +197,9 @@ test('projects are told apart by their folder, and found again under the name SS
 
 test('a Claude Code that does not answer holds nobody else up', { skip: process.platform === 'win32' }, async (ctx) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'openworld-slow-'))), before = { ...process.env };
-  ctx.after(() => { process.env = before; rmSync(root, { recursive: true, force: true }); });
+  ctx.after(() => { restore(before); rmSync(root, { recursive: true, force: true }); });
   const at = (...p: string[]) => join(root, ...p), dir = (...p: string[]) => (mkdirSync(at(...p), { recursive: true }), at(...p));
-  Object.assign(process.env, { OPENWORLD_HOME: dir('ow'), OPENWORLD_SSHCODE_DB: at('ssh', 'userdata', 'none.sqlite'), CLAUDE_CONFIG_DIR: dir('claude'), CODEX_HOME: dir('codex'), GROK_HOME: dir('grok'), PATH: `${dir('bin')}${delimiter}${before.PATH}` });
+  Object.assign(process.env, { HOME: root, OPENWORLD_HOME: dir('ow'), OPENWORLD_LOCALIDE_DB: at('ssh', 'userdata', 'none.sqlite'), OPENWORLD_TERMINALS: '0', CLAUDE_CONFIG_DIR: dir('claude'), CODEX_HOME: dir('codex'), GROK_HOME: dir('grok'), PATH: `${dir('bin')}${delimiter}${before.PATH}` });
   delete process.env.OPENWORLD_LOCAL_SESSIONS;
   const g = dir('grok', 'sessions', 'x', 'grok-session-1');
   writeFileSync(join(g, 'summary.json'), JSON.stringify({ info: { id: 'grok-session-1', cwd: dir('boats') }, generated_title: 'Name a boat', created_at: new Date().toISOString() }));
@@ -214,14 +224,15 @@ test('a Codex or Grok that cannot be read keeps what it said last, and nothing i
   const sqlite = await import('node:sqlite').catch(() => null);
   if (!sqlite) return ctx.skip('this Node has no SQLite');
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'openworld-unsure-'))), before = { ...process.env };
-  ctx.after(() => { process.env = before; rmSync(root, { recursive: true, force: true }); });
+  ctx.after(() => { restore(before); rmSync(root, { recursive: true, force: true }); });
   const at = (...p: string[]) => join(root, ...p), dir = (...p: string[]) => (mkdirSync(at(...p), { recursive: true }), at(...p));
-  Object.assign(process.env, { HOME: root, OPENWORLD_HOME: dir('ow'), OPENWORLD_SSHCODE_DB: at('ssh', 'userdata', 'none.sqlite'), CLAUDE_CONFIG_DIR: dir('claude'), CODEX_HOME: dir('codex'), GROK_HOME: dir('grok'), PATH: `${dir('bin')}${delimiter}${before.PATH}` });
+  Object.assign(process.env, { HOME: root, OPENWORLD_HOME: dir('ow'), OPENWORLD_LOCALIDE_DB: at('ssh', 'userdata', 'none.sqlite'), OPENWORLD_TERMINALS: '0', CLAUDE_CONFIG_DIR: dir('claude'), CODEX_HOME: dir('codex'), GROK_HOME: dir('grok'), PATH: `${dir('bin')}${delimiter}${before.PATH}` });
   delete process.env.OPENWORLD_LOCAL_SESSIONS;
   writeFileSync(at('bin', 'claude'), '#!/bin/sh\necho []\n'); chmodSync(at('bin', 'claude'), 0o755);
   const store = at('codex', 'state_1.sqlite'), db = new sqlite.DatabaseSync(store);
   db.exec('CREATE TABLE threads (id TEXT, cwd TEXT, title TEXT, name TEXT, originator TEXT, model TEXT, source TEXT, archived INT, created_at_ms INT, updated_at_ms INT, rollout_path TEXT)');
-  db.prepare("INSERT INTO threads VALUES (?, ?, 'x', NULL, 'codex-tui', NULL, 'cli', 0, ?, ?, '')").run(id(1), dir('boats'), Date.now(), Date.now());
+  db.prepare("INSERT INTO threads VALUES (?, ?, 'x', NULL, 'codex-tui', NULL, 'cli', 0, ?, ?, ?)").run(id(1), dir('boats'), Date.now(), Date.now(), join(dir('codex', 'sessions'), 'one.jsonl'));
+  writeFileSync(at('codex', 'sessions', 'one.jsonl'), '');
   db.close();
   const summary = (name: string) => at('grok', 'sessions', 'x', name, 'summary.json');
   const write = (name: string) => writeFileSync(summary(name), JSON.stringify({ info: { id: name, cwd: at('boats') }, created_at: new Date().toISOString() }));
@@ -265,8 +276,8 @@ test('a Codex or Grok that cannot be read keeps what it said last, and nothing i
   // It keeps failing while the others are read: a minute after it was last read it is gone, however often it was asked for.
   await check([]);
   const { mock } = await import('node:test');
-  const start = Date.now();
-  mock.timers.enable({ apis: ['Date'], now: start });
+  const start = Date.now(), from = performance.now();
+  mock.timers.enable({ apis: ['Date'], now: start }); const clock = mock.method(performance, 'now', () => from + Date.now() - start);
   try {
     writeFileSync(summary('grok-unsure-1'), '{"info":');
     writeFileSync(store, 'not a database');
@@ -283,8 +294,52 @@ test('a Codex or Grok that cannot be read keeps what it said last, and nothing i
     writeFileSync(store, good);
     write('grok-unsure-1');
     assert.equal(names((await freshSessions()).found), all);
-  } finally { mock.timers.reset(); }
+  } finally { mock.timers.reset(); clock.mock.restore(); }
   // Really gone is gone.
   rmSync(at('grok', 'sessions', 'x', 'grok-unsure-1'), { recursive: true });
   assert.equal(names((await freshSessions()).found), 'codex:1,grok:2');
+});
+
+test('a clock that is set back freezes nothing, and one that is set ahead forgets nothing', { skip: process.platform === 'win32' }, async (ctx) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'openworld-clock-'))), before = { ...process.env };
+  ctx.after(() => { restore(before); rmSync(root, { recursive: true, force: true }); });
+  const at = (...p: string[]) => join(root, ...p), dir = (...p: string[]) => (mkdirSync(at(...p), { recursive: true }), at(...p));
+  Object.assign(process.env, { HOME: root, OPENWORLD_HOME: dir('ow'), OPENWORLD_LOCALIDE_DB: at('ssh', 'userdata', 'none.sqlite'), OPENWORLD_TERMINALS: '0', CLAUDE_CONFIG_DIR: at('claude'), CODEX_HOME: dir('codex'), GROK_HOME: dir('grok'), PATH: `${dir('bin')}${delimiter}${before.PATH}` });
+  delete process.env.OPENWORLD_LOCAL_SESSIONS;
+  const { localSessions, seenAtWork, forgetLocalSessions } = await import('./local-sessions.ts'), real = performance.now.bind(performance); let later = 100_000;
+  ctx.mock.method(performance, 'now', () => real() + later); forgetLocalSessions();
+  const grok = (name: string, turn: string) => { const g = dir('grok', 'sessions', 'x', name); writeFileSync(join(g, 'summary.json'), JSON.stringify({ info: { id: name, cwd: root }, created_at: new Date().toISOString() })); writeFileSync(join(g, 'events.jsonl'), lines({ type: turn })); writeFileSync(join(g, 'chat_history.jsonl'), lines({ type: 'user', content: 'x' })); };
+  const names = async () => (await localSessions()).map((s) => s.id).sort();
+  grok('grok-clock-1', 'turn_started'); assert.deepEqual(await names(), ['grok-clock-1']); assert.ok(Math.abs(seenAtWork('grok', 'grok-clock-1') - Date.now()) < 5000);
+  ctx.mock.timers.enable({ apis: ['Date'], now: Date.now() - 3_600_000 }); grok('grok-clock-2', 'turn_ended');
+  // It is the same answer for some seconds, and then it is looked up again.
+  assert.deepEqual(await names(), ['grok-clock-1']); later += 5000; assert.deepEqual(await names(), ['grok-clock-1', 'grok-clock-2']);
+  // What cannot be read is what it was for a minute, whatever the clock says meanwhile.
+  writeFileSync(at('grok', 'sessions', 'x', 'grok-clock-2', 'summary.json'), '{'); ctx.mock.timers.setTime(Date.now() + 7_200_000); later += 5000; assert.deepEqual(await names(), ['grok-clock-1', 'grok-clock-2']);
+  later += 61_000; assert.deepEqual(await names(), ['grok-clock-1']);
+});
+
+test('on a busy computer the programs that run are looked up late: then they count for the next look, and nothing is done with what they would tell', { skip: process.platform === 'win32' && 'the stand-in for ps is a shell script' }, async (ctx) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'openworld-busy-'))), before = { ...process.env };
+  const at = (...p: string[]) => join(root, ...p), dir = (...p: string[]) => (mkdirSync(at(...p), { recursive: true }), at(...p));
+  // Something that is there, for the folder that it works in. The stand-in says that it is an agent.
+  const child = spawn('/bin/sleep', ['60'], { cwd: dir('work', 'shop'), stdio: 'ignore' });
+  ctx.after(() => { child.kill(); restore(before); rmSync(root, { recursive: true, force: true }); });
+  Object.assign(process.env, { HOME: root, OPENWORLD_HOME: dir('ow'), OPENWORLD_LOCALIDE_DB: at('ssh', 'userdata', 'none.sqlite'), CLAUDE_CONFIG_DIR: at('claude'), CODEX_HOME: dir('codex'), GROK_HOME: dir('grok'), PATH: `${dir('bin')}${delimiter}${before.PATH}` });
+  delete process.env.OPENWORLD_LOCAL_SESSIONS; delete process.env.OPENWORLD_TERMINALS;
+  const began = 'Thu Dec 24 04:00:00 2026', takes = (seconds: number) => writeFileSync(at('takes'), `${seconds}`);
+  writeFileSync(at('bin', 'ps'), `#!/bin/sh\necho "$*" >> '${at('asked')}'\nsleep $(cat '${at('takes')}')\ncase "$*" in *comm=*) echo "${child.pid} 1 ?? ${began} /x/bin/aider";; *command=*) echo "${child.pid} /x/bin/aider";; *) echo "${child.pid} ${began}";; esac\n`);
+  chmodSync(at('bin', 'ps'), 0o755);
+  const { freshSessions, isUnsure } = await import('./local-sessions.ts'), { agentsRunning } = await import('./agent-processes.ts');
+  // (After whatever the tests before this one have made of the time.)
+  const real = performance.now.bind(performance); ctx.mock.method(performance, 'now', () => real() + 10_000_000);
+  const look = async (most: number) => { const { found, unsure } = await freshSessions(most), [one] = found; return [found.map((s) => s.app), isUnsure(unsure, one ? `${one.app}:${one.id}` : 'aider:t1-1'), ...['codex', 'claude', 'zed'].map((app) => isUnsure(unsure, `${app}:${id(1)}`))]; };
+  // Where a session of Codex is open is told by the programs. Claude Code says it itself, and Zed has a window of its own.
+  takes(0.5); assert.deepEqual(await look(100), [[], true, true, false, false]);
+  // Whoever asks meanwhile waits for the same look: a second one would only make it busier.
+  const same = agentsRunning(); assert.equal(agentsRunning(), same); assert.equal((await same).agents.length, 1); assert.equal(readFileSync(at('asked'), 'utf8').split('comm=').length, 2);
+  // The next one is late as well. What the last one found is there, and not sure.
+  assert.deepEqual(await look(100), [['aider'], true, true, false, false]); await agentsRunning();
+  // Somebody who has pressed something waits longer.
+  assert.deepEqual(await look(5000), [['aider'], false, false, false, false]);
 });

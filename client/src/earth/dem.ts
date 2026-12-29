@@ -1,6 +1,7 @@
 // Terrain elevation from terrarium-encoded tiles (Mapterhorn / AWS), sampled in Web Mercator meters.
 // Runs in the chunk worker. Decoded tiles are cached; sampling is bilinear and seamless across tiles.
 import { WORLD } from './frame.ts';
+import land from './land.json';
 
 const cache = new Map<string, Promise<{ size: number; h: Float32Array } | null>>();
 const ORDER: string[] = [];
@@ -18,6 +19,20 @@ async function decode(blob: Blob) {
   return { size, h };
 }
 
+/**
+ * Where the ground is not as the terrain tiles have it: pits that were open when it was surveyed and are built over by now, new hills
+ * (tools/nyc/land.py). A row: steps to the next dot, how many follow in a row, and how much each differs from the one before (tenths of a meter).
+ */
+const LAND = land as Record<string, number[]>;
+export function asToday(key: string, t: { size: number; h: Float32Array }) {
+  const row = LAND[key];
+  if (row && t.size === 512) for (let i = 0, at = 0; i < row.length;) {
+    at += row[i++];
+    for (let n = row[i++], by = 0; n > 0; n--) { by += row[i++]; t.h[at++] += by / 10; }
+  }
+  return t;
+}
+
 function tile(z: number, x: number, y: number) {
   const n = 2 ** z;
   x = ((x % n) + n) % n;
@@ -26,7 +41,7 @@ function tile(z: number, x: number, y: number) {
   let p = cache.get(key);
   if (!p) {
     p = fetch(`/api/tiles/dem/${key}`)
-      .then(async (r) => (r.status === 200 ? decode(await r.blob()) : null))
+      .then(async (r) => (r.status === 200 ? asToday(key, await decode(await r.blob())) : null))
       .catch(() => null)
       .then(data => {
         // Do not cache a network outage as a permanent hole in the terrain.

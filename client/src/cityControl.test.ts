@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { WorkClock } from './workClock.ts';
 import { WeatherState } from './weather.ts';
-import { speech, taskBubble } from './city/taskBubble.ts';
+import { bubbleClass, speech, taskBubble, whereabouts } from './city/taskBubble.ts';
 import { dimensions, supported } from './earth/build/buildingData.ts';
 import { vectorTile } from './earth/vectorTile.ts';
 
@@ -13,16 +13,22 @@ test('a busy city lightens gradually and holds through short queue gaps', () => 
   assert.ok(four < one && one < 19 && four > 18.8);
   assert.ok(clock.update(19, 0, 10, .1) < 19);
   assert.ok(clock.update(19, 0, 18, .1) > 19);
+  // The city opens in the light of now, without a sunrise first.
+  assert.deepEqual([0, 1, 4, 30].map((n) => new WorkClock().open(n, 1)), [19.5, 16, 12, 12]);
 });
 
 test('a speech bubble says the project, the step and the app, and never a command', () => {
-  const who = { id: 'sshcode:1', app: 'Claude Code', doing: 'Running TOKEN=hunter2 npm test', mood: 'work' as const, kind: 'claude', color: '#d97757' };
+  const who = { app: 'Claude Code', doing: 'Running TOKEN=hunter2 npm test', mood: 'work' as const, kind: 'claude' };
   const text = (html: string) => html.replace(/<[^>]*>/g, '|').replace(/\|+/g, '|');
   assert.equal(taskBubble(who), 'I’m running the tests.');
   assert.equal(text(speech(who, 'Shop')), '|Shop|I’m running the tests.|Claude Code|');
-  assert.equal(text(speech({ ...who, doing: 'Editing cart.ts' }, 'Shop', 2)), '|Shop|+2|I’m editing the files.|Claude Code|');
+  assert.equal(text(speech({ ...who, doing: 'Editing cart.ts' }, 'Shop')), '|Shop|I’m editing the files.|Claude Code|');
   assert.equal(text(speech({ ...who, mood: 'ask' }, 'Shop')), '|Shop|I need your input.|Claude Code|');
   assert.equal(taskBubble({ mood: 'work', doing: null }), 'I’m working.');
+  // One in line says that, wherever it is and whatever it was on before, and does not call out.
+  assert.equal(taskBubble({ mood: 'queued', doing: 'Running the tests', at: 'Driving to work' }), 'I’m queued.');
+  assert.deepEqual((['work', 'queued', 'done', 'ask', 'error'] as const).map(bubbleClass), ['task-bubble', 'task-bubble', 'task-bubble', 'task-bubble ask', 'task-bubble error']);
+  assert.deepEqual([{ phase: 'At work', says: 'queued' as const }, { phase: 'At work' }, { phase: 'Driving to work', says: 'queued' as const }].map(whereabouts), ['Queued', 'At work', 'Driving to work']);
 });
 
 test('on the way to work a known step is said before the way there', () => {
@@ -36,8 +42,8 @@ test('on the way to work a known step is said before the way there', () => {
 test('no speech bubble gives away a password, an address or a folder, whatever its mood', () => {
   for (const project of ['Shop', '/Users/me/Hidden Client', 'TOKEN=hunter2'])
     for (const doing of ['Running TOKEN=hunter2 npm test', 'Reading /Users/me/Hidden Client/config.ts', 'Reading https://hidden.example.com/file?token=hunter2', 'Asking you: hunter2', 'Reading hidden.example.com', 'Reading hunter@hidden.example.com', 'Editing /srv/password hunter.txt', 'Editing payroll.csv', null])
-      for (const mood of ['work', 'done', 'ask', 'error'] as const) {
-        const said = speech({ id: 'sshcode:1', app: 'Codex', doing, mood, kind: 'openai', color: '#2f9a7c' }, project);
+      for (const mood of ['work', 'queued', 'done', 'ask', 'error'] as const) {
+        const said = speech({ app: 'Codex', doing, mood, kind: 'openai' }, project);
         assert.doesNotMatch(said, /hunter|hidden|users|token|payroll|git/i, `${project} / ${doing} / ${mood}`);
         assert.match(said, /task-copy">I(?:’m| )/);
       }

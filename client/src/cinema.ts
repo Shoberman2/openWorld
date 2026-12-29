@@ -1,7 +1,6 @@
 // The film camera: takes the engine's camera for one scripted move around a building and hands it
-// back exactly as it found it. Three moves: an orbit that rises around the building, a flyover that
-// comes in from far off and settles in front of it, and a slow wide arc for the history replay. Every
-// move is planned before it starts: the path is checked against the city (never inside a building,
+// back exactly as it found it. The move is a slow wide arc for the history replay (replay.ts). It
+// is planned before it starts: the path is checked against the city (never inside a building,
 // never with another tower between the lens and the subject) and lifted where it has to be, the lift is
 // smoothed so nothing jerks, and the speed eases in and runs out slowly so the last seconds sit on the
 // building's sign.
@@ -32,7 +31,6 @@ export interface FilmWorld {
   ray(a: THREE.Vector3, b: THREE.Vector3): number;
 }
 
-export type ShotKind = 'orbit' | 'flyover' | 'history';
 export interface Pose { pos: THREE.Vector3; look: THREE.Vector3; fov: number }
 export interface Shot { duration: number; pose(t: number, out: Pose): void }
 
@@ -70,12 +68,12 @@ export function filmTarget(site: Site, parts: FilmPart[]): FilmTarget {
 
 const smooth = (x: number) => { const t = THREE.MathUtils.clamp(x, 0, 1); return t * t * (3 - 2 * t); };
 
-/** Progress along a move for each moment: eases in, then runs out slowly, never quite stopping. */
-function pacing(tail: number) {
+/** Progress along the move for each moment: eases in, then runs out slowly, never quite stopping. */
+function pacing() {
   const N = 240, acc = new Float32Array(N + 1);
   for (let i = 0; i < N; i++) {
     const x = (i + 0.5) / N;
-    acc[i + 1] = acc[i] + smooth(x / 0.14) * (Math.pow(1 - x, 1.7) + tail);
+    acc[i + 1] = acc[i] + smooth(x / 0.14) * (Math.pow(1 - x, 1.7) + 0.12);
   }
   return (x: number) => {
     const f = THREE.MathUtils.clamp(x, 0, 1) * N, i = Math.min(N - 1, Math.floor(f));
@@ -97,12 +95,12 @@ function signPose(t: FilmTarget, w: FilmWorld, aspect: number, fov: number): Pos
 }
 
 /** Distance at which the whole building (and some sky) fits the frame. */
-function fitDistance(t: FilmTarget, aspect: number, fov: number, room = 1.3) {
+function fitDistance(t: FilmTarget, aspect: number, fov: number) {
   const half = Math.tan(THREE.MathUtils.degToRad(fov / 2)), h = t.top - t.base;
-  return Math.max((h * room) / 2 / half, (t.radius * 1.35) / (half * aspect), t.radius + 24);
+  return Math.max((h * 1.2) / 2 / half, (t.radius * 1.35) / (half * aspect), t.radius + 24);
 }
 
-export function makeShot(kind: ShotKind, t: FilmTarget, w: FilmWorld, aspect: number, duration = kind === 'history' ? 18 : 10): Shot {
+export function makeShot(t: FilmTarget, w: FilmWorld, aspect: number, duration: number): Shot {
   const h = t.top - t.base, mid = new THREE.Vector3(t.cx, t.base + h * 0.55, t.cz);
   const endFov = 40, end = signPose(t, w, aspect, endFov);
   const cyl = (p: THREE.Vector3) => ({ a: Math.atan2(p.x - t.cx, p.z - t.cz), r: Math.hypot(p.x - t.cx, p.z - t.cz) });
@@ -141,41 +139,16 @@ export function makeShot(kind: ShotKind, t: FilmTarget, w: FilmWorld, aspect: nu
   };
   outside(end.pos);
   const e = cyl(end.pos);
-  const pace = pacing(kind === 'history' ? 0.12 : 0.05);
+  const pace = pacing();
   type Raw = (u: number, out: Pose) => void;
   /** One way to fly the move: round one way or the other (dir), from the planned distance or closer in (k). */
   const variant = (dir: number, k: number): Raw => {
-  let raw: Raw;
-  if (kind === 'orbit') {
-    // More than half way round, climbing from low on the far side up to the sign.
-    const sweep = Math.PI * 1.15, r0 = Math.max(keep + 14, fitDistance(t, aspect, 52) * 0.8), y0 = t.base + Math.max(7, h * 0.16);
-    raw = (u, o) => {
-      // Wide for the first half (the building in its city), closing in on the sign over the second.
-      const a = e.a - dir * sweep * (1 - u), r = r0 + (e.r - r0) * smooth((u - 0.45) / 0.55);
-      outside(o.pos.set(t.cx + Math.sin(a) * r, y0 + (end.pos.y - y0) * smooth(u), t.cz + Math.cos(a) * r));
-      o.look.copy(mid).lerp(end.look, smooth((u - 0.45) / 0.55));
-      o.fov = 52 + (endFov - 52) * smooth((u - 0.4) / 0.6);
-    };
-  } else if (kind === 'flyover') {
-    // In from far off and high, a little to one side, swooping down the street to the sign.
-    const far = Math.max(520, h * 3.2), yaw = 0.42 * dir;
-    const from = new THREE.Vector3(t.signOut.x * Math.cos(yaw) + t.signOut.z * Math.sin(yaw), 0, t.signOut.z * Math.cos(yaw) - t.signOut.x * Math.sin(yaw));
-    const start = new THREE.Vector3(t.cx, t.top + Math.max(170, h * 0.7), t.cz).addScaledVector(from, far);
-    const ctrl = end.pos.clone().addScaledVector(t.signOut, far * 0.42).setY(end.pos.y + Math.max(30, h * 0.12));
-    const crown = new THREE.Vector3(t.cx, t.base + h * 0.8, t.cz);
-    raw = (u, o) => {
-      const k = 1 - u;
-      outside(o.pos.set(0, 0, 0).addScaledVector(start, k * k).addScaledVector(ctrl, 2 * k * u).addScaledVector(end.pos, u * u));
-      o.look.copy(crown).lerp(end.look, smooth((u - 0.5) / 0.5));
-      o.fov = 56 + (endFov - 56) * smooth(u);
-    };
-  } else {
-    // History: stand well back so the whole building and the sky over it stay in frame, drift a
-    // quarter of the way round to the front, then ease in toward the sign for the finale.
-    const fov = 46, r = Math.max(keep + 10, fitDistance(t, aspect, fov, 1.2) * k), sweep = Math.PI * 0.5, y0 = t.base + h * 0.5;
+    // Stand well back so the whole building and the sky over it stay in frame, drift a quarter of
+    // the way round to the front, then ease in toward the sign for the finale.
+    const fov = 46, r = Math.max(keep + 10, fitDistance(t, aspect, fov) * k), sweep = Math.PI * 0.5, y0 = t.base + h * 0.5;
     // The finale looks up at the roof line, where the fireworks go off.
     const wide = new THREE.Vector3(), lookEnd = new THREE.Vector3(t.cx, t.top + 6 + h * 0.04, t.cz).lerp(end.look, 0.3);
-    raw = (u, o) => {
+    return (u, o) => {
       const a = e.a - dir * sweep * (1 - smooth(Math.min(1, u / 0.82)));
       wide.set(t.cx + Math.sin(a) * r, y0, t.cz + Math.cos(a) * r);
       const push = smooth((u - 0.8) / 0.2) * 0.3;
@@ -183,8 +156,6 @@ export function makeShot(kind: ShotKind, t: FilmTarget, w: FilmWorld, aspect: nu
       o.look.copy(mid).lerp(lookEnd, smooth((u - 0.8) / 0.2));
       o.fov = fov + (endFov + 4 - fov) * push;
     };
-  }
-  return raw;
   };
 
   // ---- lift the path over whatever is in the way, then smooth the lift ----
@@ -207,11 +178,11 @@ export function makeShot(kind: ShotKind, t: FilmTarget, w: FilmWorld, aspect: nu
     let floor = -Infinity;
     for (const [ox, oz] of [[0, 0], [5, 0], [-5, 0], [0, 5], [0, -5]]) floor = Math.max(floor, w.solidTop(p.pos.x + ox, p.pos.z + oz));
     let lift = Math.max(0, floor + 5 - p.pos.y);
-    // The subject has to be in view, and for the history film its lower floors too (the building rises from the ground).
+    // The subject has to be in view, and its lower floors too (the building rises from the ground).
     const stop = reach(p.pos, p.look) - 0.03, stopLow = reach(p.pos, low) - 0.03;
     for (let n = 0; ; n++) {
       probe.copy(p.pos); probe.y += lift;
-      if (w.ray(probe, p.look) >= stop && (kind !== 'history' || w.ray(probe, low) >= stopLow)) break;
+      if (w.ray(probe, p.look) >= stop && w.ray(probe, low) >= stopLow) break;
       // The last seconds (the sign) matter most.
       if (n >= 28) { blocked += i > K * 0.8 ? 3 : 1; break; }
       // Not so high that the film turns into a view straight down: past that, a neighbor in the corner of the frame is the lesser evil.
@@ -229,7 +200,7 @@ export function makeShot(kind: ShotKind, t: FilmTarget, w: FilmWorld, aspect: nu
   return { raw, lift: wide, blocked };
   };
   // Try the move a few ways and keep the one with the clearest view of the building.
-  const tries: [number, number][] = kind === 'history' ? [[1, 1], [-1, 1], [1, 0.7], [-1, 0.7], [1, 0.5], [-1, 0.5], [1, 0.35], [-1, 0.35]] : [[1, 1], [-1, 1]];
+  const tries: [number, number][] = [[1, 1], [-1, 1], [1, 0.7], [-1, 0.7], [1, 0.5], [-1, 0.5], [1, 0.35], [-1, 0.35]];
   let best = plan(variant(...tries[0]));
   for (let i = 1; i < tries.length && best.blocked > 0; i++) { const next = plan(variant(...tries[i])); if (next.blocked < best.blocked) best = next; }
   const { raw, lift: wide } = best;

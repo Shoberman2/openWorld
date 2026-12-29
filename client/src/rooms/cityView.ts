@@ -3,6 +3,7 @@
 // looks out at the actual streets and skyline) and, prefiltered, as its environment (so polished floors
 // and glass reflect them). One capture per floor, made when you arrive on it.
 import * as THREE from 'three';
+import { inTheDark } from '../glow.ts';
 
 export interface CityViewShot {
   /** Cube map of the city around the capture point (linear HDR, like the scene it came from). */
@@ -88,7 +89,7 @@ export function makeCityView(opts: {
     const prevTarget = r.getRenderTarget();
     const prevXr = r.xr.enabled;
     r.xr.enabled = false;
-    cam.update(r, opts.scene);
+    inTheDark(opts.scene, () => cam.update(r, opts.scene));
     r.xr.enabled = prevXr;
     r.setRenderTarget(prevTarget);
     moved.forEach(({ o, p }) => o.position.copy(p));

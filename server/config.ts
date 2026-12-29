@@ -1,7 +1,7 @@
-import { mkdirSync, readFileSync, writeFileSync, existsSync, appendFileSync, chmodSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync, existsSync, appendFileSync, chmodSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync } from 'node:fs';
 import { commandLine } from './windows.ts';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { execFile } from 'node:child_process';
 
 export const HOME = process.env.OPENWORLD_HOME || join(homedir(), '.openworld');
@@ -17,9 +17,19 @@ export const PATHS = {
 };
 
 // Private to you: it holds what earlier versions saved (agent runs, chats) and, in config.json, keys.
-mkdirSync(PATHS.home, { recursive: true, mode: 0o700 });
-for (const dir of [PATHS.cache, PATHS.logos, PATHS.workspaces, PATHS.boardroom]) {
-  mkdirSync(dir, { recursive: true });
+// (A command that only looks leaves nothing behind: sessions-env.ts.)
+if (process.env.OPENWORLD_ONLY_LOOKS !== '1') {
+  mkdirSync(PATHS.home, { recursive: true, mode: 0o700 });
+  for (const dir of [PATHS.cache, PATHS.logos, PATHS.workspaces, PATHS.boardroom]) mkdirSync(dir, { recursive: true });
+  clearLeft(PATHS.home, (name) => /\.(json|unread)\.\d+\.new$/.test(name));
+  // (A config.json that is a link is saved beside what it leads to, whatever that is called.)
+  try { const at = realpathSync(PATHS.config), name = basename(at); clearLeft(dirname(at), (one) => one.startsWith(`${name}.`) && /^\d+\.new$/.test(one.slice(name.length + 1))); } catch { /* There is none yet. */ }
+}
+/** Takes away what is left of a file when the program was stopped while it saved it (`writeWhole`). Whatever is in the way of that is no reason not to start. */
+function clearLeft(dir: string, ours: (name: string) => boolean) {
+  let names: string[] = [];
+  try { names = readdirSync(dir); } catch { /* It may not be listed. */ }
+  for (const name of names) if (ours(name)) try { const left = join(dir, name); if (Date.now() - statSync(left).mtimeMs > 60_000) rmSync(left); } catch { /* It is gone already. */ }
 }
 
 export interface Config {
@@ -28,7 +38,7 @@ export interface Config {
   keys?: { anthropic?: string; openai?: string; gemini?: string; xai?: string };
   defaultProvider?: 'claude' | 'codex' | 'gemini' | 'grok' | 'opencode';
   chat?: { provider?: 'anthropic' | 'claude-cli' | 'codex-cli' | 'openai' | 'gemini' | 'xai' | 'grok-cli' | 'compat'; model?: string };
-  /** Leave private repos out of the world (for streaming, recording and sharing clips). */
+  /** Leave private repos out of the world (for streaming and recording). */
   hidePrivate?: boolean;
   /** Show famous open-source projects next to your own repos (they always show when GitHub isn't connected). */
   showShowcase?: boolean;
@@ -51,11 +61,46 @@ export function readConfig(): Config {
   }
 }
 
-export function writeConfig(patch: Partial<Config>) {
-  const next = { ...readConfig(), ...patch };
-  writeFileSync(PATHS.config, JSON.stringify(next, null, 2), { mode: 0o600 });
-  chmodSync(PATHS.config, 0o600); // the mode above only applies when the file is new; it holds tokens and keys
+/**
+ * Writes a file so that it is always whole, the old one or the new one: also when the program is stopped in the middle of it, or somebody
+ * reads it right then. It goes where a link leads to, and stays as private as it was (`mode`: as private as this). `safe`: also when the power
+ * goes. (The disk has to have it first, which can take a moment.)
+ */
+export function writeWhole(path: string, text: string, { mode, safe = false }: { mode?: number; safe?: boolean } = {}) {
+  let at = path;
+  try { at = realpathSync(path); mode ??= statSync(at).mode & 0o777; } catch {
+    // A new one: where the link leads to, or right here.
+    try { at = resolve(realpathSync(dirname(path)), readlinkSync(path)); } catch { /* It is no link. */ }
+  }
+  const next = `${at}.${process.pid}.new`, bits = mode === undefined ? {} : { mode };
+  try {
+    writeFileSync(next, text, { ...bits, flush: safe });
+    if (mode !== undefined) chmodSync(next, mode);
+    renameSync(next, at);
+  } catch (e) {
+    try { rmSync(next, { force: true }); } catch { /* It could not even be made. */ }
+    // Only where nothing can be put in its place (another program has it open, or the folder is not ours) it is written over. Else the old one stays.
+    if (!['EPERM', 'EACCES', 'EBUSY', 'ENAMETOOLONG'].includes((e as NodeJS.ErrnoException).code ?? '')) throw e;
+    // (Private first, and then what is private.)
+    const close = () => { if (mode !== undefined) chmodSync(at, mode); };
+    try { close(); } catch { /* It is not there yet, or not ours. */ }
+    writeFileSync(at, text, bits);
+    close();
+  }
+}
+/** It holds tokens and keys: only for you, and never gone. */
+const OURS = { mode: 0o600, safe: true };
 
+export function writeConfig(patch: Partial<Config>) {
+  let now: Config = {}, text = '';
+  try { text = readFileSync(PATHS.config, 'utf8'); } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
+  if (text.trim()) try { now = JSON.parse(text); } catch {
+    // Somebody made a mistake in it by hand. Written over, all that is in it would be gone: so it is kept beside it.
+    const beside = `${PATHS.config}.${new Date().toISOString().slice(0, 19).replaceAll(':', '-')}.unread`;
+    writeWhole(beside, text, OURS);
+    console.warn(`${PATHS.config} has a mistake in it, so it was not used. What was in it is in ${beside}`);
+  }
+  writeWhole(PATHS.config, JSON.stringify({ ...now, ...patch }, null, 2), OURS);
 }
 
 export function readJson<T>(path: string, fallback: T): T {
@@ -67,7 +112,7 @@ export function readJson<T>(path: string, fallback: T): T {
 }
 
 export function writeJson(path: string, data: unknown) {
-  writeFileSync(path, JSON.stringify(data, null, 2));
+  writeWhole(path, JSON.stringify(data, null, 2));
 }
 
 export function logEvent(name: string, props: Record<string, unknown> = {}) {

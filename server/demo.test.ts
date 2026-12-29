@@ -17,7 +17,7 @@ test('the public demo takes no message and no work, and still takes the page’s
     assert.equal((await ask('POST', path)).status, 403, path);
   }
   for (const [method, path] of [['PUT', '/api/local/chair'], ['PATCH', '/api/local/projects/x'], ['DELETE', '/api/schedules/x']]) assert.equal((await ask(method, path)).status, 403, path);
-  for (const path of ['/api/chat', '/api/office/thread', '/api/masters', '/api/schedules', '/api/city/inbox', '/api/team/chat', '/api/sshcode/activity']) assert.equal((await ask('GET', path)).status, 404, path);
+  for (const path of ['/api/chat', '/api/office/thread', '/api/masters', '/api/schedules', '/api/city/inbox', '/api/team/chat', '/api/localide/activity']) assert.equal((await ask('GET', path)).status, 404, path);
   assert.deepEqual(await (await ask('GET', '/api/agents')).json(), []);
   assert.equal((await ask('POST', '/api/events')).status, 200);
 });

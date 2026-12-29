@@ -37,8 +37,24 @@ const COMPOSITE = /* glsl */ `
   uniform mat4 uCamWorld;
   uniform float uAO, uMie, uFogDensity, uGround, uGroundBase, uGroundH, uRays;
   uniform vec3 uHaze, uSunCol, uSunDir;
+  uniform sampler2D tLoaded;
+  uniform float uEdge, uEdgeFar, uLoadedCell, uLoadedN;
+  uniform vec2 uLoadedAt;
+  uniform vec4 uClearing;
   varying vec2 vUv;
   ${VIEWPOS}
+  // The haze a city lies in when it is seen from far up (see edge, below): over the last 500 m before a map tile
+  // that is not there, and past the clearing around its middle.
+  float edgeHaze(vec2 p) {
+    vec2 t = (p - uLoadedAt) / uLoadedCell, i = floor(t), f = t - i;
+    float gap = 9.0;
+    for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+      vec2 o = vec2(float(x), float(y));
+      if (texture2D(tLoaded, (i + o + 0.5) / uLoadedN).r > 0.5) continue;
+      gap = min(gap, length(max(max(o - f, f - o - 1.0), 0.0)));
+    }
+    return max(1.0 - smoothstep(0.0, 500.0, gap * uLoadedCell), uEdgeFar * smoothstep(uClearing.z, uClearing.w, length(p - uClearing.xy)));
+  }
   // Optical depth of an exponential ground-fog layer along a straight ray.
   float fogDepth(float y0, float y1, float d) {
     float a = exp(-clamp((y0 - uGroundBase) / uGroundH, -2.0, 30.0));
@@ -120,6 +136,7 @@ const COMPOSITE = /* glsl */ `
       vec3 fc = uHaze * 1.05 + uSunCol * (0.06 + phase * 0.5);
       col.rgb = mix(col.rgb, fc, f * (sky ? 0.85 : 1.0));
     }
+    if (uEdge > 0.0 && !sky) col.rgb = mix(col.rgb, uHaze, uEdge * edgeHaze(wp.xz));
     col.rgb += texture2D(tRays, vUv).rgb * uRays;
     if (uExpoOn > 0.0) col.rgb *= clamp(uExpoKey / exp(texture2D(tExpo, vec2(0.5)).r), uExpoMin, uExpoMax);
     // Cap HDR spikes (a mirror-sharp sun glint off a pond or a pane can be thousands of times
@@ -162,6 +179,9 @@ const RAYBLUR = /* glsl */ `
     gl_FragColor = vec4(sum / wsum, 1.0);
   }`;
 
+/** Which map tiles of the detailed city are there: a square of `uN` by `uN` cells, its corner at `uOrigin`. */
+export interface LoadedTiles { uMask: { value: THREE.Texture | null }; uOrigin: { value: THREE.Vector2 }; uCell: { value: number }; uN: { value: number } }
+
 export class AtmospherePass extends Pass {
   /** Ambient occlusion strength (0 off). */
   ao = 0.4;
@@ -178,6 +198,13 @@ export class AtmospherePass extends Pass {
   readonly sunDir = new THREE.Vector3(0, 1, 0);
   readonly sunColor = new THREE.Color(1, 1, 1);
   readonly haze = new THREE.Color(0.7, 0.75, 0.8);
+  /**
+   * The city map from far up: the detailed city ends at its last map tile, and past it lies the coarse ground of the
+   * horizon, in other colors. The horizon's haze closes over that edge. `share`: how thick it is (0: none, as on the
+   * street). `loaded`: which tiles are there (earth/style.ts). Nothing within `from` meters of (x, z) is in it but the
+   * edge itself; all past `to` is, as far as `far` (0..1) says.
+   */
+  readonly edge = { share: 0, far: 1, x: 0, z: 0, from: 1, to: 2, loaded: null as LoadedTiles | null };
   /** Outdoor effects (haze, fog, shafts) only apply to this scene; AO applies everywhere. */
   outdoor: THREE.Scene | null = null;
   scene: THREE.Scene | null = null;
@@ -262,6 +289,7 @@ export class AtmospherePass extends Pass {
         tRefl: { value: null }, tLight: { value: null }, tExpo: { value: null }, tCloud: { value: null },
         uCloudOn: { value: 0 }, uCloudBase: { value: 950 }, uCloudTop: { value: 1850 },
         tCloudShadow: { value: null }, uCSOn: { value: 0 }, uCSExtent: { value: 12000 }, uCSCenter: { value: new THREE.Vector2() }, uCSDir: { value: new THREE.Vector3(0, 1, 0) },
+        tLoaded: { value: null }, uEdge: { value: 0 }, uEdgeFar: { value: 1 }, uLoadedAt: { value: new THREE.Vector2() }, uLoadedCell: { value: 1 }, uLoadedN: { value: 1 }, uClearing: { value: new THREE.Vector4(0, 0, 1, 2) },
         uReflOn: { value: 0 }, uLightOn: { value: 0 }, uAmbRef: { value: 0.1 }, uExpoOn: { value: 0 }, uExpoKey: { value: 0.2 }, uExpoMin: { value: 0.7 }, uExpoMax: { value: 1.7 }, uDebug: { value: 0 },
       },
       vertexShader: VERT, fragmentShader: COMPOSITE, depthTest: false, depthWrite: false,
@@ -383,6 +411,12 @@ export class AtmospherePass extends Pass {
     cu.uGround.value = outdoor && depth ? this.ground : 0;
     cu.uGroundBase.value = this.groundBase;
     cu.uGroundH.value = this.groundH;
+    const edge = this.edge, tiles = edge.loaded;
+    cu.uEdge.value = outdoor && depth && tiles?.uMask.value ? edge.share : 0;
+    cu.tLoaded.value = tiles?.uMask.value ?? this.black;
+    if (tiles) { cu.uLoadedAt.value.copy(tiles.uOrigin.value); cu.uLoadedCell.value = tiles.uCell.value; cu.uLoadedN.value = tiles.uN.value; }
+    cu.uEdgeFar.value = edge.far;
+    cu.uClearing.value.set(edge.x, edge.z, edge.from, edge.to);
     cu.uHaze.value.copy(this.haze);
     cu.uSunCol.value.copy(this.sunColor);
     cu.uSunDir.value.copy(this.sunDir);
@@ -390,6 +424,9 @@ export class AtmospherePass extends Pass {
     renderer.setRenderTarget(this.renderToScreen ? null : this.target ?? writeBuffer);
     this.quad.render(renderer);
   }
+
+  /** Nobody looks: what every frame that shows it makes anew. (Not the clouds, 5 MB, and not how bright it was: both come from many frames.) */
+  rest() { for (const t of [this.aoRT, this.rayA, this.rayB, this.reflections.rt, this.lightField.rt]) t.dispose(); }
 
   dispose() {
     for (const t of [this.aoRT, this.rayA, this.rayB]) t.dispose();

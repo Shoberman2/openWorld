@@ -76,7 +76,7 @@ function fileName(path: unknown): string {
   return name.length <= 60 && /^(?:[\p{L}\p{N}_@+()[\] .-]*\.\w{1,12}|[A-Z][A-Za-z]+file|LICENSE|README)$/u.test(name) && !isPrivate(name) && name.search(ADDRESS) < 0 && name.search(EMAIL) < 0 ? name.length > 40 ? `${name.slice(0, 39)}…` : name : '';
 }
 
-/** The same for a tool, by the names Claude Code, Codex, Grok Build and SSHCode give them. */
+/** The same for a tool, by the names Claude Code, Codex, Grok Build and Local IDE give them. */
 export function toolStep(tool: string, input: Record<string, unknown> = {}): string {
   const name = tool.replace(/^.*__/, '').toLowerCase().replace(/[^a-z]/g, '');
   const command = input.command ?? input.cmd, file = fileName(input.file_path ?? input.target_file ?? input.path ?? input.filePath);

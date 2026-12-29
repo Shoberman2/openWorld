@@ -22,14 +22,14 @@ You need no AI key and no AI app to work on the world. `npm run demo` plays samp
 
 ## Ground rules
 
-- **OpenWorld only shows work.** It starts, answers, approves and stops nothing, and has no chat. Work goes on in the app it was started in.
+- **Act only through the operator and the buttons, by each app's own official way.** OpenWorld never answers an approval or a question of an agent for you, and never types into a session that is at work, waits for you, hit a problem or cannot say how it stands.
 - **Keys never reach the browser and never get logged.** Anything that touches `~/.openworld/config.json`, `server/providers/` or the reading of other apps' sessions gets extra review.
-- **Original art only.** Models, textures and characters must be your own work or under a license that allows redistribution (CC0, CC BY, MIT…). Say where they come from in the pull request. No logos or trademarks of real brands, with one exception: an agent wears the mark of the AI company whose model it runs on, unchanged and in the company's own colors, only to show whose model is working.
+- **Original art only.** Models, textures and characters must be your own work or under a license that allows redistribution (CC0, CC BY, MIT…). Say where they come from in the pull request. No logos or trademarks of real brands, with one exception: the mark of the AI company whose model an agent runs on is shown beside it, unchanged and in the company's own colors, only to say whose model is working. The characters in the city are drawings of our own.
 - **Respect the map data licenses.** Map data is © OpenStreetMap contributors and must stay attributed.
 - **Be kind.** Assume good intent, review the code, not the person.
 
 ## Where things live
 
-See "How it's built" in [README.md](README.md). Good first areas: a new starting city or a new look for the city (both walked through in [docs/make-it-yours.md](docs/make-it-yours.md)), store interiors (`client/src/rooms/stores.ts`), landmarks (`client/src/earth/landmarks/`), and the sessions of more apps (`server/local-sessions.ts`).
+See "How it's built" in [README.md](README.md). Good first areas: a new place to start in or a new look for the city (both walked through in [docs/make-it-yours.md](docs/make-it-yours.md)), store interiors (`client/src/rooms/stores.ts`), landmarks (`client/src/earth/landmarks/`), and the sessions of more apps (`server/session-apps.ts`).
 
 By contributing you agree that your contributions are licensed under the MIT License in [LICENSE](LICENSE).

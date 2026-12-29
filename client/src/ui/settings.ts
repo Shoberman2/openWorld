@@ -1,34 +1,38 @@
-// Settings: every control (click a key, press a new one), display and sound, and the live location
-// readout that used to sit top left. Opens from the gear button, the Settings key, or the landing page.
+// Settings, as Operations has them: one sheet at the side, over the city or the start screen, and what you would look for
+// first comes first. Then the city, what is linked to it, every key (click one, press a new one), your team, and what this is.
 import { ACTIONS, RESERVED, keyName, keymap, type ActionGroup } from '../keymap.ts';
 import { prefs, setPref, onPrefs, applyQuality } from '../prefs.ts';
 import { ATTRIBUTION, lookLabels, type HudLocation } from './hud.ts';
 import { openPanel, panelOpen, toast, type Panel } from './panel.ts';
 import { showDownloads } from '../download.ts';
-import { DEMO } from '../demo.ts';
+import { planUsage } from './planUsage.ts';
+import { DEMO, REPO_URL } from '../demo.ts';
 import { canNotify, setNotify } from '../background.ts';
 import { esc } from '../interact.ts';
 import { agentsTab } from './agentKeys.ts';
 import { teamTab } from '../team/settingsTab.ts';
 import { Ear } from '../voice/ear.ts';
+import { zoomWords } from '../city/hands.ts';
+import { rebuild } from '../start/where.ts';
 import './settings.css';
 import { WEATHERS } from './nowBar.ts';
 
-type Tab = 'controls' | 'agents' | 'team' | 'display' | 'location';
+export type Tab = 'general' | 'city' | 'agents' | 'controls' | 'team' | 'about';
+const TABS: [Tab, string][] = [['general', 'General'], ['city', 'City'], ['agents', DEMO ? 'Get the app' : 'Connections'], ['controls', 'Controls'], ['team', 'Team'], ['about', 'About']];
 
-/** Live data the in-game Settings can show; the landing page has none. */
-interface SettingsSource { location: () => HudLocation | null }
+/** What there is only in the city, and not on the first page: where you are, your project folders, and the setup once more. */
+interface SettingsSource { location: () => HudLocation | null; folders(): void; setup(): void }
 let source: SettingsSource | null = null;
+/** (While the start screen is up the city is only behind it, and so would be whatever opens there.) */
+const inTheCity = () => !!source && !document.body.classList.contains('at-start');
 let current: Panel | null = null;
-
-const GROUPS: ActionGroup[] = ['Moving', 'Flying', 'World', 'Vehicles'];
 
 // The location card is a Settings choice; the old city HUD's chips follow it too.
 const applyLocationPref = () => document.body.classList.toggle('show-location', prefs.showLocation);
 applyLocationPref();
 onPrefs(applyLocationPref);
 
-/** In-game: live location data. Settings open from Activity or the Settings key. */
+/** In-game: live location data. */
 export function installSettings(src: SettingsSource) {
   source = src;
 }
@@ -38,49 +42,190 @@ export function toggleSettings(tab?: Tab) {
   else if (!panelOpen()) openSettings(tab);
 }
 
-export function openSettings(tab: Tab = 'controls') {
-  const panel = openPanel({ title: 'Settings', subtitle: 'Controls, GitHub, display and sound', avatar: '⚙', color: '#d7dde8', wide: true });
+export function openSettings(tab: Tab = 'general') {
+  const from = document.activeElement as HTMLElement | null, panel = openPanel({ title: 'Settings', wide: true });
   current = panel;
   panel.el.classList.add('settings-panel');
+  panel.el.setAttribute('role', 'dialog');
+  panel.el.setAttribute('aria-label', 'Settings');
+  // Beside the sheet is the way out as well.
+  const room = document.getElementById('panel-root')!, beside = (e: Event) => { if (e.target === room) panel.close(); };
+  room.addEventListener('click', beside);
   // Before anything in here can go wrong: closing it always gives the page back.
   let cleanup: (() => void) | null = null;
-  panel.onClose(() => { cleanup?.(); current = null; document.body.classList.remove('settings-open'); });
+  panel.onClose(() => {
+    cleanup?.();
+    current = null;
+    room.removeEventListener('click', beside);
+    document.body.classList.remove('settings-open');
+    // The keyboard goes back to where it came from.
+    if (from && from !== document.body && from.isConnected) from.focus({ preventScroll: true });
+  });
   document.body.classList.add('settings-open');
-  const tabs: [Tab, string][] = [['controls', 'Controls'], ['agents', DEMO ? 'Get the app' : 'GitHub & apps'], ['team', 'Team'], ['display', 'Display & sound'], ['location', 'Location']];
   panel.body.innerHTML = `
-    <div class="st-tabs" role="tablist">${tabs.map(([id, label]) => `<button role="tab" data-tab="${id}">${label}</button>`).join('')}</div>
-    <div class="st-page"></div>`;
-  const page = panel.body.querySelector<HTMLElement>('.st-page')!;
+    <div class="st-tabs" role="tablist" aria-label="Settings">${TABS.map(([id, label]) => `<button type="button" role="tab" data-tab="${id}" data-name="${label}">${label}</button>`).join('')}</div>
+    <div class="st-page" role="tabpanel"></div>`;
+  const page = panel.body.querySelector<HTMLElement>('.st-page')!, tabs = [...panel.body.querySelectorAll<HTMLButtonElement>('[data-tab]')];
 
   const show = (t: Tab) => {
     cleanup?.();
     cleanup = null;
-    panel.body.querySelectorAll<HTMLElement>('[data-tab]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === t)));
-    if (t === 'controls') cleanup = controls(page);
-    else if (t === 'agents') {
-      if (DEMO) {
-        page.innerHTML = '<div class="st-intro"><p>The agents and projects in this demo are samples. The 1.0.18 app is an older version without Activity.</p><button type="button" class="st-btn" aria-haspopup="dialog">Download app</button></div>';
-        page.querySelector('button')!.addEventListener('click', showDownloads);
-      } else cleanup = agentsTab(page);
-    }
-    else if (t === 'team') cleanup = teamTab(page);
-    else if (t === 'display') cleanup = display(page);
-    else cleanup = location(page);
+    for (const b of tabs) { const on = b.dataset.tab === t; b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; if (on) b.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }
+    page.setAttribute('aria-label', TABS.find(([id]) => id === t)![1]);
+    if (t === 'agents' && DEMO) {
+      page.innerHTML = '<div class="st-intro"><p>The agents and projects in this demo are samples. Use the desktop app to follow your own sessions and talk to the operator.</p><button type="button" class="st-btn" aria-haspopup="dialog">Download app</button></div>';
+      page.querySelector('button')!.addEventListener('click', showDownloads);
+    } else cleanup = { general, city, agents, controls, team: teamTab, about }[t](page);
     panel.body.scrollTop = 0;
   };
-  panel.body.querySelectorAll<HTMLElement>('[data-tab]').forEach((b) => b.addEventListener('click', () => show(b.dataset.tab as Tab)));
-  show(source || tab !== 'location' ? tab : 'controls');
+  /** What OpenWorld is connected to, and under it how much of your plans is used. */
+  const agents = (el: HTMLElement) => {
+    const part = document.createElement('div'), usage = planUsage(), leave = agentsTab(part, inTheCity() ? () => { panel.close(); source!.folders(); } : undefined);
+    el.replaceChildren(part, usage.el);
+    return () => { leave(); usage.stop(); };
+  };
+  for (const b of tabs) b.addEventListener('click', () => show(b.dataset.tab as Tab));
+  panel.body.querySelector('.st-tabs')!.addEventListener('keydown', (e) => {
+    const step = { ArrowRight: 1, ArrowLeft: -1 }[(e as KeyboardEvent).key], i = tabs.indexOf(document.activeElement as HTMLButtonElement);
+    if (!step || i < 0) return;
+    e.preventDefault(); e.stopPropagation();
+    const next = tabs[(i + step + tabs.length) % tabs.length];
+    show(next.dataset.tab as Tab); next.focus();
+  });
+  // A row is its switch, or its list of choices, from end to end. (Not where words were marked to copy them.)
+  panel.body.addEventListener('click', (e) => {
+    const at = e.target as HTMLElement, line = at.closest('.st-row');
+    if (!line || at.closest('button, a, input, select, summary') || String(getSelection() ?? '')) return;
+    const one = line.querySelector<HTMLElement>('.st-switch:not(:disabled)');
+    if (one) { one.click(); return; }
+    try { line.querySelector('select')?.showPicker(); } catch { /* An older browser: the list itself opens it. */ }
+  });
+  show(tab);
+  // (The sheet has the keyboard, and not the first word in it: nothing is outlined before a key was used.)
+  panel.el.tabIndex = -1;
+  panel.el.focus({ preventScroll: true });
   return panel;
 }
 
-/** In the game, which tier Auto picked for this computer (the engine stamps it on the page). */
-function autoNote() {
-  const t = document.documentElement.dataset.quality;
-  if (prefs.quality !== 'auto' || !t) return '';
-  return `Auto is using <b>${t === 'ultra' ? 'Ultra' : t === 'low' ? 'Performance' : 'High'}</b> on this computer. `;
+// ---------- What the pages are made of ----------
+
+/** One row: what it is, a few words where they are needed, and the control at its end. */
+const row = (label: string, sub: string, control: string, as = 'div') => `<${as} class="st-row"><span class="st-act"><b>${esc(label)}</b>${sub && `<span>${sub}</span>`}</span>${control}</${as}>`;
+const toggle = (id: string, label: string, sub: string, on: boolean) => row(label, esc(sub), `<button type="button" class="st-switch" role="switch" aria-checked="${on}" data-toggle="${id}" aria-label="${esc(label)}"><i></i></button>`);
+const pick = (id: string, label: string, sub: string, now: string, options: readonly (readonly [string, string])[]) => row(label, sub, `<select data-pick="${id}">${options.map(([value, name]) => `<option value="${value}"${value === now ? ' selected' : ''}>${esc(name)}</option>`).join('')}</select>`, 'label');
+const group = (title: string, rows: string[], after = '') => `<section class="st-group">${title && `<h4>${title}</h4>`}<div class="st-list">${rows.join('')}</div>${after}</section>`;
+const fine = (text: string) => `<p class="st-fine">${text}</p>`;
+
+/** Every choice that is kept with the preferences, by the name its control has. */
+const SWITCHES: Record<string, () => void> = {
+  loc: () => setPref('showLocation', !prefs.showLocation),
+  'tour-agents': () => setPref('tourAgents', !prefs.tourAgents),
+  bubbles: () => setPref('taskBubbles', !prefs.taskBubbles),
+  'keep-weather': () => setPref('keepWeather', !prefs.keepWeather),
+  look: () => { lookLabels.on = !lookLabels.on; },
+  sound: () => setPref('muted', !prefs.muted),
+  'voice-replies': () => setPref('voiceReplies', !prefs.voiceReplies),
+  'voice-keep': () => setPref('voiceKeep', !prefs.voiceKeep),
+};
+const PICKS: Record<string, (to: string) => void> = {
+  start: (to) => setPref('startView', to as typeof prefs.startView),
+  angle: (to) => setPref('mapAngle', to as typeof prefs.mapAngle),
+  clock: (to) => setPref('clock', to as typeof prefs.clock),
+  weather: (to) => setPref('weather', to as typeof prefs.weather),
+  // (What it draws with is set up when the page loads.)
+  quality: (to) => applyQuality(to as typeof prefs.quality, rebuild),
+};
+/** A page of rows: drawn again whenever something on it was changed. */
+function choices(page: HTMLElement, draw: () => string) {
+  const render = () => {
+    const had = page.contains(document.activeElement) ? document.activeElement as HTMLElement : null, key = had && ['toggle', 'chat', 'style', 'pick'].find((k) => had.dataset[k]);
+    page.innerHTML = draw();
+    if (key) page.querySelector<HTMLElement>(`[data-${key}="${CSS.escape(had!.dataset[key]!)}"]`)?.focus({ preventScroll: true });
+  };
+  const onClick = (e: MouseEvent) => {
+    const t = (e.target as HTMLElement).closest<HTMLElement>('[data-toggle],[data-style],[data-chat],[data-setup]');
+    if (!t) return;
+    if ('setup' in t.dataset) { current?.close(); source?.setup(); return; }
+    if (t.dataset.style) setPref('look', t.dataset.style as typeof prefs.look);
+    else if (t.dataset.chat) setPref('chatTheme', t.dataset.chat === 'dark' ? 'dark' : 'light');
+    else if (t.dataset.toggle === 'notify') {
+      const on = !prefs.notify;
+      void setNotify(on).then((problem) => {
+        if (problem) toast(esc(problem), 9000);
+        if (page.contains(t)) render();
+      });
+      return;
+    } else SWITCHES[t.dataset.toggle!]?.();
+    render();
+  };
+  const onInput = (e: Event) => {
+    const r = e.target as HTMLInputElement;
+    if (r.dataset.pick) { PICKS[r.dataset.pick]?.(r.value); render(); return; }
+    if (r.type !== 'range') return;
+    setPref('volume', Number(r.value) / 100);
+    r.nextElementSibling!.textContent = `${r.value}%`;
+  };
+  page.addEventListener('click', onClick);
+  page.addEventListener('input', onInput);
+  render();
+  return () => { page.removeEventListener('click', onClick); page.removeEventListener('input', onInput); };
 }
 
+// ---------- General ----------
+
+const general = (page: HTMLElement) => choices(page, () => {
+  const speak = keymap.keys('speak')[0], volume = Math.round(prefs.volume * 100);
+  return group('', [
+    row('Look', '', `<span class="st-seg" role="radiogroup" aria-label="Look">${(['light', 'dark'] as const).map((t) => `<button type="button" data-chat="${t}" role="radio" aria-checked="${prefs.chatTheme === t}">${t === 'light' ? 'Light' : 'Dark'}</button>`).join('')}</span>`),
+    pick('start', DEMO ? 'A city opens on' : 'OpenWorld opens on', '', DEMO && prefs.startView === 'start' ? 'map' : prefs.startView, [...(DEMO ? [] : [['start', 'Start screen'] as const]), ['map', DEMO ? 'The map' : 'The city'], ['street', 'The street']]),
+    ...(DEMO || !canNotify() ? [] : [toggle('notify', 'Notifications', 'When an agent finishes or needs you.', prefs.notify)]),
+    ...(DEMO || !inTheCity() ? [] : [row('Setup', 'The operator’s name, your folders and notifications.', '<button type="button" class="st-btn" data-setup>Start again</button>')]),
+  ]) + group('Sound And Voice', [
+    toggle('sound', 'Sound', 'The city, and a chime when an agent needs you.', !prefs.muted),
+    ...(prefs.muted ? [] : [
+      row('Volume', '', `<span class="st-vol"><input type="range" min="0" max="100" step="1" value="${volume}" aria-label="Volume"><output>${volume}%</output></span>`),
+      ...(Ear.supported() ? [toggle('voice-replies', 'Read answers aloud', '', prefs.voiceReplies)] : []),
+    ]),
+    ...(!Ear.supported() ? [] : [row('Talk to the city', 'Press the microphone and say “Show the map” or “Make it night”.', speak ? `<kbd class="st-key fixed">${esc(keyName(speak))}</kbd>` : ''),
+    toggle('voice-keep', 'Keep listening', 'Until you press the microphone again.', prefs.voiceKeep)]),
+  ], Ear.supported() ? fine('Your voice becomes words on this computer and is never sent anywhere. The first time, it downloads a speech model.') : '');
+});
+
+// ---------- City ----------
+
+const STYLES = [['smooth', 'Realistic'], ['toy', 'Toy'], ['animated', 'Animated'], ['pixel', 'Pixel']] as const;
+/** In the city, what Automatic picked for this computer (the engine stamps it on the page). */
+function autoNote() {
+  const t = document.documentElement.dataset.quality;
+  return prefs.quality === 'auto' && t ? `Automatic is ${t === 'ultra' ? 'Ultra' : t === 'low' ? 'Performance' : 'High'} on this computer.` : '';
+}
+const city = (page: HTMLElement) => choices(page, () => `
+  <section class="st-group"><h4>Style</h4>
+    <div class="st-tiles" role="radiogroup" aria-label="Style">${STYLES.map(([id, label]) => `<button type="button" data-style="${id}" role="radio" aria-checked="${prefs.look === id}"><img src="/start/look-${id}.webp" width="330" height="216" alt=""><span>${label}</span></button>`).join('')}</div>
+  </section>
+  ${group('Day And Weather', [
+    pick('clock', 'Time of day', prefs.clock === 'work' ? 'Day while agents work, dusk when they rest.' : '', prefs.clock, [['work', 'Follows the work'], ['real', 'My clock'], ['city', 'A day in 24 minutes']]),
+    pick('weather', 'Weather', '', prefs.weather, WEATHERS.map((w) => [w.id, w.id === 'live' ? 'Real weather' : w.label] as const)),
+    toggle('keep-weather', 'Same weather everywhere', '', prefs.keepWeather),
+  ])}
+  ${group('On The Map', [
+    pick('angle', 'Angle', '', prefs.mapAngle, [['auto', 'Usual'], ['skyline', 'Low'], ['overhead', 'From above']]),
+    toggle('bubbles', 'What agents are doing', 'On the cards over the buildings, and in speech bubbles.', prefs.taskBubbles),
+    toggle('tour-agents', 'Visit agents by itself', 'When you leave the city alone for a while.', prefs.tourAgents),
+  ])}
+  ${group('On The Street', [
+    toggle('look', 'Building names', 'Of the one you look at.', lookLabels.on),
+    toggle('loc', 'Where I am', 'Address, height and direction, in the corner.', prefs.showLocation),
+  ])}
+  ${group('Graphics', [
+    pick('quality', 'Quality', autoNote(), prefs.quality, [['auto', 'Automatic'], ['ultra', 'Ultra'], ['high', 'High'], ['low', 'Performance']]),
+  ], fine('Ultra is the sharpest. Performance suits an older computer. The city loads again when you change it.'))}`);
+
 // ---------- Controls ----------
+
+const GROUPS: [ActionGroup, string][] = [['World', 'City'], ['Moving', 'On Foot'], ['Vehicles', 'Vehicles'], ['Flying', 'In The Air']];
+/** One that is always the same. */
+const still = (label: string, how: string) => row(label, '', `<span class="st-how">${how}</span>`);
 
 function controls(page: HTMLElement) {
   let capture: { id: string; slot: 0 | 1 } | null = null;
@@ -88,34 +233,30 @@ function controls(page: HTMLElement) {
 
   const render = () => {
     page.innerHTML = `
-      <div class="st-intro">
-        <p>Click a key to change it, then press the new one. <b>Esc</b> cancels, <b>Backspace</b> clears. If the key was already in use, the two actions swap.</p>
-        <button class="st-btn" data-reset-all>Reset all to defaults</button>
-      </div>
-      ${note ? `<div class="st-note">${note}</div>` : ''}
-      ${GROUPS.map((g) => `
+      ${group('Mouse And Trackpad', [
+        still('Move the city', 'Drag'),
+        still('Zoom', zoomWords().replace(/ to zoom$/, '')),
+        still('Turn the city', 'Shift and drag'),
+        still('Look around on the street', 'Click, then move'),
+      ])}
+      ${GROUPS.map(([g, title], i) => `
         <section class="st-group">
-          <h4>${g}</h4>
-          ${ACTIONS.filter((a) => a.group === g).map((a) => {
+          <div class="st-head"><h4>${title}</h4>${i || ACTIONS.every((a) => keymap.isDefault(a.id)) ? '' : '<button type="button" class="st-btn" data-reset-all>Reset keys</button>'}</div>
+          ${i ? '' : `<p class="st-note" role="status">${note || (capture ? 'Press the new key. Esc cancels, Backspace clears.' : 'Click a key to change it.')}</p>`}
+          <div class="st-list">${ACTIONS.filter((a) => a.group === g).map((a) => {
             const keys = keymap.keys(a.id);
             const slot = (i: 0 | 1) => {
               const k = keymap.slots(a.id)[i];
               const on = capture?.id === a.id && capture.slot === i;
-              return `<button class="st-key${on ? ' capturing' : ''}${k ? '' : ' empty'}" data-bind="${a.id}" data-slot="${i}" title="${on ? 'Press a key' : 'Click to change'}">${on ? 'Press a key…' : k ? esc(keyName(k)) : i === 0 ? 'Unbound' : '+'}</button>`;
+              return `<button type="button" class="st-key${on ? ' capturing' : ''}${k ? '' : ' empty'}" data-bind="${a.id}" data-slot="${i}" title="${on ? 'Press a key' : k ? 'Click to change' : 'Add a key'}"${k || on ? '' : ` aria-label="Add a key for ${esc(a.label)}"`}>${on ? 'Press a key' : k ? esc(keyName(k)) : '+'}</button>`;
             };
             return `
             <div class="st-row${keys.length ? '' : ' unbound'}">
               <div class="st-act"><b>${esc(a.label)}</b>${a.hint ? `<span>${esc(a.hint)}</span>` : ''}</div>
-              <div class="st-keys">${slot(0)}${slot(1)}<button class="st-undo" data-reset="${a.id}" title="Back to ${esc(a.defaults.filter(Boolean).map((k) => keyName(k!)).join(' / '))}" ${keymap.isDefault(a.id) ? 'hidden' : ''}>↺</button></div>
+              <div class="st-keys">${keymap.isDefault(a.id) ? '' : `<button type="button" class="st-btn ghost" data-reset="${a.id}" title="Back to ${esc(a.defaults.filter(Boolean).map((k) => keyName(k!)).join(' / '))}">Reset</button>`}${slot(0)}${slot(1)}</div>
             </div>`;
-          }).join('')}
-        </section>`).join('')}
-      <section class="st-group">
-        <h4>Always</h4>
-        <div class="st-row fixed"><div class="st-act"><b>Look around</b><span>Click the game, then move the mouse · wheel zooms the camera</span></div><div class="st-keys"><span class="st-key fixed">Mouse</span></div></div>
-        <div class="st-row fixed"><div class="st-act"><b>Close · release the mouse</b></div><div class="st-keys"><span class="st-key fixed">Esc</span></div></div>
-        <div class="st-row fixed"><div class="st-act"><b>Photo mode menu</b><span>Choose and change settings in photo mode</span></div><div class="st-keys"><span class="st-key fixed">↑ ↓ ← →</span></div></div>
-      </section>`;
+          }).join('')}${g === 'World' ? still('Close, or back up to the map', 'Esc') + still('Let go of the mouse while you hold it', 'Alt') + still('Choose in photo mode', '↑ ↓ ← →') : ''}</div>
+        </section>`).join('')}`;
   };
 
   const onClick = (e: MouseEvent) => {
@@ -167,170 +308,36 @@ function controls(page: HTMLElement) {
   return () => { page.removeEventListener('click', onClick); window.removeEventListener('keydown', onKey, true); };
 }
 
-// ---------- Display & sound ----------
+// ---------- About ----------
 
-function display(page: HTMLElement) {
-  const render = () => {
-    page.innerHTML = `
-      <section class="st-group">
-        <h4>On screen</h4>
-        ${toggle('loc', 'Location panel', 'Coordinates, altitude, heading, weather and address in the top-left corner. Always in Settings › Location.', prefs.showLocation)}
-        ${toggle('look', 'Building names', 'Name and address of the building in the middle of the view.', lookLabels.on)}
-        <div class="st-row">
-          <div class="st-act"><b>Panel color</b><span>Panels open white. Dark suits a night in the city.</span></div>
-          <div class="st-seg" role="radiogroup" aria-label="Panel color">
-            <button data-chat="light" role="radio" aria-checked="${prefs.chatTheme === 'light'}">Light</button>
-            <button data-chat="dark" role="radio" aria-checked="${prefs.chatTheme === 'dark'}">Dark</button>
-          </div>
-        </div>
-        ${DEMO || !canNotify() ? '' : toggle('notify', 'Agent notifications', 'A desktop notification when an agent finishes or needs you while OpenWorld is in the background. The tab always shows who is working and who is waiting.', prefs.notify)}
-      </section>
-      <section class="st-group">
-        <h4>City Activity</h4>
-        <label class="st-row"><span class="st-act"><b>Map angle</b><span>Choose the skyline, a view from above or the usual angle for each city.</span></span>
-          <select data-angle>${[['auto','City default'],['skyline','Skyline'],['overhead','Overhead']].map(([id,label]) => `<option value="${id}" ${prefs.mapAngle === id ? 'selected' : ''}>${label}</option>`).join('')}</select>
-        </label>
-        ${toggle('tour-agents', 'Follow agents when idle', 'Visit agents automatically when you leave the city map open.', prefs.tourAgents)}
-        <label class="st-row"><span class="st-act"><b>Time of day</b><span>Agent activity brings daylight as work picks up. The city settles into dusk when agents rest.</span></span>
-          <select data-clock>${[['work','Agent activity'],['real','My clock'],['city','24-minute day']].map(([id,label]) => `<option value="${id}" ${prefs.clock === id ? 'selected' : ''}>${label}</option>`).join('')}</select>
-        </label>
-        <label class="st-row"><span class="st-act"><b>Weather</b><span>Live follows the location on the map. Pick a condition to override it.</span></span>
-          <select data-weather>${WEATHERS.map(w => `<option value="${w.id}" ${prefs.weather === w.id ? 'selected' : ''}>${w.label}</option>`).join('')}</select>
-        </label>
-        ${toggle('keep-weather', 'Keep weather across cities', 'Carry your chosen conditions to the next city.', prefs.keepWeather)}
-        ${toggle('bubbles', 'Speech bubbles', 'Working agents say what they are doing.', prefs.taskBubbles)}
-      </section>
-      <section class="st-group">
-        <h4>Graphics</h4>
-        <div class="st-row">
-          <div class="st-act"><b>Look</b><span>Toy is a bright model city, sharp where you look and soft around it. Realistic is the full picture. Animated draws the same city like an animated film, with ink lines and flat, bright color. Pixel draws it in chunky pixels. Switches right away.</span></div>
-          <div class="st-seg" role="radiogroup" aria-label="Look">
-            <button data-style="toy" role="radio" aria-checked="${prefs.look === 'toy'}">Toy</button>
-            <button data-style="smooth" role="radio" aria-checked="${prefs.look === 'smooth'}">Realistic</button>
-            <button data-style="animated" role="radio" aria-checked="${prefs.look === 'animated'}">Animated</button>
-            <button data-style="pixel" role="radio" aria-checked="${prefs.look === 'pixel'}">Pixel</button>
-          </div>
-        </div>
-        <div class="st-row">
-          <div class="st-act"><b>A city opens on</b><span>The map shows the whole city from above with every project and who is working. The street puts you where you stand. Press ${keymap.label('city-view')} to switch at any time.</span></div>
-          <div class="st-seg" role="radiogroup" aria-label="A city opens on">
-            <button data-start="map" role="radio" aria-checked="${prefs.startView === 'map'}">The map</button>
-            <button data-start="street" role="radio" aria-checked="${prefs.startView === 'street'}">The street</button>
-          </div>
-        </div>
-        <div class="st-row">
-          <div class="st-act"><b>Quality</b><span>Ultra renders up to 4K with sharper shadows, finer ambient occlusion, extra antialiasing and more of the city in detail, and lowers the resolution by itself if frames run long. Performance renders less and streams a smaller area: for older laptops and VR. ${autoNote()}Changing it reloads; you'll be right back.</span></div>
-          <div class="st-seg" role="radiogroup">
-            <button data-q="auto" aria-checked="${prefs.quality === 'auto'}">Auto</button>
-            <button data-q="ultra" aria-checked="${prefs.quality === 'ultra'}">Ultra</button>
-            <button data-q="high" aria-checked="${prefs.quality === 'high'}">High</button>
-            <button data-q="low" aria-checked="${prefs.quality === 'low'}">Performance</button>
-          </div>
-        </div>
-      </section>
-      <section class="st-group">
-        <h4>Sound</h4>
-        ${toggle('sound', 'Sound', 'Wind, traffic, the city, the chime when an agent needs you, and what the city says aloud. Off until you turn it on here.', !prefs.muted)}
-        <div class="st-row">
-          <div class="st-act"><b>Volume</b><span>How loud it is once sound is on.</span></div>
-          <div class="st-vol"><input type="range" min="0" max="100" step="1" value="${Math.round(prefs.volume * 100)}" aria-label="Volume"><output>${Math.round(prefs.volume * 100)}%</output></div>
-        </div>
-      </section>
-      ${Ear.supported() ? `<section class="st-group">
-        <h4>Voice</h4>
-        <div class="st-row">
-          <div class="st-act"><b>Speak</b><span>Press Speak in Activity${keymap.keys('speak')[0] ? `, or ${keymap.label('speak')},` : ''} and say what you want: "Show the map", "Make it night", "Let it snow", "Go to" a project by name${DEMO ? '' : ', "Visit the Chairman"'}. Your voice is turned into words on this computer and is never sent anywhere. The first time, it downloads a speech model.</span></div>
-        </div>
-        ${toggle('voice-replies', 'Say it aloud', 'What was done is said aloud, when Sound is on.', prefs.voiceReplies)}
-        ${toggle('voice-keep', 'Keep listening', 'The microphone stays on after you press Speak, until you press it again or say "Stop listening".', prefs.voiceKeep)}
-      </section>` : ''}`;
-  };
-  const onClick = (e: MouseEvent) => {
-    const t = (e.target as HTMLElement).closest<HTMLElement>('[data-toggle],[data-q],[data-style],[data-start],[data-chat]');
-    if (!t) return;
-    if (t.dataset.q) { if (t.dataset.q !== prefs.quality) applyQuality(t.dataset.q as typeof prefs.quality); return; }
-    if (t.dataset.style) { setPref('look', t.dataset.style === 'pixel' ? 'pixel' : t.dataset.style === 'animated' ? 'animated' : t.dataset.style === 'smooth' ? 'smooth' : 'toy'); render(); return; }
-    if (t.dataset.start) { setPref('startView', t.dataset.start === 'street' ? 'street' : 'map'); render(); return; }
-    if (t.dataset.chat) { setPref('chatTheme', t.dataset.chat === 'dark' ? 'dark' : 'light'); render(); return; }
-    const id = t.dataset.toggle;
-    if (id === 'loc') setPref('showLocation', !prefs.showLocation);
-    else if (id === 'tour-agents') setPref('tourAgents', !prefs.tourAgents);
-    else if (id === 'bubbles') setPref('taskBubbles', !prefs.taskBubbles);
-    else if (id === 'keep-weather') setPref('keepWeather', !prefs.keepWeather);
-    else if (id === 'look') lookLabels.on = !lookLabels.on;
-    else if (id === 'sound') setPref('muted', !prefs.muted);
-    else if (id === 'voice-replies') setPref('voiceReplies', !prefs.voiceReplies);
-    else if (id === 'voice-keep') setPref('voiceKeep', !prefs.voiceKeep);
-    else if (id === 'notify') {
-      const on = !prefs.notify;
-      void setNotify(on).then((problem) => {
-        if (problem) toast(esc(problem), 9000);
-        else if (on) toast('You will get a notification when an agent finishes or needs you while OpenWorld is in the background.');
-        render();
-      });
-      return;
-    }
-    render();
-  };
-  const onInput = (e: Event) => {
-    const r = e.target as HTMLInputElement;
-    if (r.matches('[data-angle]')) { setPref('mapAngle', r.value as typeof prefs.mapAngle); return; }
-    if (r.matches('[data-clock]')) { setPref('clock', r.value as typeof prefs.clock); return; }
-    if (r.matches('[data-weather]')) { setPref('weather', r.value as typeof prefs.weather); return; }
-    if (r.type !== 'range') return;
-    setPref('volume', Number(r.value) / 100);
-    r.nextElementSibling!.textContent = `${r.value}%`;
-  };
-  page.addEventListener('click', onClick);
-  page.addEventListener('input', onInput);
-  render();
-  return () => { page.removeEventListener('click', onClick); page.removeEventListener('input', onInput); };
-}
-
-function toggle(id: string, label: string, sub: string, on: boolean) {
-  return `
-    <div class="st-row">
-      <div class="st-act"><b>${esc(label)}</b><span>${esc(sub)}</span></div>
-      <button class="st-switch" role="switch" aria-checked="${on}" data-toggle="${id}" aria-label="${esc(label)}"><i></i></button>
-    </div>`;
-}
-
-// ---------- Location ----------
-
-/** Whose map this is. It is also on the title screen. */
+/** Whose map this is. */
 const CREDITS = `<p class="st-credits"><b>Map credits</b> ${esc(ATTRIBUTION)} · Weather: Open-Meteo</p>`;
 
-function location(page: HTMLElement) {
-  const loc = () => source?.location() ?? null;
-  const render = () => {
-    const l = loc();
-    page.innerHTML = l && l.coord ? `
-      <div class="st-loc">
-        <div class="st-loc-place">${esc(l.place)}</div>
-        <div class="st-loc-time">${esc(l.time)}</div>
-        <dl>
-          <dt>Coordinates</dt><dd data-f="coord">${esc(l.coord)}</dd>
-          <dt>Altitude</dt><dd data-f="alt">${esc(l.alt)}</dd>
-          <dt>Heading</dt><dd data-f="hdg">${esc(l.hdg)}</dd>
-          <dt>Weather</dt><dd data-f="weather">${esc(l.weather)}</dd>
-        </dl>
-      </div>
-      ${toggle('loc', 'Show this on screen', 'Keep the location panel in the top-left corner, under the time and the weather, while you play.', prefs.showLocation)}${CREDITS}`
-      : `<div class="st-empty">Your location shows here once you're in the world.</div>${CREDITS}`;
+function about(page: HTMLElement) {
+  /** (The card in the corner of the street says it shorter.) */
+  const loc = () => {
+    const l = source?.location();
+    return l ? { ...l, alt: l.alt.replace(/^Alt /, '').replace(/ · AGL (.+)$/, ', $1 above the ground'), hdg: l.hdg.replace(/^Hdg /, '').split(' · ')[0] } : null;
   };
-  // Refresh the numbers in place twice a second (the panel's text, not the whole page).
+  let version = '', gone = false;
+  const render = () => {
+    const l = loc(), here = l?.coord ? l : null;
+    page.innerHTML = group('', [
+      row('Guide', 'On GitHub, with everything OpenWorld can do.', `<a class="st-btn" href="${REPO_URL}#readme" target="_blank" rel="noopener">Open</a>`),
+      ...(version ? [row('Version', '', `<span class="st-how">${esc(version)}</span>`)] : []),
+    ]) + (here ? group('Where You Are', [
+      row(here.place, esc(here.time), ''),
+      ...([['Coordinates', 'coord'], ['Height', 'alt'], ['Direction', 'hdg'], ['Weather', 'weather']] as const).map(([label, f]) => row(label, '', `<span class="st-how" data-f="${f}">${esc(here[f])}</span>`)),
+    ]) : '') + CREDITS;
+  };
+  // Refresh the numbers in place twice a second (their text, not the whole page).
   const timer = window.setInterval(() => {
     const l = loc();
     if (!l) return;
-    for (const f of ['coord', 'alt', 'hdg', 'weather'] as const) { const el = page.querySelector(`[data-f="${f}"]`); if (el) el.textContent = l[f]; }
-    const p = page.querySelector('.st-loc-place'), t = page.querySelector('.st-loc-time');
-    if (p) p.textContent = l.place;
-    if (t) t.textContent = l.time;
+    for (const f of ['coord', 'alt', 'hdg', 'weather'] as const) { const el = page.querySelector(`[data-f="${f}"]`); if (el && el.textContent !== l[f]) el.textContent = l[f]; }
   }, 500);
-  const onClick = (e: MouseEvent) => {
-    if ((e.target as HTMLElement).closest('[data-toggle="loc"]')) { setPref('showLocation', !prefs.showLocation); render(); }
-  };
-  page.addEventListener('click', onClick);
   render();
-  return () => { clearInterval(timer); page.removeEventListener('click', onClick); };
+  // (Every answer of OpenWorld's own server says which one it is.)
+  void fetch('/api/me', { method: 'HEAD' }).then((res) => { version = res.headers.get('x-openworld') ?? ''; if (!gone) render(); }, () => { /* It is not there: then nothing is said of it. */ });
+  return () => { gone = true; clearInterval(timer); };
 }

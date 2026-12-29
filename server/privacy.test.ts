@@ -19,7 +19,7 @@ const freePort = () => new Promise<number>((ok, no) => { const s = createServer(
 const github = `import { existsSync, writeFileSync } from 'node:fs';
 const now = new Date().toISOString(), dir = process.env.PLAY;
 const held = async (what) => { writeFileSync(dir + '/asked-' + what, ''); for (let i = 0; i < 800 && !existsSync(dir + '/go-' + what); i++) await new Promise((r) => setTimeout(r, 10)); };
-const node = (name, isPrivate) => ({ id: 'R_' + name, name, isPrivate, description: 'hunter2 words of ' + name, diskUsage: 1, pushedAt: now, createdAt: now, stargazerCount: 0, homepageUrl: '', isArchived: false, url: 'https://github.com/sam/' + name, owner: { login: 'sam' }, primaryLanguage: null, pullRequests: { totalCount: 0 }, defaultBranchRef: null });
+const node = (name, isPrivate) => ({ name, isPrivate, description: 'hunter2 words of ' + name, diskUsage: 1, pushedAt: now, createdAt: now, stargazerCount: 0, homepageUrl: '', isArchived: false, url: 'https://github.com/sam/' + name, owner: { login: 'sam' }, primaryLanguage: null, pullRequests: { totalCount: 0 }, defaultBranchRef: null });
 const live = (n) => ({ pullRequests: { totalCount: 1, nodes: [{ number: 7, title: 'hunter2 title ' + n, url: 'https://github.com/x', isDraft: false, createdAt: now, headRefName: 'x', body: '', author: { login: 'sam' }, commits: { nodes: [] } }] }, issues: { totalCount: 0, nodes: [] }, releases: { nodes: [] }, pushedAt: now, defaultBranchRef: null });
 globalThis.fetch = async (url, init) => {
   const u = new URL(url), body = init?.body ? JSON.parse(init.body) : {};
@@ -52,13 +52,15 @@ test('hidden is hidden when the answer is given, whenever it was asked for', { t
     { id: 'd1', repo, question: 'secret9 question?', messages: [{ memberId: 'cto', text: 'secret9 words', stance: 'for' }], resolution: `Ship ${repo} on Friday`, createdAt: '2026-10-01T10:00:00.000Z', later: 'secret9' },
     { id: 'd2', repo, question: 'secret9 open?', messages: [], resolution: null, createdAt: now }, null, 'secret9', { decision: 'secret9', topic: 'secret9', when: now }, { resolution: 'Keep it small', createdAt: 'some day' }];
   for (const repo of ['Shop', 'Vault']) put(`boardroom/${repo}.json`, decided(repo));
-  mkdirSync(join(home, 'clips'));
-  for (const repo of ['Shop', 'Vault']) { writeFileSync(join(home, 'clips', `${repo.length}-orbit.mp4`), 'x'); put(`clips/${repo.length}-orbit.mp4.json`, { repo, repoId: `R_${repo}`, kind: 'orbit' }); }
-  const kept = ['agents.json', 'boardroom/Shop.json', 'boardroom/Vault.json'], files = () => kept.map((f) => readFileSync(join(home, f), 'utf8')), before = files();
+  // Clips that an earlier version recorded, and what was counted of that.
+  for (const repo of ['Shop', 'Vault']) { put(`clips/${repo}-orbit.mp4`, 'film'); put(`clips/${repo}-orbit.mp4.json`, { repo, kind: 'orbit' }); }
+  const did = (name: string, session: string) => JSON.stringify({ ts: now, name, props: { session } });
+  writeFileSync(join(home, 'events.jsonl'), `${[did('building_entered', 'a'), did('clip_started', 'a'), did('clip_saved', 'a'), did('building_entered', 'b'), did('clip_started', 'b'), did('clip_downloaded', 'c')].join('\n')}\n`);
+  const kept = ['agents.json', 'boardroom/Shop.json', 'boardroom/Vault.json', ...['Shop', 'Vault'].flatMap((repo) => [`clips/${repo}-orbit.mp4`, `clips/${repo}-orbit.mp4.json`])], files = () => kept.map((f) => readFileSync(join(home, f), 'utf8')), before = files();
   writeFileSync(join(root, 'github.mjs'), github);
 
   const port = await freePort(), base = `http://127.0.0.1:${port}`;
-  const env: NodeJS.ProcessEnv = { ...process.env, HOME: root, USERPROFILE: root, OPENWORLD_HOME: home, GITHUB_TOKEN: 'played', OPENWORLD_LOCAL_SESSIONS: '0', OPENWORLD_SSHCODE_DB: join(root, 'none.sqlite'), PORT: String(port), PATH: root, PLAY: play };
+  const env: NodeJS.ProcessEnv = { ...process.env, HOME: root, USERPROFILE: root, OPENWORLD_HOME: home, GITHUB_TOKEN: 'played', OPENWORLD_LOCAL_SESSIONS: '0', OPENWORLD_LOCALIDE_DB: join(root, 'none.sqlite'), PORT: String(port), PATH: root, PLAY: play };
   for (const key of ['OPENWORLD_HTTPS', 'OPENWORLD_PUBLIC_ONLY', 'OPENWORLD_NO_GITHUB', 'NODE_TEST_CONTEXT']) delete env[key];
   proc = spawn(process.execPath, ['--import', 'tsx', '--import', pathToFileURL(join(root, 'github.mjs')).href, join(ROOT, 'server', 'index.ts')], { cwd: ROOT, env, stdio: 'ignore' });
   const get = async (path: string) => { const res = await fetch(base + path), text = await res.text(); return { status: res.status, text, json: () => JSON.parse(text) }; };
@@ -78,7 +80,9 @@ test('hidden is hidden when the answer is given, whenever it was asked for', { t
   assert.deepEqual((await get('/api/pulse/Shop')).json().activeAgents, 1);
   const briefing = (await get('/api/briefing')).json();
   assert.deepEqual([briefing.failingCi.length, briefing.newPrs.length, briefing.needsInput.length], [3, 3, 2]);
-  assert.deepEqual((await get('/api/clips')).json().map((c: { repo: string }) => c.repo).sort(), ['Shop', 'Vault']);
+  // Clips are not recorded any more. The old ones stay in their folder and are not given out, and what a log holds of them still counts.
+  for (const path of ['/api/clips', '/api/clips/Shop-orbit.mp4', '/api/clips/Vault-orbit.mp4']) assert.equal((await get(path)).status, 404, path);
+  assert.deepEqual((await get('/api/stats')).json().clips, { enteredSessions: 2, startedSessions: 2, savedSessions: 1, downloadedSessions: 1, enteredAndExported: 1, clipShare: 0.5 });
   const board = [{ id: 'd1', resolution: 'Ship Shop on Friday', createdAt: '2026-10-01T10:00:00.000Z' }, { id: 'saved-5', resolution: 'Keep it small', createdAt: null }];
   const shop = await get('/api/repos/Shop');
   assert.deepEqual(shop.json().decisions, board);
@@ -107,11 +111,12 @@ test('hidden is hidden when the answer is given, whenever it was asked for', { t
   const open = await get('/api/repos/Shop');
   assert.deepEqual([open.status, open.json().repo.name, open.json().decisions, open.json().agents], [200, 'Shop', [], []]);
   assert.match(open.json().readme, /readme/);
+  assert.deepEqual([(await get('/api/repos/Shop/history')).json().repo, (await get('/api/repos/Vault/history')).status], ['Shop', 404]);
   const quiet = (await get('/api/briefing')).json();
   assert.deepEqual([quiet.failingCi.length, quiet.needsInput.length, quiet.finished.length, quiet.newPrs.every((p: { repo: string }) => p.repo === 'Shop')], [quiet.failingCi.length, 0, 0, true]);
   assert.equal((await get('/api/pulse/Shop')).json().activeAgents, 0);
   assert.deepEqual((await get('/api/agents')).json(), []);
-  for (const path of ['/api/repos', '/api/pulse', '/api/briefing', '/api/agents', '/api/clips', '/api/local/projects', '/api/team', '/api/sshcode/activity?fresh=1']) assert.doesNotMatch((await get(path)).text, /Vault|Nowhere|runshop|session-of|secret9/, path);
+  for (const path of ['/api/repos', '/api/pulse', '/api/briefing', '/api/agents', '/api/local/projects', '/api/team', '/api/localide/activity?fresh=1']) assert.doesNotMatch((await get(path)).text, /Vault|Nowhere|runshop|session-of|secret9/, path);
 
   // Shown again: it is all still there, also what came in while it was hidden, and no record was written.
   await hide(false);

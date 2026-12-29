@@ -10,7 +10,7 @@ import { LANDMARKS } from './catalog.ts';
 /** A map building handed to a landmark: chunk-local ring (clockwise), base and top y. */
 export interface LandmarkClaim { id: string; ring: number[]; holes: number[][]; base: number; top: number; minH: number }
 
-interface Zone { id: string; x: number; z: number; ex: number; ez: number; nx: number; nz: number; hw: number; hd: number; r: number; minH: number }
+interface Zone { id: string; x: number; z: number; ex: number; ez: number; nx: number; nz: number; hw: number; hd: number; r: number; minH: number; spare: { x: number; z: number; r: number }[] }
 
 /** Zones that touch this tile, in chunk-local meters. */
 export function landmarkZones(job: ChunkJob) {
@@ -28,6 +28,7 @@ export function landmarkZones(job: ChunkJob) {
       ex: Math.cos(b), ez: Math.sin(b), nx: Math.sin(b), nz: -Math.cos(b),
       hw: 'r' in l.zone ? 0 : l.zone.w / 2, hd: 'r' in l.zone ? 0 : l.zone.d / 2,
       r: 'r' in l.zone ? l.zone.r : 0, minH: l.claimMinH ?? 0,
+      spare: (l.spare ?? []).map(([u, v, r]) => ({ x: x + Math.cos(b) * u - Math.sin(b) * v, z: z + Math.sin(b) * u + Math.cos(b) * v, r })),
     });
   }
   return {
@@ -36,6 +37,7 @@ export function landmarkZones(job: ChunkJob) {
     claim(cx: number, cz: number, h: number): string | null {
       for (const zn of zones) {
         if (h < zn.minH) continue;
+        if (zn.spare.some((s) => Math.hypot(cx - s.x, cz - s.z) < s.r)) continue;
         const dx = cx - zn.x, dz = cz - zn.z;
         if (zn.r > 0) { if (dx * dx + dz * dz < zn.r * zn.r) return zn.id; continue; }
         if (Math.abs(dx * zn.ex + dz * zn.ez) < zn.hw && Math.abs(dx * zn.nx + dz * zn.nz) < zn.hd) return zn.id;

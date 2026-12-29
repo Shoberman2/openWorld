@@ -120,18 +120,15 @@ for (const pass of [1, 2]) {
       console.log(await evaluate('JSON.stringify([location.href, !!window.__ow, !!window.__ow?.overlook?.active, document.body.innerText.slice(0, 260)])'));
       await until('city', () => evaluate('window.__ow?.overlook?.active && !!window.__ow.work'));
       await wait(2400);
-      assert.equal(await evaluate(`window.__ow.offices.site(${JSON.stringify(project.id)})?.repo.name`), project.name);
+      await until('local building', () => evaluate(`window.__ow.offices.site(${JSON.stringify(project.id)})?.repo.name === ${JSON.stringify(project.name)}`));
       console.log('Verified building', project.name);
       await shot('city');
-      console.log('City rendered');
-      await evaluate('window.__ow.work.open()');
-      await wait(1200);
-      console.log(await evaluate('document.body.innerText.slice(0, 300)'));
-      assert.ok(await evaluate('!!document.querySelector(".ow-work:not([hidden])") && !document.querySelector("textarea")'));
-      assert.ok(await evaluate('/Calendar/.test(document.querySelector(".ow-work").innerText)'), 'the saved run is in Activity');
-      assert.ok(await evaluate(`!document.body.innerText.includes(${JSON.stringify(text)})`));
-      await shot('activity');
-      console.log('Opened city and Activity');
+      await until('saved run in city', () => evaluate(`window.__ow.items().some(r => r.native === 'smoke1' && r.project === 'Calendar' && r.standing === 'ask')`));
+      await evaluate("window.__ow.work.show('projects')");
+      await until('project list', () => evaluate(`window.__ow.work.at === 'projects' && window.__ow.work.el.innerText.includes(${JSON.stringify(project.name)})`));
+      assert.ok(await evaluate(`!document.body.innerText.includes(${JSON.stringify(text)}) && !JSON.stringify(window.__ow.items()).includes(${JSON.stringify(text)})`));
+      await shot('projects');
+      console.log('Opened city and projects, saved question remains private');
     } else {
       const { projects } = await api('/local/projects');
       const again = projects.find(p => p.id === project.id);

@@ -3,7 +3,7 @@
 // own facade shader (earth/style.ts), which looks up two small textures kept here:
 //   uMap    the city from above, one texel per meter or two: which project's building stands there (0: none)
 //   uLevel  one texel per project: the share of its windows that are lit right now
-// Without a map (a classic city, or projects spread too far apart) the lit bands of city/signals.ts and
+// Without a map (projects spread too far apart) the lit bands of city/signals.ts and
 // work/offices.ts stay in charge.
 import * as THREE from 'three';
 
@@ -31,8 +31,8 @@ export const workLight = {
   uBox: { value: new THREE.Vector4(0, 0, 0, 0) },
   /** How far the rest of the city's own lights are turned down: 0 on the street, 1 from above (fewer and dimmer, so the offices at work stand out). */
   uQuiet: { value: 0 },
-  /** How bright a window lit for work is, by day and at night. By day it has to hold its own against a sunlit wall. */
-  uGlow: { value: new THREE.Vector2(4, 0.95) },
+  /** How bright a window lit for work is, by day and at night. By day no more than a lamp behind the glass: the wall keeps its color. */
+  uGlow: { value: new THREE.Vector2(0.55, 0.95) },
 };
 /** The map as last drawn (uBox holds it only while the projects are in the world). */
 const box = new THREE.Vector4(0, 0, 0, 0);

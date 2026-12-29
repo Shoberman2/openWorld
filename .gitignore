@@ -11,6 +11,9 @@ vite.log
 *.log
 client/public/models/*.glb
 client/public/speech/
+# New York's own data, made by tools/nyc (some 80 MB)
+client/public/nyc/
+__pycache__/
 .vercel/
 client/dist-demo
 

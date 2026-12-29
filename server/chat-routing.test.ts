@@ -32,6 +32,7 @@ const GONE: [string, string][] = [
   ['POST', '/api/projects/Calendar/prs/1/merge'], ['POST', '/api/projects/Calendar/prs/1/close'], ['POST', '/api/projects/Calendar/prs/1/comment'], ['POST', '/api/projects/Calendar/ci/rerun'],
   ['POST', '/api/providers/claude/key'], ['POST', '/api/providers/default'], ['POST', '/api/providers/chat'], ['POST', '/api/providers/compat'], ['POST', '/api/providers/compat/test'],
   ['GET', '/api/team/chat'], ['POST', '/api/team/chat'],
+  ['GET', '/api/studio/work/t1'], ['POST', '/api/studio/answer'], ['POST', '/api/studio/again'],
 ];
 
 const freePort = () => new Promise<number>((ok, no) => { const s = createServer(); s.once('error', no); s.listen(0, '127.0.0.1', () => { const { port } = s.address() as { port: number }; s.close(() => ok(port)); }); });
@@ -58,7 +59,7 @@ function oldHome(root: string) {
 /** Every file in the folder with what is in it. The log of what is used, and the caches, are written as ever. */
 function files(home: string) {
   const out = new Map<string, string>();
-  for (const f of (readdirSync(home, { recursive: true }) as string[]).sort()) if (!/^(cache|events\.jsonl)/.test(f) && statSync(join(home, f)).isFile()) out.set(f, readFileSync(join(home, f), 'utf8'));
+  for (const f of (readdirSync(home, { recursive: true }) as string[]).sort()) if (!/^(cache|events\.jsonl)|\.new$/.test(f) && statSync(join(home, f)).isFile()) out.set(f, readFileSync(join(home, f), 'utf8'));
   return out;
 }
 
@@ -75,11 +76,11 @@ test('a home folder of an earlier version is shown and left alone', { timeout: 1
   // The AI apps are stand-ins that write down how they were called, and nothing outside this computer is reached.
   const calls = join(root, 'calls.txt'), bin = join(root, 'bin'), net = join(root, 'net.mjs');
   mkdirSync(bin);
-  if (process.platform !== 'win32') for (const app of ['claude', 'codex', 'gemini', 'grok', 'opencode', 'gh', 'git', 'sshcode']) { writeFileSync(join(bin, app), `#!/bin/sh\necho "${app} $*" >> '${calls}'\necho '1.0.0'\n`); chmodSync(join(bin, app), 0o755); }
+  if (process.platform !== 'win32') for (const app of ['claude', 'codex', 'gemini', 'grok', 'opencode', 'gh', 'git', 'localide']) { writeFileSync(join(bin, app), `#!/bin/sh\necho "${app} $*" >> '${calls}'\necho '1.0.0'\n`); chmodSync(join(bin, app), 0o755); }
   writeFileSync(net, `import { appendFileSync } from 'node:fs';\nglobalThis.fetch = async (url) => { appendFileSync(${JSON.stringify(calls)}, 'fetch ' + url + '\\n'); throw new Error('no network'); };\n`);
   const port = await freePort(), base = `http://127.0.0.1:${port}`;
   const start = async () => {
-    const env: NodeJS.ProcessEnv = { ...process.env, HOME: root, USERPROFILE: root, OPENWORLD_HOME: home, OPENWORLD_NO_GITHUB: '1', OPENWORLD_LOCAL_SESSIONS: '0', OPENWORLD_SSHCODE_DB: join(root, 'none.sqlite'), PORT: String(port), PATH: `${bin}${delimiter}${process.env.PATH}` };
+    const env: NodeJS.ProcessEnv = { ...process.env, HOME: root, USERPROFILE: root, OPENWORLD_HOME: home, OPENWORLD_NO_GITHUB: '1', OPENWORLD_LOCAL_SESSIONS: '0', OPENWORLD_LOCALIDE_DB: join(root, 'none.sqlite'), PORT: String(port), PATH: `${bin}${delimiter}${process.env.PATH}` };
     for (const key of ['OPENWORLD_HTTPS', 'OPENWORLD_PUBLIC_ONLY', 'OPENWORLD_FAKE_CHAT', 'NODE_TEST_CONTEXT', 'ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'OPENWORLD_LLM_BASE_URL']) delete env[key];
     const proc = spawn(process.execPath, ['--import', 'tsx', '--import', pathToFileURL(net).href, join(ROOT, 'server', 'index.ts')], { cwd: ROOT, env, stdio: 'ignore' });
     live.push(proc);
@@ -118,7 +119,7 @@ test('a home folder of an earlier version is shown and left alone', { timeout: 1
     assert.ok(places.projects[1].finishedAt, 'one that was finished still says so');
     const apps = (await ask('GET', '/api/providers')).json();
     assert.deepEqual([apps.defaultProvider, apps.compat.key.last4, apps.providers[0].key.last4], [process.platform === 'win32' ? apps.defaultProvider : 'codex', '5678', '1234']);
-    for (const path of ['/api/agents', '/api/briefing', '/api/local/projects', '/api/providers', '/api/me', '/api/team', '/api/pulse', '/api/repos', '/api/stats', '/api/sshcode/activity?fresh=1', '/api/repos/Calendar']) {
+    for (const path of ['/api/agents', '/api/briefing', '/api/local/projects', '/api/providers', '/api/me', '/api/team', '/api/pulse', '/api/repos', '/api/stats', '/api/localide/activity?fresh=1', '/api/repos/Calendar']) {
       const { text } = await ask('GET', path);
       assert.doesNotMatch(text, SECRET, path);
     }
@@ -165,8 +166,7 @@ test('a home folder of an earlier version is shown and left alone', { timeout: 1
     for (const type of ['agent:start', 'agent:answer', 'agent:stop', 'chat:send', 'team:chat', 'office:message', 'schedule:run', 'boardroom']) ws.send(JSON.stringify({ type, id: 'ab12cd', repo: 'Calendar', text: 'hunter2', message: { text: 'hunter2' }, task: 'hunter2' }));
     await wait(400);
     assert.doesNotMatch(got.join(), SECRET);
-    // Once, on connecting, it says which repos are public. GitHub is not connected here, so that is none, and just that is let through.
-    assert.deepEqual(got.map((m) => JSON.parse(m)).filter((m) => !/^(team|pulse|chat:projects)/.test(m.type)), [{ type: 'clips:public', repos: [] }], got.join());
+    assert.deepEqual(got.map((m) => JSON.parse(m)).filter((m) => !/^(team|pulse|chat:projects)/.test(m.type)), [], got.join());
     // No agent heard of it, and no app was asked anything.
     assert.deepEqual(await work(), was);
     ws.close();
@@ -185,7 +185,9 @@ test('a home folder of an earlier version is shown and left alone', { timeout: 1
     let team: { members: { name: string }[] } = same('with a teammate');
     for (let i = 0; i < 60 && !team.members.length; i++) { await wait(100); team = same('with a teammate'); }
     assert.deepEqual(team.members.map((m) => m.name), ['Robin']);
-    const state = (await ask('GET', '/api/team')).text;
+    // (What Robin works on comes a moment after Robin.)
+    let state = (await ask('GET', '/api/team')).text;
+    for (let i = 0; i < 80 && !/Agent Nova/.test(state); i++) { await wait(100); state = (await ask('GET', '/api/team')).text; }
     assert.match(state, /Agent Nova/);
     assert.doesNotMatch(state, SECRET);
     assert.ok(seen.length > 0);
@@ -219,20 +221,26 @@ test('a home folder of an earlier version is shown and left alone', { timeout: 1
   });
 });
 
-test('every way to change something is on this list, and none of them is about work', () => {
+test('every way to change something is on this list, and work is reached only through the bot and the buttons on an agent’s page', () => {
   const list: string[] = [];
   for (const f of (readdirSync(join(ROOT, 'server'), { recursive: true }) as string[]).filter((x) => x.endsWith('.ts') && !x.endsWith('.test.ts') && !x.endsWith('demo.ts'))) {
     for (const [, method, path] of readFileSync(join(ROOT, 'server', f), 'utf8').matchAll(/\bapp\.(post|put|patch|delete|all)\(\s*['"`]([^'"`]+)/g)) list.push(`${method} ${path}`);
   }
   assert.deepEqual(list.sort(), [
+    // The bot: it forgets the talk, is told something, hears whether it may, and stops what it is at. Only from this computer: bot.test.ts.
+    'delete /api/bot',
     'delete /api/local/projects/:id', 'delete /api/providers/:id/key', 'delete /api/providers/compat',
     // Only its label: see chat-privacy.test.ts.
     'patch /api/local/projects/:id',
+    'post /api/bot', 'post /api/bot/answer', 'post /api/bot/press', 'post /api/bot/stop',
     'post /api/briefing/seen',
-    // A clip's repo is followed while it is filmed: these name the repo, and touch nothing.
-    'post /api/clip-takes', 'post /api/clip-takes/:take/end',
-    'post /api/clips', 'post /api/events', 'post /api/github/login', 'post /api/github/login/poll', 'post /api/local/projects', 'post /api/photos',
-    'post /api/settings/hide-private', 'post /api/settings/showcase', 'post /api/team/emote', 'post /api/team/host', 'post /api/team/join', 'post /api/team/leave', 'post /api/team/ping', 'post /api/team/settings', 'post /api/token',
+    'post /api/events', 'post /api/github/login', 'post /api/github/login/poll', 'post /api/local/projects', 'post /api/photos',
+    'post /api/settings/hide-private', 'post /api/settings/showcase',
+    // Brings a page of Operations up, signed in, and does nothing in it. Only from OpenWorld's own window: studio.test.ts.
+    'post /api/studio/open',
+    'post /api/team/emote', 'post /api/team/host', 'post /api/team/join', 'post /api/team/leave', 'post /api/team/ping', 'post /api/team/settings', 'post /api/token',
+    // Brings the window of a session to the front, goes on with a closed one, or copies the command for that: way-back.test.ts.
+    'post /api/work/:what',
     'put /api/local/chair',
   ]);
 });

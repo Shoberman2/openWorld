@@ -19,7 +19,7 @@ export interface XrHooks {
   input: Input;
   player: Player;
   robot: { root: THREE.Object3D };
-  earth: EarthApi | null;
+  earth: EarthApi;
   sun(): THREE.DirectionalLight | null;
   vehicles: { key: string; id: VehicleId; label: string; icon: string }[];
   phone: XrPhoneSource;
@@ -212,7 +212,7 @@ export function installXR(h: XrHooks): Xr {
     haveHead = false;
     rigYaw = player.facing + Math.PI; // look the way the robot faces
     lastFacing = player.facing;
-    h.earth?.setLite(true);
+    h.earth.setLite(true);
     // A smaller shadow map: every frame is drawn twice on a mobile GPU.
     const sun = h.sun();
     if (sun) { shadowWas = sun.shadow.mapSize.x; sun.shadow.mapSize.set(1024, 1024); sun.shadow.map?.dispose(); sun.shadow.map = null; }
@@ -229,7 +229,7 @@ export function installXR(h: XrHooks): Xr {
     [engine.camera.near, engine.camera.far] = clipWas;
     engine.camera.updateProjectionMatrix();
     input.virtual.keys.clear(); input.virtual.x = input.virtual.y = 0;
-    h.earth?.setLite(false);
+    h.earth.setLite(false);
     const sun = h.sun();
     if (sun && shadowWas) { sun.shadow.mapSize.set(shadowWas, shadowWas); sun.shadow.map?.dispose(); sun.shadow.map = null; }
     group.removeFromParent();

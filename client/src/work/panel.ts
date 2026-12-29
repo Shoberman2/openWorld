@@ -1,228 +1,149 @@
-// Activity: who is at work, where, and the way back to each one. The work itself stays in the app it was started in
-// (SSHCode, Claude Code, Codex, Grok Build): nothing of what was said there is shown here, and nothing can be sent.
-// It opens with its key, from the city's menu, or by picking an agent, its speech bubble or a building with work in it.
+// What the operator's face in the corner (face.ts) opens: the talk with him (talk.ts), and the setup, which is the first thing it
+// opens. Your project folders are a page of the same window. The work itself is out in the city, and in the app it was started in.
 import './work.css';
-import type { SshcodeRun, UsageReport } from '../../../shared/types.ts';
-import { STANDING, type Source } from '../../../shared/work.ts';
-import { track } from '../api.ts';
+import type { BotDid } from '../../../shared/bot.ts';
+import type { Bot } from '../../../shared/botMind.ts';
+import type { StudioPlace } from '../../../shared/studio.ts';
+import { standsAs, type Standing } from '../../../shared/work.ts';
+import { onLive, onLiveOpen, track } from '../api.ts';
 import { canNotify, setNotify } from '../background.ts';
-import { DEMO, REPO_URL } from '../demo.ts';
-import { showDownloads } from '../download.ts';
-import { onPrefs, prefs } from '../prefs.ts';
-import { givenChairName } from './chairName.ts';
+import { DEMO } from '../demo.ts';
+import { button, el } from '../design/dom.ts';
+import { icon, type IconName } from '../design/icons.ts';
+import { operatorSvg } from '../design/operator.ts';
+import { ago, spent } from '../design/words.ts';
+import { why } from '../esc.ts';
+import { prefs } from '../prefs.ts';
+import type { Line } from '../studio/lines.ts';
+import { chairName, givenChairName, theChair } from './chairName.ts';
+import type { Outcome } from './conversation.ts';
+import { installFace } from './face.ts';
 import { FolderPage } from './folderPage.ts';
 import { stillHeld } from './openKey.ts';
-import { mark, savedIdentity, summary, type WorkItem } from './items.ts';
+import { twin, type WorkItem } from './items.ts';
 import { projects } from './projects.ts';
 import { startSetup, type Setup } from './setup.ts';
-import { SourceReturn, type FreshFeed } from './sourceReturn.ts';
 import { shortPath } from './setupFlow.ts';
+import { startTalk } from './talk.ts';
 
 export interface WorkHooks {
-  /** The work as it is known now, all of it or that of one building. */
-  items(building?: string): WorkItem[];
-  /** One of them, whether it is still on the list or not. */
+  /** The work as it is known now. */
+  items(): WorkItem[];
+  /** One of them, whether it is still in the city or not. */
   find(by: { key?: string; id?: string }): WorkItem | undefined;
-  /** Read the feed now, for a click that was just made. */
-  fresh(): Promise<FreshFeed>;
-  /** A session by its key in the newest read there is, whoever asked for it. */
-  latest(key: string): SshcodeRun | undefined;
-  /** The agent's id when it has a body in the city, else null. */
-  resident(item: WorkItem): string | null;
-  /** The color and the kind of its bot. */
-  look(item: WorkItem): { color: string; kind: string };
-  /** Watch it go about its day. */
-  follow(item: WorkItem): void;
-  /** Watch it walk to its building once more. */
-  arrival(item: WorkItem): void;
-  enter(building: string): void;
-  home(item: WorkItem): void;
-  /** Read the saved runs of earlier versions again, for a click that was just made. False when that does not count any more (`still`: the page it was made on is there). */
-  freshSaved(still: () => boolean): Promise<boolean>;
-  residents?(): void;
-  settings(): void;
-  /** Makes the Speak button, which says what the microphone is doing. */
+  /** What the project it is in is called in the city: by the card over its building. */
+  called?(item: WorkItem): string;
+  /** Straight to one of them in its own app, because the operator was asked for it. */
+  go(item: WorkItem): void;
+  /** One of them was pressed in what he said: it is shown in the city. */
+  pick(key: string): void;
+  /** Makes the microphone, which says what it is doing. */
   speak?(status: (words: string | null) => void): HTMLElement;
   keys(): { activity: string; map: string; walk: string } | null;
+  /** A sentence for the city itself: what came of it, or null when it is none. */
+  city(said: string): Promise<BotDid | null>;
+  /** The bot itself, where there is no server to ask: the web demo. */
+  alone?: Bot;
+  /** What Operations has besides: its work and its questions. */
+  studio?: {
+    /** It is on this computer: which work belongs together is known then, and there is nothing to set up. */
+    here(): boolean;
+    /** What it has under a key, or null when it is not there (any more). */
+    line(key: string): Line | null;
+    /** Which business is in view ('' for none). */
+    inView(): string;
+    /** Go to something of it: a building, or a page that only Operations has. */
+    visit(place: StudioPlace): void;
+    /** This window may speak to it. */
+    yours(): boolean;
+  };
 }
+export type View = 'talk' | 'setup' | 'projects';
 export interface WorkPanel {
   readonly isOpen: boolean;
   readonly el: HTMLElement;
-  /** All of the work, that of one building, or one agent's. */
-  open(at?: { building?: string; agent?: string }): void;
-  /** Its key was pressed: the first time it is the setup. */
+  /** What is open. '' while it is closed. */
+  readonly at: View | '';
+  /** The bot is working out an answer. */
+  readonly thinking: boolean;
+  /** Something of Operations changed. */
+  redraw(): void;
+  /** The talk with the bot. `said`: something that was said aloud, and what comes back is its answer. */
+  talk(said?: string): Promise<Outcome>;
+  /** Its key was pressed, or the face: the first time it is the setup. */
   summon(): void;
+  /** Your project folders, or the setup once more (Settings). */
+  show(view: 'projects' | 'setup'): void;
   close(): void;
   /** Sessions may not be shown any more: nothing of one stays in the page, open or closed. The setup and the projects have their own rules. */
   revoke(): void;
 }
 
-type View = 'list' | 'one' | 'setup' | 'projects';
-const LOST = 'That session was closed or is hidden now.';
+const DOT: Record<Standing, string> = { ask: 'needs_you', error: 'failed', work: 'running', queued: 'queued', done: 'done' };
 
 export function installWork(h: WorkHooks): WorkPanel {
-  const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text?: string) => {
-    const node = document.createElement(tag);
-    if (cls) node.className = cls;
-    if (text != null) node.textContent = text;
-    return node;
-  };
-  const button = (label: string, run: () => void, cls = 'oww-quiet') => {
-    const b = el('button', cls, label);
-    b.type = 'button';
-    b.addEventListener('click', run);
+  /** A button that is a drawing, with its name for whoever cannot see it or asks. */
+  const drawn = (name: IconName, label: string, run: () => void, cls = '') => {
+    const b = button('', run, `so-icon-btn ${cls}`.trim());
+    b.innerHTML = icon(name, 18);
+    b.title = label;
+    b.setAttribute('aria-label', label);
     return b;
   };
-  const root = el('section', 'ow-work');
+  const corner = installFace(() => { if (root.hidden) panel.summon(); else shut(); }, theChair);
+  const root = el('section', 'ow-work so');
   root.hidden = true;
-  root.setAttribute('aria-label', 'Activity');
-  const head = el('header'), title = el('h2'), sub = el('p', 'oww-sub'), body = el('div', 'oww-body'), foot = el('footer'), status = el('p', 'oww-note oww-status');
-  const back = button('Back', () => goBack()), close = button('Close', () => shut());
+  root.setAttribute('aria-label', chairName());
+  const head = el('header'), title = el('h2'), body = el('div', 'oww-body'), foot = el('footer'), status = el('p', 'oww-note oww-status');
+  const back = drawn('arrow-left', 'Back', () => goBack(), 'oww-back'), close = drawn('x', 'Close', () => shut()), portrait = el('i', 'oww-portrait');
+  portrait.innerHTML = operatorSvg(24);
+  portrait.setAttribute('aria-hidden', 'true');
   title.tabIndex = -1;
   status.setAttribute('role', 'status');
-  const words = el('div', 'oww-title');
-  words.append(title, sub);
-  head.append(back, words, close);
+  head.append(back, portrait, title, close);
   root.append(head, status, body, foot);
   document.body.append(root);
-  const theme = () => { root.dataset.theme = prefs.chatTheme === 'dark' ? 'dark' : 'light'; };
-  theme();
-  onPrefs(theme);
 
-  let view: View = 'list', building = '', key = '', drawn = '', setup: Setup | null = null;
+  let view: View = 'talk', shows = '', setup: Setup | null = null;
   const page = new FolderPage(projects, () => draw(true));
   let returnTo: Element | null = null;
   const phone = () => matchMedia('(max-width: 700px)').matches;
-  const items = () => h.items(building || undefined);
   const say = (text: string) => { status.textContent = text; };
-  const acts = (...list: (HTMLElement | null)[]) => { const row = el('div', 'oww-acts'); row.append(...list.filter((x): x is HTMLElement => !!x)); return row; };
+  const acts = (...list: HTMLElement[]) => { const row = el('div', 'oww-acts'); row.append(...list); return row; };
 
-  function face(item: WorkItem) {
-    const look = h.look(item), i = el('i', 'oww-face');
-    i.dataset.kind = look.kind;
-    i.style.setProperty('--bot', look.color);
-    i.setAttribute('aria-hidden', 'true');
-    return i;
-  }
+  // ---------- one of them, in what he said ----------
   const where = (item: WorkItem) => (item.inside ? `${item.app} in ${item.inside}` : item.app);
-  /** The time, and the day as well when that was not today. */
-  const clock = (iso: string | null) => {
-    if (!iso) return '';
-    const d = new Date(iso), at = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-    return d.toDateString() === new Date().toDateString() ? at : `${d.toLocaleDateString([], { month: 'short', day: 'numeric' })}, ${at}`;
-  };
-
-  // ---------- the list ----------
-  function rowOf(item: WorkItem, all: WorkItem[]) {
-    const b = button('', () => show(item.key), 'oww-row'), text = el('span', 'oww-words'), end = mark(item, all);
-    b.dataset.key = item.key;
-    const line = el('small', '', [where(item), item.step || clock(item.at), end].filter(Boolean).join(' · '));
-    text.append(el('b', '', item.project), line);
-    const state = el('span', 'oww-state', STANDING[item.standing]);
-    state.dataset.s = item.standing;
-    b.append(face(item), text, state);
+  /** By what it is about, and where nobody knows that by its project. */
+  function rowOf(item: WorkItem, all: WorkItem[], title = item.title) {
+    const project = h.called?.(item) ?? item.project;
+    return line({ key: item.key, standing: item.standing, name: title || project, sub: [title ? project : '', where(item), item.step, twin(item, all)].filter(Boolean).join(' · '), when: item.standing === 'work' ? spent(item.at) : ago(item.at) }, item);
+  }
+  function line(r: Pick<Line, 'key' | 'standing' | 'name' | 'sub' | 'when' | 'bad'>, item: { standing: Standing; cut?: boolean } = r) {
+    const b = button('', () => h.pick(r.key), 'so-row oww-row'), text = el('span', 'so-grow'), dot = el('i', `so-dot ${item.cut ? '' : DOT[item.standing]}`.trim());
+    b.dataset.key = r.key;
+    dot.setAttribute('aria-hidden', 'true');
+    text.append(el('span', 'so-name', r.name), ...(r.sub ? [el('span', r.bad ? 'so-sub bad' : 'so-sub', r.sub)] : []));
+    // (The dot says it to whoever sees it. This says it to whoever hears it.)
+    b.append(dot, text, el('span', 'oww-state so-sr', standsAs(item)));
+    if (r.when) b.append(el('span', 'so-meta', r.when));
     return b;
   }
-  function drawList(all: WorkItem[]) {
-    if (!all.length) {
-      const empty = el('div', 'oww-empty');
-      empty.append(el('h3', '', building ? 'Nobody Is At Work Here' : 'No Work To Show'),
-        el('p', '', building ? 'Sessions in this project appear here when they start.' : 'Start Claude Code, Codex, Grok Build or SSHCode as you always do. Open sessions appear here by themselves, unless private projects are hidden.'));
-      body.append(empty);
-      return;
-    }
-    for (const item of all) body.append(rowOf(item, all));
+  const talk = startTalk({
+    items: h.items, find: (k) => h.find({ key: k }), row: (item, title) => rowOf(item, h.items(), title), open: h.go,
+    city: (said) => h.city(said), name: theChair, alone: h.alone, hidden: () => (!projects.hidden ? '' : projects.unsure ? 'unsure' : 'hidden'), changed: () => { draw(); thinks(); }, recheck: () => projects.hiddenElsewhere(),
+    speak: h.speak,
+    ops: h.studio && {
+      yours: h.studio.yours, is: (k) => h.studio!.line(k), row(k) { const r = h.studio!.line(k); return r && line(r); },
+      // What is on this window: the building that is open.
+      place: () => { const business = h.studio!.inView(); return business ? { business } : {}; },
+      show(place) { const k = place.ask ? `ask ${place.ask}` : place.work ? `work ${place.work}` : ''; if (k && h.studio!.line(k)) h.pick(k); else h.studio!.visit(place); },
+    },
+  });
+  /** The operator looks about while he is at it, in the corner and in the talk. */
+  function thinks() {
+    corner.set(!root.hidden, talk.busy);
+    if (talk.busy) portrait.dataset.busy = ''; else delete portrait.dataset.busy;
   }
-
-  // ---------- one of them ----------
-  /** One showing of one session. Closing it, going back, or opening it again starts another. */
-  let visit = 0;
-  const returns = new SourceReturn(() => h.fresh());
-  const SAYS = { failed: 'OpenWorld could not check this session. Try again.', changed: 'This session has changed. Look at it again, then try once more.' };
-  function busy() { for (const b of body.querySelectorAll<HTMLElement>('[data-back]')) if (returns.busy(`${visit} ${b.dataset.back}`)) b.setAttribute('aria-busy', 'true'); else b.removeAttribute('aria-busy'); }
-  /** A button that uses the way back to a session. It holds no link: there is none until the session was looked at once more. */
-  function wayBack(label: string, cls: string, item: WorkItem, use: (source: Source) => void | Promise<void>) {
-    const run = item.run!, b = button(label, () => {
-      const at = visit;
-      const asked = returns.run(run, `${at} ${label}`, () => visit === at && !root.hidden && view === 'one' && key === item.key, use, () => h.latest(item.key));
-      busy();
-      void asked.then((how) => {
-        if (visit !== at) return;
-        busy();
-        // Not in this answer, but in one that was asked for later: it is there, and to be looked at again.
-        if (how === 'gone' && h.latest(item.key)) how = 'changed';
-        if (how === 'gone') lost(); else if (how === 'failed' || how === 'changed') { draw(true); say(SAYS[how]); }
-      });
-    }, cls);
-    b.dataset.back = label;
-    // A key held down is one press.
-    b.addEventListener('keydown', (e) => { if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault(); });
-    return b;
-  }
-  async function copy({ id }: Source) {
-    const at = visit;
-    if (!id) return;
-    let done = true;
-    try { await navigator.clipboard.writeText(id); } catch { done = false; }
-    if (visit === at) say(done ? 'Session ID copied.' : 'Copying was blocked. Select the ID to copy it.');
-  }
-  /** The id of a saved run of an earlier version. That is read once more as well, and only what it says now is copied. */
-  function copySaved(item: WorkItem) {
-    const b = button('Copy session ID', () => {
-      if (b.hasAttribute('aria-busy')) return;
-      const at = visit;
-      b.setAttribute('aria-busy', 'true');
-      void h.freshSaved(() => visit === at && !root.hidden && view === 'one' && key === item.key).catch(() => null).then((counts) => {
-        b.removeAttribute('aria-busy');
-        if (visit !== at) return;
-        const now = counts ? h.find({ key: item.key }) : undefined;
-        if (counts === null) say(SAYS.failed); else if (!now) lost(); else if (savedIdentity(now) !== savedIdentity(item)) { draw(true); say(SAYS.changed); } else void copy(now.source);
-      });
-    }, 'oww-main');
-    return b;
-  }
-  /** The link is in the page for this one step only. */
-  function follow({ open }: Source) {
-    if (!open) return;
-    const a = el('a');
-    a.href = open.href;
-    a.hidden = true;
-    root.append(a);
-    try { a.click(); } finally { a.remove(); }
-  }
-  function drawOne(item: WorkItem) {
-    const main = el('div', 'oww-one'), now = el('p', 'oww-now');
-    const state = el('span', 'oww-state', item.standing === 'work' ? item.step : STANDING[item.standing]);
-    state.dataset.s = item.standing;
-    now.append(face(item), state);
-    main.append(now);
-    if (item.at) main.append(el('p', '', `${item.ended ? 'Ended' : 'Started'} ${clock(item.at)}`));
-    const here = h.resident(item), others = item.building ? h.items(item.building).length : 0;
-    const ride = here ? button('Follow in the city', () => h.follow(item), DEMO ? 'oww-main' : 'oww-second') : null;
-    if (DEMO) {
-      main.append(acts(ride, button('Follow another', () => { const all = h.items(), next = all[(all.findIndex((x) => x.key === item.key) + 1) % all.length]; show(next.key); h.follow(next); }, 'oww-second')),
-        el('p', 'oww-note', 'This is a sample agent. When you run the current source, this is where you go back to the real session in SSHCode, Codex or your terminal. The 1.0.18 downloads do not have it.'));
-    } else {
-      const { source } = item;
-      if (source.open) main.append(acts(wayBack(source.open.label, 'oww-main', item, follow), ride));
-      if (source.id) {
-        const line = el('div', 'oww-id'), b = item.native ? copySaved(item) : wayBack('Copy session ID', source.open ? 'oww-quiet' : 'oww-main', item, copy);
-        line.append(el('code', '', source.id), b);
-        main.append(line);
-      }
-      if (source.where) main.append(el('p', 'oww-note', source.where));
-      if (!source.open && ride) main.append(acts(ride));
-    }
-    const more = acts(
-      item.building ? button('Go to the building', () => h.enter(item.building)) : null,
-      here ? button('Visit the apartment', () => h.home(item)) : null,
-      item.building ? button('Watch arrival', () => h.arrival(item)) : null,
-      others > 1 ? button(`All work here (${others})`, () => { building = item.building; go('list'); }) : null,
-    );
-    if (more.childElementCount) main.append(more);
-    body.append(main);
-  }
-  function lost() { key = ''; go('list'); say(LOST); }
 
   // ---------- your projects ----------
   async function addFolder(dir: string) {
@@ -272,191 +193,134 @@ export function installWork(h: WorkHooks): WorkPanel {
   }
 
   // ---------- the setup ----------
-  function begin() {
+  /** `afresh`: from the first page, wherever it was left. */
+  function begin(afresh = false) {
     // Only the first one is kept as it goes. Taken again, it starts over.
     const first = !projects.welcomed;
+    if (first && afresh && projects.tour) projects.saveTour({ at: 0, answered: [], passed: false });
     setup = startSetup({
       name: () => givenChairName(),
       facts: () => ({ keys: phone() ? null : h.keys(), projects: projects.list.filter((p) => p.dir),
         alerts: { can: canNotify(), on: prefs.notify && canNotify() && Notification.permission === 'granted' } }),
-      named: (name, how) => { void projects.saveChair({ name, welcomed: true, how }).catch((e: Error) => say(e.message)); go('list'); },
+      named: (name, how) => { void projects.saveChair({ name, welcomed: true, how }).catch((e: unknown) => say(why(e))); go('talk'); },
       findFolders: () => projects.folders(),
       addProject: (dir) => projects.add(dir),
       chooseFolder: () => go('projects'),
       setAlerts: setNotify,
       saved: (progress) => { if (first) projects.saveTour(progress); },
       did: (step, what, n) => track('onboarding', { step, did: what, first, ...(n == null ? {} : { n }) }),
-    }, first ? projects.tour : null);
+    }, first && !afresh ? projects.tour : null);
     go('setup');
   }
 
-  // ---------- how much of each plan is used ----------
-  let usage: UsageReport | null = null, usageAt = 0, usageBusy = false, usageBad = false;
-  async function loadUsage(fresh = false) {
-    if (DEMO || usageBusy || (!fresh && usage && Date.now() - usageAt < 5 * 60_000)) return;
-    usageBusy = true;
-    drawUsage();
-    try {
-      const res = await fetch(`/api/usage${fresh ? '?refresh=1' : ''}`);
-      if (!res.ok) throw new Error();
-      usage = await res.json() as UsageReport;
-      usageAt = Date.now();
-      usageBad = false;
-    } catch { usageBad = true; }
-    usageBusy = false;
-    drawUsage();
-  }
-  const plan = el('details', 'oww-usage'), planBody = el('div');
-  const until = (iso?: string) => { const left = iso ? Date.parse(iso) - Date.now() : 0, hours = left / 3_600_000; return left <= 0 ? '' : hours < 1 ? `resets in ${Math.max(1, Math.round(left / 60_000))} min` : hours < 36 ? `resets in ${Math.round(hours)} h` : `resets in ${Math.round(hours / 24)} days`; };
-  function drawUsage() {
-    planBody.replaceChildren();
-    if (!usage?.providers.length) planBody.append(el('p', 'oww-note', usageBusy ? 'Checking your plans' : usageBad ? 'Plan usage could not be read just now.' : 'Sign in to Claude or Codex to see your plan usage.'));
-    for (const p of usage?.providers ?? []) {
-      planBody.append(el('b', '', [p.name, p.plan].filter(Boolean).join(' · ')));
-      if (!p.windows.length) planBody.append(el('p', 'oww-note', p.note && p.note !== 'Not available' ? p.note : 'This plan does not report its usage.'));
-      for (const w of p.windows) {
-        const line = el('p', 'oww-meter'), bar = el('meter');
-        bar.max = 100; bar.high = 80; bar.optimum = 0; bar.value = w.usedPercent;
-        bar.setAttribute('aria-label', `${p.name} ${w.label}`);
-        line.append(el('span', '', [w.label, until(w.resetsAt)].filter(Boolean).join(' · ')), el('span', '', `${w.usedPercent}%`), bar);
-        planBody.append(line);
-      }
-    }
-    if (usage) planBody.append(button('Refresh', () => void loadUsage(true)));
-  }
-  plan.append(el('summary', '', 'Plan usage'), planBody);
-  plan.addEventListener('toggle', () => { if (plan.open) void loadUsage(); });
-  setInterval(() => { if (!root.hidden && plan.open && !document.hidden) void loadUsage(); }, 60_000);
-
   // ---------- the window ----------
-  const heard = el('span', 'oww-note'), speak = h.speak?.((text) => { heard.textContent = text ?? ''; }) ?? null;
-  function drawFoot() {
-    foot.replaceChildren();
-    foot.hidden = view !== 'list';
-    if (foot.hidden) return;
-    if (DEMO) {
-      const get = el('a', 'oww-main', 'Get the app'), code = el('a', 'oww-quiet', 'View on GitHub');
-      get.href = `${REPO_URL}/releases/latest`; code.href = REPO_URL;
-      for (const [a, what] of [[get, 'mac'], [code, 'github']] as const) { a.target = '_blank'; a.rel = 'noopener'; a.dataset.get = what; }
-      get.addEventListener('click', (e) => { e.preventDefault(); showDownloads(); });
-      foot.append(acts(get, code, speak), heard);
-      return;
-    }
-    foot.append(plan, acts(h.residents ? button('Residents', () => h.residents!()) : null, button('Projects', () => { page.quiet(); go('projects'); }), button('Setup', () => begin()), button('Settings', () => h.settings()), speak), heard);
-  }
-  // The web demo: which way out was taken (the download, or the code). The demo's server keeps no events today.
-  root.addEventListener('click', (e) => { const got = (e.target as HTMLElement).closest<HTMLElement>('[data-get]'); if (DEMO && got) track('demo_get', { what: got.dataset.get }); });
-
   function draw(again = false) {
+    thinks();
     if (root.hidden) return;
-    const all = view === 'setup' || view === 'projects' ? [] : items();
-    const item = view === 'one' ? h.find({ key }) : undefined;
-    if (view === 'one' && !item) { lost(); return; }
-    const others = item?.building ? h.items(item.building).length : 0;
-    const next = JSON.stringify([view, building, key, view === 'list' ? all.map(({ run: _run, ...x }) => x) : item && { ...item, run: 0 }, others, !!item && !!h.resident(item)]);
-    if (next === drawn && !again) return;
-    const fresh = JSON.parse(drawn || '[]') as unknown[], moved = fresh[0] !== view || fresh[2] !== key;
-    drawn = next;
+    if (view === 'talk') talk.tick();
+    const next = JSON.stringify([view, chairName()]);
+    if (next === shows && !again) return;
+    const moved = (JSON.parse(shows || '[]') as unknown[])[0] !== view;
+    shows = next;
     // What has the keyboard keeps it: the same row, or the same button, after it is drawn again.
-    const held = body.contains(document.activeElement) ? document.activeElement as HTMLElement : null, row = held?.dataset.key, label = held?.textContent, y = body.scrollTop;
-    title.textContent = view === 'setup' ? 'Setup' : view === 'projects' ? 'Projects' : item ? item.project : building ? (all[0]?.project ?? 'Work here') : DEMO ? 'Sample Activity' : 'Activity';
-    sub.textContent = item ? where(item) : view === 'list' ? summary(all) || (all.length ? 'Nobody is at work' : '') : '';
-    back.hidden = view === 'list' && !building;
-    if (view === 'setup') { if (setup && setup.el.parentElement !== body) body.replaceChildren(setup.el); }
-    else {
-      body.replaceChildren();
-      if (view === 'projects') drawProjects(); else if (item) drawOne(item); else drawList(all);
-    }
-    busy();
-    if (moved || !foot.childElementCount || foot.hidden !== (view !== 'list')) drawFoot();
-    body.scrollTop = moved ? 0 : y;
-    if (held && !body.contains(document.activeElement)) (body.querySelector<HTMLElement>(row ? `[data-key="${CSS.escape(row)}"]` : ':not(*)') ?? [...body.querySelectorAll<HTMLElement>('button, a')].find((x) => x.textContent === label) ?? title).focus({ preventScroll: true });
+    const active = document.activeElement as HTMLElement | null, held = active && body.contains(active) ? active : null, row = held?.dataset.key, label = held?.textContent, y = body.scrollTop;
+    root.dataset.view = view;
+    title.textContent = view === 'talk' ? chairName() : view === 'setup' ? 'Setup' : 'Projects';
+    root.setAttribute('aria-label', title.textContent);
+    // (There is something to go back to from the setup, and from the folders while that is going on.)
+    back.hidden = view === 'talk' || view === 'projects' && !(setup && !setup.done);
+    portrait.hidden = view !== 'talk';
+    if (view === 'talk') { if (talk.el.parentElement !== body) { body.replaceChildren(talk.el); talk.show(); } }
+    else if (view === 'setup') { if (setup && setup.el.parentElement !== body) body.replaceChildren(setup.el); }
+    else { body.replaceChildren(); drawProjects(); }
+    if (moved) { foot.hidden = view !== 'talk'; foot.replaceChildren(...(view === 'talk' ? [talk.foot] : [])); }
+    if (view !== 'talk') body.scrollTop = moved ? 0 : y;
+    if (held && !root.contains(document.activeElement)) ((row && body.querySelector<HTMLElement>(`[data-key="${CSS.escape(row)}"]`)) || [...body.querySelectorAll<HTMLElement>('button, a')].find((x) => x.textContent === label) || title).focus({ preventScroll: true });
   }
   function go(to: View) {
-    visit++;
     view = to;
-    if (to !== 'one') key = '';
     say('');
     draw(true);
-    if (to === 'setup') setup?.focus(); else title.focus({ preventScroll: true });
+    // (On a phone the keyboard would come up over the talk before there is something to say.)
+    if (to === 'setup') setup?.focus(); else if (to === 'talk' && !matchMedia('(pointer: coarse)').matches) talk.focus(); else title.focus({ preventScroll: true });
   }
-  function show(k: string) { visit++; key = k; view = 'one'; say(''); draw(true); title.focus({ preventScroll: true }); }
   function goBack() {
-    // Leaving the first setup for the list is an answer too: it does not come back by itself. (Closing the window keeps your place.)
+    // Leaving the first setup for the talk is an answer too: it does not come back by itself. (Closing the window keeps your place.)
     if (view === 'setup' && setup && !setup.done && !projects.welcomed) { setup = null; void projects.saveChair({ name: projects.chairName, welcomed: true, how: 'skipped' }).catch(() => null); }
     if (view === 'projects' && setup && !setup.done) { go('setup'); setup.refresh(); return; }
-    if (view === 'list') building = '';
-    go('list');
+    go('talk');
   }
   function appear() {
     if (!root.hidden) return;
     returnTo = document.activeElement;
     root.hidden = false;
-    drawn = '';
+    shows = '';
     document.body.classList.add('work-open');
   }
   /** Nothing of it stays in the page, for anything to read. */
   function wipe() {
     body.replaceChildren();
-    title.textContent = 'Activity';
-    sub.textContent = '';
+    foot.replaceChildren();
+    title.textContent = chairName();
     say('');
-    drawn = '';
+    shows = '';
   }
   function shut() {
     if (root.hidden) return;
-    visit++;
     root.hidden = true;
+    // The first setup keeps its place. One that was taken again is over: the face opens the talk.
+    if (projects.welcomed) setup = null;
     wipe();
     document.body.classList.remove('work-open');
+    thinks();
     if (returnTo instanceof HTMLElement && returnTo.isConnected && returnTo !== document.body) returnTo.focus({ preventScroll: true });
     else (document.activeElement as HTMLElement | null)?.blur();
     returnTo = null;
   }
+  const escape = () => { if (view === 'projects' && !back.hidden) goBack(); else shut(); };
   // Escape, Enter, Space and Tab are this window's while it has the keyboard. The rest still moves you about the city.
   root.addEventListener('keydown', (e) => {
     if (stillHeld(e)) e.preventDefault();
-    if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); if (view === 'one' || view === 'projects') goBack(); else shut(); }
-    else if (['Enter', ' ', 'Tab'].includes(e.key) || e.target instanceof HTMLInputElement) e.stopPropagation();
+    if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); escape(); }
+    else if (['Enter', ' ', 'Tab'].includes(e.key) || e.target instanceof HTMLInputElement || (e.target as HTMLElement).tagName === 'TEXTAREA') e.stopPropagation();
   });
   for (const type of ['wheel', 'pointerdown', 'mousedown', 'touchstart'] as const) root.addEventListener(type, (e) => e.stopPropagation(), { passive: true });
+  // The talk is one for all windows: what is said in another one is seen here, also after the server was gone for a moment.
+  onLive((news) => { if (news.type === 'bot:changed') talk.heard(); });
+  onLiveOpen(() => talk.heard());
   // Who is at work changes while it is open, and what may no longer be seen goes.
-  setInterval(() => { draw(); busy(); }, 700);
+  setInterval(() => draw(), 700);
   let turn = projects.turn;
   projects.on(() => {
-    if (turn !== projects.turn) { turn = projects.turn; page.forget(); setup?.privacy(); }
+    if (turn !== projects.turn) { turn = projects.turn; page.forget(); setup?.privacy(); talk.heard(); }
     setup?.refresh();
     if (view === 'projects') draw(true);
   });
 
-  return {
+  const panel: WorkPanel = {
     get isOpen() { return !root.hidden; },
+    get thinking() { return talk.busy; },
+    get at() { return root.hidden ? '' : view; },
     el: root,
-    open(at = {}) {
-      building = at.building ?? '';
-      const found = at.agent ? h.find({ id: at.agent }) : undefined;
-      const only = building ? h.items(building) : [];
-      appear();
-      // One piece of work in a building needs no choosing.
-      if (found) { building = ''; show(found.key); } else if (only.length === 1) { building = ''; show(only[0].key); } else { go('list'); if (at.agent) say(LOST); }
+    redraw: () => draw(),
+    async talk(said = '') {
+      if (view !== 'talk' || root.hidden) { appear(); go('talk'); }
+      return said ? talk.say(said) : { ok: true, say: '' };
     },
     summon() {
-      building = '';
       appear();
-      if (!DEMO && setup && !setup.done) go('setup'); else if (!DEMO && !projects.welcomed) begin(); else go('list');
+      if (!DEMO && setup && !setup.done) go('setup'); else if (!DEMO && !projects.welcomed && !h.studio?.here()) begin(); else go('talk');
+    },
+    show(to) {
+      appear();
+      if (to === 'setup') begin(true); else { page.quiet(); go('projects'); }
     },
     close: shut,
     revoke() {
-      if (root.hidden) { visit++; building = key = ''; wipe(); return; }
-      if (view === 'setup' || view === 'projects') return;
-      const had = view === 'one', held = root.contains(document.activeElement);
-      visit++;
-      view = 'list';
-      building = key = '';
-      wipe();
-      draw(true);
-      if (had) say(LOST);
-      if (held && !root.contains(document.activeElement)) title.focus({ preventScroll: true });
+      talk.forget();
+      say('');
+      if (root.hidden) wipe();
     },
   };
+  return panel;
 }

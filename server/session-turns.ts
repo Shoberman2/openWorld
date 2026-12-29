@@ -3,7 +3,8 @@
 // is not there, or does not have the question in the part that is looked at, says nothing (`null`), and nothing is not "yes".
 import { createHash } from 'node:crypto';
 import { closeSync, openSync, readSync, statSync } from 'node:fs';
-import { linesBack, sessionFiles } from './local-sessions.ts';
+import { linesBack, READ } from './last-lines.ts';
+import { sessionFiles } from './local-sessions.ts';
 
 /** How much of the end of a file is looked at the first time. After that only what was added is read. */
 const LOOK = 4_000_000;
@@ -93,7 +94,7 @@ interface Look { size: number; mtime: number; read: number; mark: string; found:
 const looks = new Map<string, Look>();
 /** Tells whether what was read is still what the file has there: the apps add to these files, and one that was written anew is read anew. */
 function markAt(file: string, end: number): string {
-  const part = Buffer.alloc(Math.min(end, 512)), fd = openSync(file, 'r');
+  const part = Buffer.alloc(Math.min(end, 512)), fd = openSync(file, READ);
   try { readSync(fd, part, 0, part.length, end - part.length); } finally { closeSync(fd); }
   return createHash('sha256').update(part).digest('hex');
 }

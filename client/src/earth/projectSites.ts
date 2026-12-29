@@ -7,7 +7,7 @@ export class ProjectSites<R extends { name: string }, S extends Named & { repo: 
   private aside = new Map<string, { site: S; group: G }>();
   private line: Promise<unknown> = Promise.resolve();
   /** `sites` is everybody's list: it is changed in place. `here`: the ground they stand on now, or null when it is not on show. */
-  constructor(private sites: S[], private o: { choose(repos: R[]): S[]; build(site: S): Promise<G>; here(): unknown; show(group: G): void; hide(group: G): void }) {}
+  constructor(private sites: S[], private o: { choose(repos: R[]): S[]; build(site: S): Promise<G>; here(): unknown; show(group: G): void; hide(group: G): void; /** It is not on show, and never will be again. */ gone?(group: G): void; /** One comes back to the building it had: what is known of it now goes there. */ again?(site: S, repo: R): void }) {}
 
   /** The ones taken down for now. Their buildings are not for another project meanwhile. */
   get reserved() { return [...this.aside.values()].map(({ site }) => site); }
@@ -28,23 +28,27 @@ export class ProjectSites<R extends { name: string }, S extends Named & { repo: 
     const waiting = new Map(missing.flatMap((repo) => { const was = this.aside.get(repo.name); return was ? [[repo, was] as const] : []; }));
     const fresh = missing.filter((repo) => !waiting.has(repo)), chosen = fresh.length ? this.o.choose(fresh) : [];
     const groups = await Promise.all(chosen.map((site) => this.o.build(site)));
-    if (this.o.here() !== here) return [];
+    if (this.o.here() !== here) { for (const group of groups) this.o.gone?.(group); return []; }
     const up: S[] = [];
     const put = (site: S, group: G) => { this.put(site, group); up.push(site); };
     for (const [repo, was] of waiting) {
       // Hidden for sure meanwhile, its place is not kept any more.
       if (!wanted(repo) || this.aside.get(repo.name) !== was) continue;
       this.aside.delete(repo.name);
-      was.site.repo = repo;
+      if (this.o.again) this.o.again(was.site, repo); else was.site.repo = repo;
       put(was.site, was.group);
     }
-    chosen.forEach((site, i) => { if (wanted(site.repo)) put(site, groups[i]); });
+    chosen.forEach((site, i) => { if (wanted(site.repo)) put(site, groups[i]); else this.o.gone?.(groups[i]); });
     return up;
   }
   private put(site: S, group: G) {
     this.o.show(group);
     this.built.set(site, group);
     this.sites.push(site);
+  }
+  /** These will not come back: their buildings are free again. */
+  letGo(names: Iterable<string>) {
+    for (const name of names) { const was = this.aside.get(name); if (was) { this.aside.delete(name); this.o.gone?.(was.group); } }
   }
   /** `keep`: only for now. Otherwise nothing is kept of any that is down, these and the ones from before. */
   remove(names: Set<string>, keep = false) {
@@ -54,10 +58,12 @@ export class ProjectSites<R extends { name: string }, S extends Named & { repo: 
       this.sites.splice(i, 1);
       const group = this.built.get(site);
       if (group) this.o.hide(group);
-      if (group && keep) this.aside.set(site.repo.name, { site, group });
+      if (group && keep) this.aside.set(site.repo.name, { site, group }); else if (group) this.o.gone?.(group);
       this.built.delete(site);
     }
-    if (!keep) this.aside.clear();
+    if (keep) return;
+    for (const { group } of this.aside.values()) this.o.gone?.(group);
+    this.aside.clear();
   }
 }
 

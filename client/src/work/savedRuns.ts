@@ -1,7 +1,7 @@
 // The runs that Agent Lab left in earlier versions, as this page knows them. They are read more than once (at the start, for
 // a click, when private projects are shown again), and an answer can come late: after a newer one, after hiding, or for a
 // page that is not open any more. Only one that still counts is taken in, and until then nothing changes.
-import type { AgentInfo, SshcodeActivity } from '../../../shared/types.ts';
+import type { AgentInfo, LocalIdeActivity } from '../../../shared/types.ts';
 import { standing } from '../../../shared/work.ts';
 import { stillWaiting, wentOn } from './items.ts';
 
@@ -44,7 +44,7 @@ export class SavedRuns {
   /** Whether what a session's end left is known, or will be when the answer that is on its way comes. */
   private told = (end: { read: number }) => this.taken > end.read || [...this.coming].some((n) => n > end.read);
   /** Takes down which sessions are used, and which ended. */
-  private watch(feed: SshcodeActivity) {
+  private watch(feed: LocalIdeActivity) {
     const there = new Set<string>();
     const ended = (id: string, at: string) => {
       const known = this.ends.get(id);
@@ -68,7 +68,7 @@ export class SavedRuns {
    * one of them was used and ended, and they were not asked for since: whether a question is open then, the same one or
    * another, is for the server to say, which can look into the session.
    */
-  follow(feed: SshcodeActivity | null): boolean {
+  follow(feed: LocalIdeActivity | null): boolean {
     if (!feed) return this.disputed(feed);
     this.watch(feed);
     let due = false;
@@ -84,7 +84,7 @@ export class SavedRuns {
    * What is known here and what the last briefing said differ, either way, and no read is on its way that could settle it. One
    * whose session is at work, or asks something in its own app, is as its session is.
    */
-  private disputed(feed: SshcodeActivity | null): boolean {
+  private disputed(feed: LocalIdeActivity | null): boolean {
     if (!this.said || this.coming.size) return false;
     const { told } = this.said, here = stillWaiting(this.runs.values(), feed), among = (list: AgentInfo[], a: AgentInfo) => list.some((x) => x.id === a.id);
     return here.some((a) => !among(told, a)) || told.some((a) => !among(here, a) && !wentOn(a, feed));
@@ -93,18 +93,18 @@ export class SavedRuns {
    * The same, whichever of the two came last, the feed or the saved runs. What has to be asked for is asked for here, once
    * for each time a session ended, and `changed` is told when the answer to that counts.
    */
-  catchUp(feed: () => SshcodeActivity | null, changed: () => void) { if (this.follow(feed())) this.again(feed, changed); }
+  catchUp(feed: () => LocalIdeActivity | null, changed: () => void) { if (this.follow(feed())) this.again(feed, changed); }
   /**
    * A briefing says who waits. Which of the two is newer cannot be told: something can have been learned here while it was on
    * its way, and a read that is on its way now can be older than it. So what is known here stays, and is held against it
    * until a read that was asked for after it is in: one is asked for where they differ, and again if that fails.
    */
-  heard(told: AgentInfo[], feed: () => SshcodeActivity | null, changed: () => void) {
+  heard(told: AgentInfo[], feed: () => LocalIdeActivity | null, changed: () => void) {
     if (this.o.hidden()) return;
     this.said = { told, read: this.asked };
     this.catchUp(feed, changed);
   }
-  private again(feed: () => SshcodeActivity | null, changed: () => void) {
+  private again(feed: () => LocalIdeActivity | null, changed: () => void) {
     void this.read().then((counts) => {
       if (!counts) return;
       // Another one may have ended by now, which this answer does not know.

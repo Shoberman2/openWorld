@@ -9,6 +9,7 @@ test('runs an earlier version saved are read, a few fields of each, and never wr
   ctx.after(() => { process.env = before; rmSync(home, { recursive: true, force: true }); });
   Object.assign(process.env, { HOME: home, USERPROFILE: home, OPENWORLD_HOME: home, OPENWORLD_NO_GITHUB: '1' });
   for (const key of ['OPENWORLD_LOCAL_SESSIONS', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'GROK_HOME']) delete process.env[key];
+  process.env.OPENWORLD_TERMINALS = '0';
   delete process.env.OPENWORLD_PUBLIC_ONLY;
   const { listAgents, savedRun } = await import('./agents.ts');
   const DAY = 86_400_000, now = Date.now(), at = (days: number) => new Date(now - days * DAY).toISOString();

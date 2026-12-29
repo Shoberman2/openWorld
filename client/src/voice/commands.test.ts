@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { isNothing, nameOf, understand, type Intent, type Known } from './commands.ts';
+import { forCity, isNothing, nameOf, understand, type Intent, type Known } from './commands.ts';
 
 const known: Known = {
   projects: ['General', 'Storefront', 'Mobile App', 'Data Pipeline', 'openWorld'],
@@ -25,7 +25,8 @@ test('the sky, the view and the windows are commands', () => {
     ['Street view', { do: 'view', to: 'street' }],
     ['Straight view', { do: 'view', to: 'street' }],
     ['Take me to the street', { do: 'view', to: 'street' }],
-    ['Open the world map', { do: 'open', what: 'world' }],
+    ['Open the map of New York', { do: 'open', what: 'map' }],
+    ['Show me New York', { do: 'open', what: 'map' }],
     ['Go home', { do: 'home' }],
     ['Open settings', { do: 'open', what: 'settings' }],
     ['Show my inbox', { do: 'open', what: 'activity' }],
@@ -48,9 +49,9 @@ test('the sky, the view and the windows are commands', () => {
   for (const [said, intent] of cases) assert.deepEqual(means(said), intent, said);
 });
 
-test('the Chairman and the projects are found by name', () => {
-  assert.deepEqual(means('Visit the Chairman'), { do: 'chairman' });
-  assert.deepEqual(means('Take me to the boardroom'), { do: 'chairman' });
+test('the operator and the projects are found by name', () => {
+  // (Also by what they were called in earlier versions.)
+  for (const said of ['Visit the operator', 'Visit Operations', 'Take me to the control room', 'Go to headquarters', "Show me the operator's desk", 'Visit the Chairman', 'Take me to the boardroom']) assert.deepEqual(means(said), { do: 'chairman' }, said);
   assert.deepEqual(means('Go outside'), { do: 'outside' });
   assert.deepEqual(means('Go to Storefront'), { do: 'go', project: 'Storefront', inside: false });
   assert.deepEqual(means('Take me to the store front building'), { do: 'go', project: 'Storefront', inside: false });
@@ -64,7 +65,7 @@ test('the Chairman and the projects are found by name', () => {
 test('words for an agent only say whose work they are about', () => {
   assert.deepEqual(means('Ask Storefront to fix the checkout page'), { do: 'ask', project: 'Storefront' });
   assert.deepEqual(means('In data pipeline, rerun the failed import'), { do: 'ask', project: 'Data Pipeline' });
-  assert.deepEqual(means('Ask the Chairman what everyone is doing'), { do: 'ask', project: null });
+  for (const who of ['the operator', 'Operations', 'the Chairman']) assert.deepEqual(means(`Ask ${who} what everyone is doing`), { do: 'ask', project: null }, who);
 });
 
 test('everything else is not a command', () => {
@@ -82,12 +83,26 @@ test('everything else is not a command', () => {
   assert.equal(heard.intent, null);
   assert.equal(heard.addressed, true);
   assert.equal(heard.text, 'What is everyone working on?');
-  const told = understand('Hey Chairman, make it night', known);
-  assert.deepEqual(told.intent, { do: 'time', to: 'night' });
-  assert.equal(told.addressed, true);
+  for (const who of ['Operator', 'Operations', 'Chairman']) {
+    const told = understand(`Hey ${who}, make it night`, known);
+    assert.deepEqual(told.intent, { do: 'time', to: 'night' });
+    assert.equal(told.addressed, true);
+  }
 });
 
-test('the Chairman answers to the name he was given', () => {
+test('a word is not lost because it is also what the operator is called', () => {
+  const told = (said: string, projects = known.projects) => understand(said, { ...known, projects });
+  assert.deepEqual([told('Operator precedence is wrong').text, told('Operator precedence is wrong').addressed], ['Operator precedence is wrong', true]);
+  assert.equal(told('Operator, precedence is wrong').text, 'Precedence is wrong');
+  assert.equal(told('Hey operator what is going on').text, 'What is going on');
+  assert.deepEqual(told('Operator make it night').intent, { do: 'time', to: 'night' });
+  // A project with that very name is meant by it, and "the operator" is not.
+  const with_ = [...known.projects, 'operator'];
+  assert.deepEqual([told('Go to Operator', with_).intent, told('Ask Operator to fix the tests', with_).intent, told('Enter operator', with_).intent], [{ do: 'go', project: 'operator', inside: false }, { do: 'ask', project: 'operator' }, { do: 'go', project: 'operator', inside: true }]);
+  assert.deepEqual([told('Go to the operator', with_).intent, told('Ask the operator to fix the tests', with_).intent, told('Go to headquarters', with_).intent], [{ do: 'chairman' }, { do: 'ask', project: null }, { do: 'chairman' }]);
+});
+
+test('the operator answers to the name it was given', () => {
   const named = { ...known, chair: 'Atlas' };
   const heard = understand('Atlas, what is everyone working on?', named);
   assert.equal(heard.addressed, true);
@@ -95,10 +110,16 @@ test('the Chairman answers to the name he was given', () => {
   assert.deepEqual(understand('Hey Atlas, make it night', named).intent, { do: 'time', to: 'night' });
   assert.deepEqual(understand('Ask Atlas to check the build', named).intent, { do: 'ask', project: null });
   assert.deepEqual(understand('Visit Atlas', named).intent, { do: 'chairman' });
-  // His title still works, and the name means nothing in the middle of a sentence or without one given.
+  // The title still works, and the name means nothing in the middle of a sentence or without one given.
   assert.equal(understand('Chairman, hello there', named).addressed, true);
   assert.equal(understand('The atlas is on the shelf', named).addressed, false);
   assert.equal(understand('Atlas, hello there', known).addressed, false);
+});
+
+test('in the talk the city takes what is about itself, and the operator what is about the work', () => {
+  const city = (said: string) => { const { intent } = understand(said, known); return !!intent && forCity(intent, said); };
+  for (const said of ['Show the residents', 'Open settings', 'Open the directory', 'Go to Storefront', 'Make it night', 'Street view']) assert.equal(city(said), true, said);
+  for (const said of ['Show the agents', 'List my agents', 'Open Storefront', 'Show me Storefront', 'What is new?']) assert.equal(city(said), false, said);
 });
 
 test('silence and stock phrases are nothing', () => {

@@ -83,7 +83,7 @@ test('progress that makes no sense starts the setup over', () => {
 });
 
 test('a phone is told of no keys', () => {
-  assert.match(says('name', facts())[0], /Press Enter for activity, V for the street and M for the world/);
+  assert.match(says('name', facts())[0], /Press Enter to talk, V for the street and M for the world/);
   assert.doesNotMatch(ASKED.flatMap((s) => says(s, facts({ keys: null }))).join(' '), /press /i);
 });
 

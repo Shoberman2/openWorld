@@ -8,7 +8,7 @@ const src = dirname(fileURLToPath(import.meta.url));
 const html = readFileSync(join(src, '..', 'index.html'), 'utf8');
 const file = (path: string) => join(src, '..', 'public', path);
 
-test('the landing page does not wait for the 3D engine', () => {
+test('the first page does not wait for the 3D engine', () => {
   const entry = /<script type="module" src="\/src\/([^"]+)"/.exec(html)?.[1];
   assert.equal(entry, 'boot.ts');
   // Everything the first script needs before it can run: its own imports, and theirs. (`import()` waits, `import type` is not there at run time.)
@@ -49,8 +49,8 @@ test('a start is counted once, before anything that can stop it', () => {
   assert.ok(at('if (started) return') < at("track('session_start'"));
   assert.ok(at("track('session_start'") < at('if (!canDraw())'));
   assert.ok(at("track('session_start'") < at('loadGame()'));
-  // Vercel Analytics is a path of its own: on every page, before the landing page is even drawn.
-  assert.ok(boot.indexOf('\ninject();') > 0 && boot.indexOf('\ninject();') < boot.indexOf('installLanding({'));
+  // Vercel Analytics is a path of its own: on every page, before the first page is even drawn.
+  assert.ok(boot.indexOf('\ninject();') > 0 && boot.indexOf('\ninject();') < boot.indexOf('installLanding(first)') && boot.indexOf('\ninject();') < boot.indexOf('installStart(first)'));
 });
 
 test('the page has something to say before, and without, its script', () => {

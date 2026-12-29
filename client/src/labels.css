@@ -1,0 +1,90 @@
+/* What stands over the buildings and the people of the city, and in its rooms (labels.ts): cards, tags and speech bubbles. One look
+   for all of them, that of Operations: a sheet with a soft shadow, and a thin pole or a tail down to what it is about.
+   labels.ts says where each one is (its transform), how far it is over its spot (--pl), where on it that is (--px) and how much of it
+   is seen from this far away (--far). What comes or goes only fades. */
+#labels { position: fixed; inset: 0; z-index: 4; overflow: hidden; pointer-events: none; }
+.wlabel {
+  --edge: 0 0 0 1px color-mix(in srgb, var(--so-ink) 9%, transparent);
+  position: absolute; left: 0; top: 0; box-sizing: border-box; width: max-content; padding: 4px 10px; border-radius: 10px; white-space: nowrap;
+  background: var(--so-panel); color: var(--so-ink); box-shadow: var(--edge), 0 1px 2px rgba(20, 20, 15, .1), 0 6px 18px rgba(20, 20, 15, .16);
+  font: 500 13.5px/20px var(--so-sans); letter-spacing: -.005em; -webkit-font-smoothing: antialiased;
+  opacity: 0; visibility: hidden; transition: opacity .24s ease-out, visibility 0s .24s;
+}
+.wlabel.on { opacity: var(--far, 1); visibility: inherit; transition-delay: 0s; will-change: transform; }
+/* (All of them step back while the view is only just coming, or a building is opened up over it.) */
+#labels.hold > .wlabel { opacity: 0; visibility: hidden; transition-delay: 0s, .26s; }
+.wlabel b { font-weight: 600; }
+.wlabel em { color: var(--so-ink-3); font-style: normal; font-weight: 500; }
+.wlabel small { margin-left: 7px; color: var(--so-ink-2); font-size: 13.5px; font-weight: 400; }
+/* Nothing on them moves by itself: a dot says how it stands with its color, and stays as it is. */
+.wlabel .so-dot { animation: none; }
+
+/* Down to the roof, or to whoever it is about: a thin pole, with a dot in the color of the project where it ends. */
+.wl-pole { position: absolute; left: var(--px, 50%); top: 100%; width: 2px; height: var(--pl, 0); margin-left: -1px; background: var(--so-panel); box-shadow: 0 0 0 .5px color-mix(in srgb, var(--so-ink) 26%, transparent); }
+.wl-pole::after {
+  content: ''; position: absolute; left: 50%; bottom: -4px; box-sizing: border-box; width: 10px; height: 10px; margin-left: -5px; border: 2px solid var(--so-panel); border-radius: 50%;
+  background: var(--tint, var(--so-ink)); box-shadow: 0 0 0 .5px color-mix(in srgb, var(--so-ink) 26%, transparent), 0 1px 3px rgba(20, 20, 15, .3);
+}
+
+/* ---------- the card of a building: whose it is, what waits for you there, and what is being done ---------- */
+.wlabel.card { width: 220px; padding: 10px 13px 11px 11px; border-radius: 14px; white-space: normal; box-shadow: var(--edge), 0 1px 3px rgba(20, 20, 15, .1), 0 10px 28px rgba(20, 20, 15, .2); }
+.wlabel.card > span { display: flex; }
+.wlabel .wl-head { align-items: center; gap: 9px; }
+.wl-head b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; letter-spacing: -.012em; }
+.wlabel .wl-line { align-items: flex-start; gap: 9px; margin-top: 6px; font-weight: 400; line-height: 18px; }
+/* (The dots stand under the middle of the mark.) */
+.wl-line .so-dot { flex: none; margin: 5px 0 0 7px; }
+.wl-line > span, .wlabel.card .wl-about { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.wl-line > span { flex: 0 1 auto; min-width: 0; }
+.wl-line.sum > span { font-weight: 600; }
+.wl-line em { flex: none; }
+.wlabel.card .wl-about { margin: 1px 0 0 24px; color: var(--so-ink-2); font-weight: 400; line-height: 18px; }
+
+/* ---------- the tag of a building: whose it is ---------- */
+.wlabel.brief { display: flex; align-items: center; gap: 7px; padding: 3px 10px 3px 4px; border-radius: 9px; }
+.wlabel.brief small { margin: 0; }
+/* Where nothing is going on it is quieter, and a project that is only near says no more than its name. */
+.wlabel.calm b { color: var(--so-ink-2); font-weight: 500; }
+.wlabel.calm.done .pmark { filter: grayscale(.85); }
+.wlabel.near { padding: 2px 9px; background: color-mix(in srgb, var(--so-panel) 88%, transparent); box-shadow: 0 1px 4px rgba(20, 20, 15, .18); }
+
+/* A project's mark: its logo, or its initials on its own color (that of the band around its roof). */
+.pmark {
+  display: inline-grid; place-items: center; flex: none; width: 22px; height: 22px; border-radius: 6px; overflow: hidden;
+  background: var(--pc, #475569); color: #fff; font: 600 10px/1 var(--so-sans); letter-spacing: .02em;
+}
+.pmark.logo { background: #fff; box-shadow: inset 0 0 0 1px rgba(20, 20, 15, .12); }
+.pmark.pale { background: var(--pc, #475569); box-shadow: none; }
+.pmark.logo img { width: 17px; height: 17px; object-fit: contain; border-radius: 3px; }
+
+/* ---------- the people ---------- */
+/* Whose model it runs on: the app icon of that company (drawn from `BRANDS`, city/brand.ts). */
+.bot-chip { display: inline-block; flex: none; width: 18px; height: 18px; border-radius: 5px; background: #6f7c8b; box-shadow: inset 0 0 0 1px rgba(20, 20, 15, .1); }
+.wlabel.resident-label { display: flex; align-items: center; gap: 7px; padding-left: 6px; }
+.wlabel.resident-label b { max-width: 24ch; overflow: hidden; text-overflow: ellipsis; }
+.wlabel.resident-label small { margin: 0; }
+.wlabel.you { padding: 2px 10px; background: var(--so-btn); color: var(--so-btn-on); }
+.wlabel.you .wl-pole { background: var(--so-btn); }
+
+/* What an agent says, over its head: who it is for, the step it is on, and the app it runs in. */
+.wlabel.task-bubble { min-width: 124px; max-width: 250px; padding: 9px 14px 11px; border-radius: 17px; white-space: normal; box-shadow: var(--edge), 0 1px 3px rgba(20, 20, 15, .1), 0 10px 28px rgba(20, 20, 15, .2); }
+.wlabel.task-bubble > :not(.wl-pole) { display: block; }
+.task-bubble .wl-who { overflow: hidden; color: var(--so-ink-2); font-size: 13.5px; line-height: 19px; text-overflow: ellipsis; white-space: nowrap; }
+.task-bubble .wl-who b { font-weight: 500; }
+.task-bubble .bot-chip { width: 16px; height: 16px; margin-right: 6px; border-radius: 4.5px; vertical-align: -3px; }
+.wlabel.task-bubble .task-copy { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; margin-top: 2px; font-size: 15px; font-weight: 600; line-height: 20px; letter-spacing: -.01em; overflow-wrap: anywhere; text-wrap: pretty; }
+.wlabel.task-bubble small { margin: 2px 0 0; color: var(--so-ink-3); font-size: 13.5px; line-height: 18px; }
+.wlabel.task-bubble.ask small { color: var(--so-warn); font-weight: 500; }
+.wlabel.task-bubble.error small { color: var(--so-bad); font-weight: 500; }
+/* The tail: from the bubble down to whoever says it, to a point. */
+.task-bubble .wl-pole { width: 17px; height: calc(var(--pl, 0) + 1px); margin: -1px 0 0 -8.5px; box-shadow: none; clip-path: polygon(0 0, 100% 0, 50% 100%); }
+.task-bubble .wl-pole::after { display: none; }
+
+@media (max-width: 700px) {
+  .wlabel.card { width: 176px; padding: 9px 11px 10px 9px; }
+  .wl-head b { font-size: 14.5px; }
+  .wlabel.task-bubble { max-width: 206px; }
+}
+@media (prefers-reduced-motion: reduce) { .wlabel { transition: none; } }
+/* In print colors only, or with colors of the system: an edge that can be seen. */
+@media (forced-colors: active) { .wlabel { border: 1px solid; } }

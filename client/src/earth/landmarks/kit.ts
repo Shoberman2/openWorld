@@ -1,5 +1,6 @@
 // Building blocks for the hand-built landmarks: painted facade textures (one canvas per style, tiled
 // in meters), extruded tiers with meter UVs, and materials whose windows light up at night.
+import { neutral } from '../shade.ts';
 import * as THREE from 'three';
 
 /** A solid piece of a landmark for collisions: model-local footprint ring (x,z pairs) from y0 to y1. */
@@ -10,6 +11,8 @@ export interface Built {
   solids: Solid[];
   /** Children only worth drawing up close (statues, lions, trim). */
   detail: THREE.Object3D[];
+  /** Asked once it stands in the city, for what follows the ground: how high that is at a spot of its own frame, and how far above it one stands there (0: nothing is laid there). */
+  settle?: (ground: (x: number, z: number) => number, paving: (x: number, z: number) => number) => void;
 }
 
 export function built(): Built {
@@ -55,27 +58,6 @@ function windows(g: CanvasRenderingContext2D, W: number, H: number, cols: number
 }
 
 export const STYLES: Record<string, FacadeStyle> = {
-  // Empire State: Indiana limestone piers, aluminum spandrels, recessed window strips.
-  limestonePier: {
-    tile: [4.6, 3.8], px: [128, 128], rough: 0.8, metal: 0.05, glow: 0xffd9a0,
-    paint(g, W, H, lit) {
-      if (!lit) { g.fillStyle = '#d9d1c3'; g.fillRect(0, 0, W, H); }
-      else { g.fillStyle = '#000'; g.fillRect(0, 0, W, H); }
-      const x = W * 0.3, w = W * 0.4;
-      if (!lit) { g.fillStyle = '#8f9399'; g.fillRect(x, 0, w, H); } // aluminum spandrel strip
-      windows(g, W, H, 1, 1, 0.6, 0.28, '#3b4656', lit, 0.4);
-      if (!lit) { g.fillStyle = 'rgba(0,0,0,0.12)'; g.fillRect(x - 3, 0, 3, H); g.fillRect(x + w, 0, 3, H); }
-    },
-  },
-  // Chrysler: white brick with dark grey bands under the windows.
-  whiteBrick: {
-    tile: [3.4, 3.7], px: [128, 128], rough: 0.85, metal: 0, glow: 0xffd9a0,
-    paint(g, W, H, lit) {
-      if (!lit) { g.fillStyle = '#e6e2da'; g.fillRect(0, 0, W, H); g.fillStyle = '#5f6266'; g.fillRect(0, H * 0.72, W, H * 0.12); }
-      else { g.fillStyle = '#000'; g.fillRect(0, 0, W, H); }
-      windows(g, W, H, 1, 1, 0.42, 0.3, '#334050', lit, 0.4);
-    },
-  },
   // One WTC: prismatic glass with fine mullions.
   blueGlass: {
     tile: [3.0, 4.1], px: [64, 128], rough: 0.08, metal: 0.9, glow: 0xdfe8ff,
@@ -86,36 +68,37 @@ export const STYLES: Record<string, FacadeStyle> = {
       g.fillStyle = '#c8d3dd'; g.fillRect(0, 0, 3, H); g.fillRect(0, H * 0.78, W, 4);
     },
   },
-  // 432 Park: white concrete frame, huge square windows.
-  concreteGrid: {
-    tile: [5.3, 4.7], px: [128, 128], rough: 0.7, metal: 0, glow: 0xfff0d8,
+  // Hudson Yards, 111 West 57th: paler glass, a line at every floor, some windows lit.
+  paleGlass: {
+    tile: [9, 8.4], px: [192, 192], rough: 0.16, metal: 0.6, glow: 0xfff0d8,
     paint(g, W, H, lit) {
-      if (!lit) { g.fillStyle = '#ece9e2'; g.fillRect(0, 0, W, H); } else { g.fillStyle = '#000'; g.fillRect(0, 0, W, H); }
-      windows(g, W, H, 1, 1, 0.22, 0.22, '#3d4a59', lit, 0.25);
+      const w = W / 6, h = H / 2;
+      g.fillStyle = lit ? '#000' : '#a9b6c0'; g.fillRect(0, 0, W, H);
+      for (let i = 0; i < 6; i++) for (let j = 0; j < 2; j++) {
+        if (lit) { if (rand(i * 7.1 + j * 3.3) < 0.3) { g.fillStyle = 'rgba(255,236,205,0.6)'; g.fillRect(i * w + 2, j * h + 10, w - 3, h - 14); } continue; }
+        g.fillStyle = rand(i * 3.7 + j * 9.1) < 0.5 ? '#93a3b0' : '#9dacb7'; g.fillRect(i * w + 2, j * h + 10, w - 3, h - 14);
+      }
+      if (!lit) { g.fillStyle = '#d5dade'; for (let j = 0; j < 2; j++) g.fillRect(0, j * h, W, 4); }
     },
   },
-  // 111 W 57th: terra-cotta and bronze piers in a fine vertical rhythm.
-  terracotta: {
-    tile: [2.2, 4.2], px: [64, 128], rough: 0.6, metal: 0.3, glow: 0xffe1b0,
+  // 111 West 57th, east and west: cream terracotta piers from the ground to the top, narrow windows and bronze between them.
+  terraPiers: {
+    tile: [3.6, 4.6], px: [96, 128], rough: 0.7, metal: 0, glow: 0xffe0b0,
     paint(g, W, H, lit) {
-      if (!lit) {
-        g.fillStyle = '#cdb9a0'; g.fillRect(0, 0, W, H);
-        for (let y = 0; y < H; y += 6) { g.fillStyle = y % 12 ? '#bea78c' : '#d9c7af'; g.fillRect(0, y, W * 0.3, 4); }
-        g.fillStyle = '#7c5f3e'; g.fillRect(W * 0.3, 0, 3, H);
-      } else { g.fillStyle = '#000'; g.fillRect(0, 0, W, H); }
-      windows(g, W, H, 1, 1, 0.46, 0.18, '#3a4552', lit, 0.3);
+      g.fillStyle = lit ? '#000' : '#ddd5c6'; g.fillRect(0, 0, W, H);
+      for (const x of [0.14, 0.64]) {
+        g.fillStyle = lit ? '#000' : '#8b7355'; g.fillRect(x * W, 0, W * 0.22, H);
+        if (!lit) g.fillStyle = '#56606a'; else if (x < 0.5) g.fillStyle = 'rgba(255,225,180,0.35)';
+        g.fillRect(x * W + 3, H * 0.12, W * 0.22 - 6, H * 0.76);
+      }
     },
   },
-  // Woolworth: cream terra-cotta with gothic piers.
-  gothic: {
-    tile: [3.2, 3.9], px: [64, 128], rough: 0.75, metal: 0, glow: 0xffd9a0,
+  // 432 Park Avenue: four by four windows, each lit or dark by itself.
+  ex432: {
+    tile: [19, 18.9], px: [256, 256], rough: 0.7, metal: 0, glow: 0xfff0d8,
     paint(g, W, H, lit) {
-      if (!lit) {
-        g.fillStyle = '#e8dfcc'; g.fillRect(0, 0, W, H);
-        g.fillStyle = '#d3c8b1'; g.fillRect(0, 0, W * 0.16, H); g.fillRect(W * 0.84, 0, W * 0.16, H);
-        g.fillStyle = '#b9a98a'; g.fillRect(W * 0.2, H * 0.74, W * 0.6, H * 0.1);
-      } else { g.fillStyle = '#000'; g.fillRect(0, 0, W, H); }
-      windows(g, W, H, 1, 1, 0.42, 0.3, '#3a4352', lit, 0.4);
+      if (!lit) { g.fillStyle = '#c9c6bf'; g.fillRect(0, 0, W, H); } else { g.fillStyle = '#000'; g.fillRect(0, 0, W, H); }
+      windows(g, W, H, 4, 4, 0.34, 0.36, '#3d4a59', lit, 0.3);
     },
   },
   // Beaux-Arts stone: rusticated courses with tall arched windows (Grand Central, the Library).
@@ -134,14 +117,6 @@ export const STYLES: Record<string, FacadeStyle> = {
       if (!lit) { g.strokeStyle = '#efe7d6'; g.lineWidth = 3; g.stroke(); }
     },
   },
-  // MetLife: precast concrete grid.
-  precast: {
-    tile: [1.6, 3.7], px: [32, 128], rough: 0.8, metal: 0, glow: 0xfff0d0,
-    paint(g, W, H, lit) {
-      if (!lit) { g.fillStyle = '#c7c3bb'; g.fillRect(0, 0, W, H); } else { g.fillStyle = '#000'; g.fillRect(0, 0, W, H); }
-      windows(g, W, H, 1, 1, 0.42, 0.34, '#3a4250', lit, 0.4);
-    },
-  },
   // The Dakota: buff brick with sandstone trim.
   brick: {
     tile: [3.6, 3.6], px: [128, 128], rough: 0.9, metal: 0, glow: 0xffc985,
@@ -154,86 +129,7 @@ export const STYLES: Record<string, FacadeStyle> = {
       windows(g, W, H, 1, 1, 0.5, 0.36, '#2f3540', lit, 0.45);
     },
   },
-  // The Plaza: white glazed brick, French windows.
-  whiteStone: {
-    tile: [3.4, 3.6], px: [128, 128], rough: 0.7, metal: 0, glow: 0xffd49a,
-    paint(g, W, H, lit) {
-      if (!lit) { g.fillStyle = '#efebe3'; g.fillRect(0, 0, W, H); g.fillStyle = '#e0dbd1'; g.fillRect(0, H * 0.82, W, H * 0.06); }
-      else { g.fillStyle = '#000'; g.fillRect(0, 0, W, H); }
-      windows(g, W, H, 1, 1, 0.5, 0.3, '#39414d', lit, 0.5, '#d4cfc5');
-    },
-  },
-  // Madison Square Garden: precast concrete ribs.
-  ribs: {
-    tile: [3, 6], px: [64, 128], rough: 0.85, metal: 0, glow: 0xfff2dc,
-    paint(g, W, H, lit) {
-      if (!lit) { g.fillStyle = '#b9b5ae'; g.fillRect(0, 0, W, H); g.fillStyle = '#8f8b84'; g.fillRect(W * 0.42, 0, W * 0.16, H); }
-      else { g.fillStyle = '#000'; g.fillRect(0, 0, W, H); g.fillStyle = 'rgba(255,240,215,0.35)'; g.fillRect(W * 0.6, H * 0.1, W * 0.3, H * 0.15); }
-    },
-  },
-  // St. Patrick's: white marble with tall lancet windows.
-  cathedral: {
-    tile: [8, 14], px: [128, 224], rough: 0.8, metal: 0, glow: 0xffc070,
-    paint(g, W, H, lit) {
-      if (!lit) { g.fillStyle = '#e9e5dc'; g.fillRect(0, 0, W, H); g.fillStyle = '#d8d2c4'; g.fillRect(0, 0, W * 0.12, H); g.fillRect(W * 0.88, 0, W * 0.12, H); }
-      else { g.fillStyle = '#000'; g.fillRect(0, 0, W, H); }
-      const x = W * 0.34, w = W * 0.32, y = H * 0.18, h = H * 0.66;
-      g.fillStyle = lit ? 'rgba(255,190,110,0.8)' : '#3e3a4a';
-      g.beginPath(); g.moveTo(x, y + h); g.lineTo(x, y + w * 0.6); g.quadraticCurveTo(x, y, x + w / 2, y - w * 0.1); g.quadraticCurveTo(x + w, y, x + w, y + w * 0.6); g.lineTo(x + w, y + h); g.closePath(); g.fill();
-    },
-  },
-  // Flatiron: rusticated limestone and terra-cotta with dense windows.
-  flatiron: {
-    tile: [2.9, 3.6], px: [64, 128], rough: 0.8, metal: 0, glow: 0xffd49a,
-    paint(g, W, H, lit) {
-      if (!lit) {
-        g.fillStyle = '#d8ccb6'; g.fillRect(0, 0, W, H);
-        g.fillStyle = 'rgba(120,100,70,0.22)'; for (let y = 0; y < H; y += 8) g.fillRect(0, y, W, 1);
-      } else { g.fillStyle = '#000'; g.fillRect(0, 0, W, H); }
-      windows(g, W, H, 1, 1, 0.44, 0.32, '#363e4a', lit, 0.4, '#efe8d8');
-    },
-  },
-  // The GM Building: continuous white Georgia marble piers, black recessed windows and spandrels.
-  gmMarble: {
-    tile: [1.55, 3.65], px: [64, 128], rough: 0.45, metal: 0.05, glow: 0xfff0d8,
-    paint(g, W, H, lit) {
-      if (!lit) {
-        g.fillStyle = '#1d2026'; g.fillRect(0, 0, W, H);
-        // Marble pier, a little veined, with a shadow on its far side.
-        g.fillStyle = '#eceae4'; g.fillRect(0, 0, W * 0.3, H);
-        g.fillStyle = 'rgba(160,160,160,0.18)'; for (let y = 0; y < H; y += 9) g.fillRect(W * 0.05, y, W * 0.18, 2);
-        g.fillStyle = 'rgba(0,0,0,0.25)'; g.fillRect(W * 0.3, 0, 2, H);
-        // Window: a dark pane with a sliver of sky, black spandrel below.
-        const grd = g.createLinearGradient(0, H * 0.06, 0, H * 0.74);
-        grd.addColorStop(0, '#5d6c80'); grd.addColorStop(0.4, '#2c3440'); grd.addColorStop(1, '#232830');
-        g.fillStyle = grd; g.fillRect(W * 0.36, H * 0.06, W * 0.6, H * 0.68);
-        g.fillStyle = '#3c4048'; g.fillRect(W * 0.36, H * 0.38, W * 0.6, 2);
-      } else {
-        g.fillStyle = '#000'; g.fillRect(0, 0, W, H);
-        if (rand(W * 3.1) < 0.5) { g.fillStyle = 'rgba(255,236,200,0.9)'; g.fillRect(W * 0.36, H * 0.06, W * 0.6, H * 0.68); }
-      }
-    },
-  },
-  // Roman travertine arcades (the Colosseum's outer wall): arches between engaged half-columns.
-  travertine: {
-    tile: [6.6, 11.5], px: [128, 224], rough: 0.95, metal: 0, glow: 0xffc27a,
-    paint(g, W, H, lit) {
-      if (!lit) {
-        g.fillStyle = '#cdbb98'; g.fillRect(0, 0, W, H);
-        g.fillStyle = 'rgba(110,90,60,0.22)'; for (let y = 0; y < H; y += 7) g.fillRect(0, y, W, 1);
-        // Weathering streaks.
-        for (let k = 0; k < 6; k++) { g.fillStyle = `rgba(90,75,55,${0.06 + rand(k) * 0.08})`; g.fillRect(rand(k + 3) * W, 0, 3 + rand(k + 9) * 6, H); }
-        // Engaged half-columns and the entablature.
-        g.fillStyle = '#d9c8a6'; g.fillRect(0, 0, W * 0.12, H); g.fillRect(W * 0.88, 0, W * 0.12, H);
-        g.fillStyle = '#bba887'; g.fillRect(0, H * 0.02, W, H * 0.07);
-      } else { g.fillStyle = '#000'; g.fillRect(0, 0, W, H); }
-      const x = W * 0.2, w = W * 0.6, y = H * 0.22, h = H * 0.78;
-      g.fillStyle = lit ? 'rgba(255,190,110,0.75)' : '#4a3f33';
-      g.beginPath(); g.moveTo(x, y + h); g.lineTo(x, y + w / 2); g.arc(x + w / 2, y + w / 2, w / 2, Math.PI, 0); g.lineTo(x + w, y + h); g.closePath(); g.fill();
-      if (!lit) { g.fillStyle = 'rgba(0,0,0,0.25)'; g.fillRect(x, y + w / 2, w * 0.12, h - w / 2); }
-    },
-  },
-  // Golden Gate / Tokyo Tower / Eiffel: steel lattice (alpha-tested).
+  // Steel lattice of the East River bridges (alpha-tested).
   lattice: {
     tile: [6, 6], px: [128, 128], rough: 0.6, metal: 0.35,
     paint(g, W, H, lit) {
@@ -289,7 +185,7 @@ export function facadeMat(key: string): THREE.MeshStandardMaterial {
 export function solidMat(key: string, color: number, rough = 0.7, metal = 0, emissive = 0, emissiveIntensity = 0) {
   let m = matCache.get(key);
   if (m) return m;
-  m = new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal, emissive, emissiveIntensity });
+  m = neutral(new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal, emissive, emissiveIntensity }));
   matCache.set(key, m);
   return m;
 }

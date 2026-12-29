@@ -1,0 +1,6 @@
+/* The operator blinks now and then, and looks about while it thinks. */
+.so-op .so-eyes { transform-origin: 24px 24px; transform-box: view-box; animation: so-blink 6s infinite; }
+.so-op.busy .so-eyes, [data-busy] > .so-op .so-eyes { animation: so-look 2.2s ease-in-out infinite; }
+@keyframes so-blink { 0%, 96%, 100% { transform: scaleY(1); } 98% { transform: scaleY(.12); } }
+@keyframes so-look { 0%, 100% { transform: translateX(-2.6px); } 50% { transform: translateX(2.6px); } }
+@media (prefers-reduced-motion: reduce) { .so-op .so-eyes, .so-op.busy .so-eyes, [data-busy] > .so-op .so-eyes { animation: none; } }

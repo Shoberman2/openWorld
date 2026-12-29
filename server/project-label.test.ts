@@ -18,8 +18,9 @@ test('a label never touches the work in a project', { skip: process.platform ===
   writeFileSync(transcript, '{"entrypoint":"cli"}\n');
   writeFileSync(join(bin, 'claude'), `#!/bin/sh\necho "$*" >> '${join(root, 'calls')}'\necho '${JSON.stringify([{ sessionId: ID, cwd: shop, name: 'hunter2', status: 'busy', startedAt: Date.now() }])}'\n`);
   chmodSync(join(bin, 'claude'), 0o755);
-  Object.assign(process.env, { HOME: root, OPENWORLD_HOME: home, OPENWORLD_NO_GITHUB: '1', OPENWORLD_SSHCODE_DB: join(root, 'other', 'none.sqlite'), PATH: `${bin}${delimiter}${process.env.PATH}` });
+  Object.assign(process.env, { HOME: root, OPENWORLD_HOME: home, OPENWORLD_NO_GITHUB: '1', OPENWORLD_LOCALIDE_DB: join(root, 'other', 'none.sqlite'), PATH: `${bin}${delimiter}${process.env.PATH}` });
   for (const key of ['OPENWORLD_PUBLIC_ONLY', 'OPENWORLD_LOCAL_SESSIONS', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'GROK_HOME']) delete process.env[key];
+  process.env.OPENWORLD_TERMINALS = '0';
   const file = join(home, 'chat', 'projects.json'), events = join(home, 'events.jsonl'), old = '2026-10-01T10:00:00.000Z';
   const records = [{ id: 'shop', name: 'Shop', dir: shop, instructions: 'hunter2 rule', later: { kept: true } }, { id: 'done', name: 'Done', dir: root, finishedAt: old, instructions: 'hunter2 too' }, { note: 'not a project' }];
   writeFileSync(file, JSON.stringify(records));

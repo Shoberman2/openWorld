@@ -2,9 +2,12 @@
 import { lights } from '../post/lights.ts';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { weld } from '../weld.ts';
 import { makeTypes, pickType, type CarType, type TypeId } from '../traffic.ts';
 import { quality, shared } from '../engine.ts';
-import { carPaintMaterial } from '../carPaint.ts';
+import { CarFleet, type Pose } from '../carFleet.ts';
+import { FINISH, LAMP, type VehicleShape } from '../carShape.ts';
+import { Bend, blink, cruise, follow, press, slowFor, stopping, turnBy, type Pedals } from '../driving.ts';
 import { Crowd, type CrowdMember } from './crowd.ts';
 import { along, approachGroup, curbLane, curbOffset, junctionReach, laneOffset, roadsAt, signalState, type NEdge, type NNode, type RoadNet, type Way } from './net.ts';
 
@@ -24,7 +27,7 @@ function paint() {
 type VType = Omit<CarType, 'id'> & { id: TypeId | 'bike' | 'ride' };
 
 /** Paint a piece one color (vertex colors; the instance color stays white for bikes). */
-function tint(g: THREE.BufferGeometry, c: number) {
+export function tint(g: THREE.BufferGeometry, c: number) {
   const geo = g.index ? g.toNonIndexed() : g;
   const col = new THREE.Color(c), arr = new Float32Array(geo.attributes.position.count * 3);
   for (let i = 0; i < arr.length; i += 3) { arr[i] = col.r; arr[i + 1] = col.g; arr[i + 2] = col.b; }
@@ -35,38 +38,47 @@ function tint(g: THREE.BufferGeometry, c: number) {
 
 /** A city bike with a cyclist riding it (jacket, jeans, a helmet), facing +Z, wheels on y = 0. */
 function bikeType(): VType {
+  const R = 0.34, D = 0x2a2d32;
   const frame = [0x2f6f6a, 0x9a2f2a, 0x1c1e21, 0xd8cbb4][Math.floor(Math.random() * 4)];
+  /** A painted piece, and what it is made of (see carShape.ts). */
+  const part = (g: THREE.BufferGeometry, c: number, kind: number) => {
+    const geo = tint(g, c), n = geo.attributes.position.count;
+    geo.setAttribute('aFinish', new THREE.BufferAttribute(new Float32Array(n).fill(kind), 1));
+    geo.setAttribute('aHub', new THREE.BufferAttribute(new Float32Array(n * 4), 4));
+    return geo;
+  };
   const tube = (ax: number, ay: number, az: number, bx: number, by: number, bz: number, r: number, c: number) => {
     const a = new THREE.Vector3(ax, ay, az), b = new THREE.Vector3(bx, by, bz);
     const g = new THREE.CylinderGeometry(r, r, a.distanceTo(b), 6);
     g.applyMatrix4(new THREE.Matrix4().compose(a.clone().add(b).multiplyScalar(0.5), new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize()), new THREE.Vector3(1, 1, 1)));
-    return tint(g, c);
+    return part(g, c, c === frame ? FINISH.livery : c === D ? FINISH.trim : FINISH.rubber);
   };
-  const R = 0.34, D = 0x2a2d32;
   const jacket = [0x2b3a55, 0x3d5a3d, 0x6b2e2e, 0x1f1f24, 0x8a7a5c][Math.floor(Math.random() * 5)];
   const jeans = 0x2f4466, skin = [0xe8bf9c, 0xc89068, 0x8d5a3b, 0x6d4229][Math.floor(Math.random() * 4)], helmet = [0xf2f1ee, 0x1c1e21, 0xd8452f][Math.floor(Math.random() * 3)];
+  const solid = (g: THREE.BufferGeometry, c: number) => part(g, c, c === helmet ? FINISH.livery : c === D ? FINISH.trim : FINISH.rubber);
   const parts = [
-    tint(new THREE.TorusGeometry(R, 0.03, 6, 18).rotateY(Math.PI / 2).translate(0, R, -0.52), D),
-    tint(new THREE.TorusGeometry(R, 0.03, 6, 18).rotateY(Math.PI / 2).translate(0, R, 0.52), D),
+    solid(new THREE.TorusGeometry(R, 0.03, 6, 18).rotateY(Math.PI / 2).translate(0, R, -0.52), D),
+    solid(new THREE.TorusGeometry(R, 0.03, 6, 18).rotateY(Math.PI / 2).translate(0, R, 0.52), D),
     tube(0, R, -0.52, 0, 0.32, 0, 0.025, frame), tube(0, R, -0.52, 0, 0.85, -0.18, 0.022, frame), tube(0, 0.32, 0, 0, 0.86, -0.16, 0.028, frame),
     tube(0, 0.32, 0, 0, 0.8, 0.36, 0.028, frame), tube(0, 0.86, -0.16, 0, 0.88, 0.34, 0.024, frame), tube(0, 0.8, 0.36, 0, R, 0.52, 0.02, D),
     tube(-0.25, 1.04, 0.42, 0.25, 1.04, 0.42, 0.018, D), tube(0, 0.8, 0.36, 0, 1.04, 0.4, 0.02, D),
-    tint(new THREE.BoxGeometry(0.12, 0.05, 0.24).translate(0, 0.98, -0.2), D),
+    solid(new THREE.BoxGeometry(0.12, 0.05, 0.24).translate(0, 0.98, -0.2), D),
     // The rider, leaning onto the bars.
-    tint(new THREE.CapsuleGeometry(0.15, 0.36, 3, 8).scale(1.05, 1, 0.75).rotateX(0.45).translate(0, 1.3, -0.05), jacket),
-    tint(new THREE.CylinderGeometry(0.045, 0.05, 0.1, 8).translate(0, 1.56, 0.06), skin),
-    tint(new THREE.SphereGeometry(0.1, 10, 8).scale(0.9, 1.15, 1).translate(0, 1.66, 0.11), skin),
-    tint(new THREE.SphereGeometry(0.115, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2).scale(0.95, 0.85, 1.15).translate(0, 1.69, 0.1), helmet),
+    solid(new THREE.CapsuleGeometry(0.15, 0.36, 3, 8).scale(1.05, 1, 0.75).rotateX(0.45).translate(0, 1.3, -0.05), jacket),
+    solid(new THREE.CylinderGeometry(0.045, 0.05, 0.1, 8).translate(0, 1.56, 0.06), skin),
+    solid(new THREE.SphereGeometry(0.1, 10, 8).scale(0.9, 1.15, 1).translate(0, 1.66, 0.11), skin),
+    solid(new THREE.SphereGeometry(0.115, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2).scale(0.95, 0.85, 1.15).translate(0, 1.69, 0.1), helmet),
     tube(0.17, 1.48, 0.05, 0.22, 1.06, 0.4, 0.045, jacket), tube(-0.17, 1.48, 0.05, -0.22, 1.06, 0.4, 0.045, jacket),
-    tint(new THREE.SphereGeometry(0.04, 6, 4).translate(0.22, 1.05, 0.41), skin), tint(new THREE.SphereGeometry(0.04, 6, 4).translate(-0.22, 1.05, 0.41), skin),
+    solid(new THREE.SphereGeometry(0.04, 6, 4).translate(0.22, 1.05, 0.41), skin), solid(new THREE.SphereGeometry(0.04, 6, 4).translate(-0.22, 1.05, 0.41), skin),
     tube(0.1, 1.0, -0.18, 0.1, 0.62, 0.12, 0.065, jeans), tube(0.1, 0.62, 0.12, 0.08, 0.32, 0.05, 0.05, jeans),
     tube(-0.1, 1.0, -0.18, -0.1, 0.72, -0.1, 0.065, jeans), tube(-0.1, 0.72, -0.1, -0.08, 0.32, -0.08, 0.05, jeans),
-    tint(new THREE.BoxGeometry(0.09, 0.07, 0.24).translate(0.08, 0.3, 0.09), D), tint(new THREE.BoxGeometry(0.09, 0.07, 0.24).translate(-0.08, 0.3, -0.04), D),
+    solid(new THREE.BoxGeometry(0.09, 0.07, 0.24).translate(0.08, 0.3, 0.09), D), solid(new THREE.BoxGeometry(0.09, 0.07, 0.24).translate(-0.08, 0.3, -0.04), D),
   ];
   for (const g of parts) if (!g.attributes.normal) g.computeVertexNormals();
-  const lamp = tint(new THREE.SphereGeometry(0.045, 6, 4).translate(0, 0.9, 0.48), 0xfff2c8);
-  const tail = tint(new THREE.SphereGeometry(0.035, 6, 4).translate(0, 0.86, -0.45), 0xff2a1a);
-  return { id: 'bike', length: 1.8, speed: 5.5, body: mergeGeometries(parts)!, lights: mergeGeometries([lamp, tail])! };
+  const lamp = part(new THREE.SphereGeometry(0.045, 6, 4).translate(0, 0.9, 0.48), 0xfff2c8, LAMP.head);
+  const tail = part(new THREE.SphereGeometry(0.035, 6, 4).translate(0, 0.86, -0.45), 0xff2a1a, LAMP.sign);
+  // Up by the thickness of its tires: it rolls on the road, not in it.
+  return { id: 'bike', length: 1.8, speed: 5.5, front: 0.52, rear: -0.52, wheel: R, body: weld(mergeGeometries(parts)!.translate(0, 0.03, 0)), lights: mergeGeometries([lamp, tail])!.translate(0, 0.03, 0) };
 }
 
 /** Bikes keep off the fast roads. */
@@ -93,12 +105,12 @@ interface Claim {
   /** Set when what it waits for is room on the road beyond (this road, this lane), not the crossing cars. */
   out: Leg | null; lane: number;
 }
-interface Car {
-  type: VType; idx: number;
+interface Car extends Pedals {
+  type: VType;
   leg: Leg; next: Leg | null;
   /** The roads after `next`, where they are settled already: a ride's whole way, or the way on from a link too short to stand on. */
   after: Leg[];
-  lane: number; s: number; speed: number; max: number;
+  lane: number; s: number; max: number;
   pos: THREE.Vector3; heading: number; pitch: number;
   live: boolean;
   paint: THREE.Color;
@@ -111,6 +123,16 @@ interface Car {
   wait: number;
   claim: Claim | null;
   ride: Guest | null;
+  /** The road it came from and the lane it had there (its back wheels may still be on it), and its line from there onto this one. */
+  from: Leg | null; fromLane: number; back: Bend | null;
+  /** Its line onto the next road, and what that was worked out for. */
+  bend: Bend | null; bendTo: Leg | null; bendLane: number;
+  /** Which way it means to turn, and the way it turned onto this road (1 left, -1 right, 0 neither). */
+  sign: number; turned: number;
+  /** How it shows, and how far it leans with the slope across the road. */
+  pose: Pose; bank: number;
+  /** Where its line had it last (x, y, z, heading), and what is left of a jump in that line: taken back smoothly, never at once. */
+  was: [number, number, number, number]; slack: [number, number, number, number];
 }
 
 /**
@@ -131,6 +153,10 @@ export interface Ride {
   length: number;
   /** Counts the steps the traffic has taken it. */
   tick: number;
+  /** How it stands on the road: its nose up (radians), and its left side up. */
+  pitch: number; bank: number;
+  /** Its front wheels (radians, left is positive), its brake lamps, and the indicator lit this moment (1 left, -1 right). */
+  steer: number; brake: boolean; signal: number;
 }
 interface Guest extends Ride { width: number; from: number; to: number; at: number; last: number; through: boolean; car: Car }
 
@@ -139,6 +165,11 @@ const startNode = (l: Leg) => (l.dir > 0 ? l.e.a : l.e.b);
 const lanesOf = (l: Leg) => (l.dir > 0 ? l.e.lanesF : l.e.lanesB);
 const same = (a: Leg, b: Leg) => a.e === b.e && a.dir === b.dir;
 const key = (l: Leg, lane: number) => `${l.e.id}:${l.dir}:${lane}`;
+const newCar = (type: VType, leg: Leg, max: number, paint: THREE.Color): Car => ({
+  type, leg, next: null, after: [], lane: 0, s: 0, speed: 0, accel: 0, brake: false, max, pos: new THREE.Vector3(), heading: 0, pitch: 0, live: false, paint,
+  holds: [], stuck: 0, idle: 0, wait: 0, claim: null, ride: null, from: null, fromLane: 0, back: null, bend: null, bendTo: null, bendLane: 0,
+  sign: 0, turned: 0, pose: { steer: 0, spin: 0, dive: 0, lean: 0, brake: false, signal: 0 }, bank: 0, was: [0, 0, 0, 0], slack: [0, 0, 0, 0],
+});
 const smooth = (k: number) => { const t = Math.min(1, Math.max(0, k)); return t * t * (3 - 2 * t); };
 /** A car's tail is out of a junction once it is this far past its middle. */
 const outReach = (n: NNode, e: NEdge) => junctionReach(n, e) - 2;
@@ -161,6 +192,68 @@ const GIVE_UP = 90;
 /** With more than this share of the cars standing still, the streets are full. */
 const PACKED = 0.36;
 const NO_SHAPE = new THREE.BufferGeometry(), NO_PAINT = new THREE.Color(0xffffff);
+/** How far over the road's surface the tires stand: the road is drawn a hair toward the eye (see `overlay` in style.ts). */
+const ROAD_GAP = 0.015;
+/** No turn at a junction begins farther out than this. */
+const BEND_MAX = 14;
+
+/** A point of a car's line on the road's surface: which way it goes there, and how the ground slopes (rise per meter along x and z). */
+interface Point { x: number; y: number; z: number; tx: number; tz: number; gx: number; gz: number }
+const point = (): Point => ({ x: 0, y: 0, z: 0, tx: 0, tz: 1, gx: 0, gz: 0 });
+const flat = { x: 0, z: 0, y: 0, tx: 0, tz: 0 };
+
+/** How the ground slopes where roads meet, from how steeply each of them leaves (null: they do not tell). */
+function groundAt(n: NNode): { x: number; z: number } | null {
+  let xx = 0, xz = 0, zz = 0, xs = 0, zs = 0;
+  for (const e of n.edges) {
+    if (e.bridge || !e.alive || e.len < 2) continue;
+    const d = Math.min(12, e.len);
+    along(e, e.a === n ? d : e.len - d, flat);
+    const dx = flat.x - n.x, dz = flat.z - n.z, l = Math.hypot(dx, dz);
+    if (l < 1) continue;
+    const x = dx / l, z = dz / l, rise = (flat.y - (e.a === n ? e.ys[0] : e.ys[e.ys.length - 1])) / l;
+    xx += x * x; xz += x * z; zz += z * z; xs += x * rise; zs += z * rise;
+  }
+  const det = xx * zz - xz * xz, all = xx + zz;
+  return det > all * all * 0.03 ? { x: (xs * zz - zs * xz) / det, z: (zs * xx - xs * xz) / det } : null;
+}
+const tilts = new WeakMap<NEdge, { na: number; nb: number; a: number; b: number }>();
+/**
+ * How much a road rises to its right (seen from its first end), `u` meters along it. A street across a hillside is
+ * drawn lying on the hill, but the network knows only the height of its middle line: the streets that cross it tell the rest.
+ */
+function tilt(e: NEdge, u: number) {
+  if (e.bridge) return 0;
+  let t = tilts.get(e);
+  if (!t || t.na !== e.a.edges.length || t.nb !== e.b.edges.length) {
+    const side = (n: NNode, s: number) => {
+      const g = groundAt(n);
+      if (!g) return null;
+      along(e, s, flat);
+      return Math.min(0.2, Math.max(-0.2, g.z * flat.tx - g.x * flat.tz));
+    };
+    const a = side(e.a, 0), b = side(e.b, e.len);
+    tilts.set(e, (t = { na: e.a.edges.length, nb: e.b.edges.length, a: a ?? b ?? 0, b: b ?? a ?? 0 }));
+  }
+  return t.a + (t.b - t.a) * Math.min(1, Math.max(0, u / (e.len || 1)));
+}
+/** The middle of a road, `s` meters along it as `leg` travels it, its direction evened out over the corners of its line. */
+function middle(leg: Leg, s: number, out: Point) {
+  const e = leg.e, on = Math.min(e.len, Math.max(0, s)), u = leg.dir > 0 ? on : e.len - on, reach = 2.5;
+  const u0 = Math.max(0, u - reach), u1 = Math.min(e.len, u + reach), across = tilt(e, u) * leg.dir;
+  along(e, u0, flat);
+  const x0 = flat.x, y0 = flat.y, z0 = flat.z;
+  along(e, u1, flat);
+  const dx = flat.x - x0, dz = flat.z - z0, l = Math.hypot(dx, dz), rise = l > 0.05 ? (flat.y - y0) / l : 0;
+  along(e, u, flat);
+  const tx = (l > 0.05 ? dx / l : flat.tx) * leg.dir, tz = (l > 0.05 ? dz / l : flat.tz) * leg.dir;
+  const up = rise * leg.dir;
+  out.tx = tx; out.tz = tz;
+  out.gx = up * tx - across * tz; out.gz = up * tz + across * tx;
+  // Past the end of the road (its nose, where its way stops there): straight on.
+  const over = s - on;
+  out.x = flat.x + tx * over; out.z = flat.z + tz * over; out.y = flat.y + up * over;
+}
 
 function pointGap(px: number, pz: number, ax: number, az: number, bx: number, bz: number) {
   const dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz;
@@ -187,9 +280,7 @@ export class EarthTraffic {
   group = new THREE.Group();
   cars: Car[] = [];
   private types: VType[] = [...makeTypes(), bikeType()];
-  private bodies = new Map<VType['id'], THREE.InstancedMesh>();
-  private lights = new Map<VType['id'], THREE.InstancedMesh>();
-  private lightMat = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
+  private fleet: CarFleet<VType['id']>;
   private m4 = new THREE.Matrix4();
   private q = new THREE.Quaternion();
   private eu = new THREE.Euler();
@@ -218,15 +309,15 @@ export class EarthTraffic {
   private guests: Car[] = [];
   /** Those of them standing at a curb this step: where, and how far out from the road's middle their near side is. */
   private parked: { car: Car; e: NEdge; dir: 1 | -1; s: number; length: number; inner: number }[] = [];
-  private tv = new THREE.Vector3();
-  private tv2 = new THREE.Vector3();
+  private nose = point();
+  private tail = point();
+  private a = { x: 0, z: 0, tx: 0, tz: 1 };
+  private b = { x: 0, z: 0, tx: 0, tz: 1 };
   /** How many of the cars are on the road (the rest wait hidden): lowered for slow GPUs and VR. */
   budget: number;
-  /** How many of the bikes ride here (by country: lots in Amsterdam); the rest wait hidden. */
-  bikesWanted = Infinity;
 
-  /** `bikes` more ride with the cars (Amsterdam gets lots), in the curb lane at bike speed. */
-  constructor(public net: RoadNet, count: number, public driveLeft: boolean, taxiShare: number, bikes = 0) {
+  /** `bikes` more ride with the cars, in the curb lane at bike speed. */
+  constructor(public net: RoadNet, count: number, taxiShare: number, bikes = 0) {
     this.budget = count + bikes;
     const want = this.mix();
     const pick = (): TypeId => (Math.random() < taxiShare ? 'taxi' : pickType(Math.random()));
@@ -234,42 +325,16 @@ export class EarthTraffic {
     const plan: VType['id'][] = Array.from({ length: count }, pick);
     for (let i = 0; i < bikes; i++) plan.splice(Math.floor(((i + 0.5) / bikes) * plan.length), 0, 'bike');
     plan.forEach((t) => want[t]++);
-    // Glossy automotive paint: metallic flake under a clear coat, reflecting the sky.
-    const bodyMat = carPaintMaterial(quality.low);
-    for (const t of this.types) {
-      const n = Math.max(1, want[t.id]);
-      const b = new THREE.InstancedMesh(t.body, bodyMat, n), li = new THREE.InstancedMesh(t.lights, this.lightMat, n);
-      b.count = li.count = want[t.id];
-      b.castShadow = true;
-      b.frustumCulled = li.frustumCulled = false;
-      this.bodies.set(t.id, b); this.lights.set(t.id, li);
-      this.group.add(b, li);
-    }
-    const used = this.mix();
+    // One instanced draw for the bodies and one for the lamps of each kind.
+    this.fleet = new CarFleet(this.types, want, quality.low, shared.uNight);
+    this.group.add(this.fleet.group);
     for (const tid of plan) {
       const type = this.types.find((t) => t.id === tid)!;
-      const idx = used[tid]++;
-      const color = new THREE.Color(tid === 'taxi' || tid === 'bus' || tid === 'bike' ? 0xffffff : paint());
-      this.cars.push({ type, idx, leg: null!, next: null, after: [], lane: 0, s: 0, speed: 0, max: type.speed * (0.75 + Math.random() * 0.35), pos: new THREE.Vector3(), heading: 0, pitch: 0, live: false, paint: color, holds: [], stuck: 0, idle: 0, wait: 0, claim: null, ride: null });
-      this.bodies.get(tid)!.setColorAt(idx, color);
+      this.cars.push(newCar(type, null!, type.speed * (0.75 + Math.random() * 0.35), new THREE.Color(tid === 'taxi' || tid === 'bus' || tid === 'bike' ? 0xffffff : paint())));
     }
   }
 
   private mix() { return Object.fromEntries(this.types.map((t) => [t.id, 0])) as Record<VType['id'], number>; }
-
-  // ---- Europe & Middle East
-  /** Swap vehicle models for regional ones (London's buses and cabs, Europe's hatchbacks); see cities/eu-vehicles.ts. */
-  private stock = new Map<VType['id'], { body: THREE.BufferGeometry; lights: THREE.BufferGeometry; length: number }>();
-  restyle(looks: Partial<Record<VType['id'], { body: THREE.BufferGeometry; lights: THREE.BufferGeometry; length: number }>>) {
-    for (const t of this.types) {
-      if (!this.stock.has(t.id)) this.stock.set(t.id, { body: t.body, lights: t.lights, length: t.length });
-      const stock = this.stock.get(t.id)!, look = looks[t.id] ?? stock;
-      t.body = look.body; t.lights = look.lights; t.length = look.length;
-      const b = this.bodies.get(t.id), l = this.lights.get(t.id);
-      if (b) b.geometry = look.body;
-      if (l) l.geometry = look.lights;
-    }
-  }
 
   // ---- order on the road: one lane each, the car ahead, the lights, and whose turn it is at a junction ----
 
@@ -344,8 +409,10 @@ export class EarthTraffic {
       c.leg = leg; c.lane = lane; c.s = at;
       c.next = this.choose(leg, bike);
       c.speed = c.max * 0.6;
-      this.target(c, c.pos);
-      c.heading = this.headingOf(c);
+      c.accel = 0; c.brake = false;
+      c.from = c.back = c.bend = null;
+      c.sign = c.turned = 0;
+      this.settle(c, 0);
       c.live = true;
       if (!list) this.lanes.set(k, [c]);
       else { let i = 0; while (i < list.length && list[i].s < at) i++; list.splice(i, 0, c); }
@@ -382,53 +449,152 @@ export class EarthTraffic {
 
   /** The lane a car takes on the road it turns onto. */
   private laneOn(c: Car, l: Leg, from: number) {
-    if (c.ride) return curbLane(l.e, l.dir, this.driveLeft);
+    if (c.ride) return curbLane(l.e, l.dir);
     return c.type.id === 'bike' ? lanesOf(l) - 1 : Math.min(from, lanesOf(l) - 1);
   }
 
-  /** How far right of the road's middle line the car runs (seen the way it travels). */
-  private lateral(c: Car) {
-    const e = c.leg.e, dir = c.leg.dir, side = this.driveLeft ? -1 : 1;
-    let off = laneOffset(e, dir, c.lane, this.driveLeft);
+  /** How far right of a road's middle line the car's lane runs (seen the way it travels). */
+  private laneAt(c: Car, l: Leg, lane: number) {
+    const off = laneOffset(l.e, l.dir, lane);
     // Bikes hug the curb side of their lane.
-    if (c.type.id === 'bike') off += side * Math.min(3.3, e.width / Math.max(1, e.lanesF + e.lanesB)) * 0.32;
-    const r = c.ride;
-    let atCurb = 0;
+    return c.type.id === 'bike' ? off + Math.min(3.3, l.e.width / Math.max(1, l.e.lanesF + l.e.lanesB)) * 0.32 : off;
+  }
+
+  /** How far the car keeps to one side of its lane, `s` meters along one of its roads: to and from the curb, and round whoever stands there. */
+  private aside(c: Car, l: Leg, s: number, lane: number) {
+    const r = c.ride, e = l.e;
+    let off = lane, atCurb = 0;
     if (r) {
       // Someone's own car swings out from the curb where it starts, and back in to the curb where it stops.
-      let k = r.at === 0 ? 1 - smooth((c.s - r.from) / PULL) : 0;
-      if (r.at === r.last && !r.through) k = Math.max(k, smooth(1 - (r.to - c.s) / PULL));
-      if (k > 0) off += (curbOffset(e, dir, this.driveLeft, r.width, CURB_GAP) - off) * k;
+      const at = l === c.leg ? r.at : l === c.from ? r.at - 1 : r.at + 1;
+      let k = at === 0 ? 1 - smooth((s - r.from) / PULL) : 0;
+      if (at === r.last && !r.through) k = Math.max(k, smooth(1 - (r.to - s) / PULL));
+      if (k > 0) off += (curbOffset(e, l.dir, r.width, CURB_GAP) - off) * k;
       atCurb = k;
     }
     // Round a car standing at the curb, as far as its own side of the road allows (a car at the curb itself stays there).
     if (atCurb < 1) for (const p of this.parked) {
-      if (p.e !== e || p.dir !== dir || p.car === c) continue;
-      const d = Math.abs(c.s - p.s) - (p.length + c.type.length) / 2;
+      if (p.e !== e || p.dir !== l.dir || p.car === c) continue;
+      const d = Math.abs(s - p.s) - (p.length + c.type.length) / 2;
       if (d > 7) continue;
-      const need = side * off + (c.type.id === 'bike' ? 0.3 : r ? r.width / 2 : 0.92) + 0.3 - p.inner;
-      if (need > 0) off -= side * Math.min(need, 1.4) * (1 - smooth(d / 7)) * (1 - atCurb);
+      const need = off + (c.type.id === 'bike' ? 0.3 : r ? r.width / 2 : 0.92) + 0.3 - p.inner;
+      if (need > 0) off -= Math.min(need, 1.4) * (1 - smooth(d / 7)) * (1 - atCurb);
     }
-    return off;
+    return off - lane;
   }
 
-  private target(c: Car, out: THREE.Vector3) {
-    const l = c.leg;
-    along(l.e, l.dir > 0 ? c.s : l.e.len - c.s, this.tmp);
-    const tx = this.tmp.tx * l.dir, tz = this.tmp.tz * l.dir;
-    const off = this.lateral(c);
-    return out.set(this.tmp.x - tz * off, this.tmp.y, this.tmp.z + tx * off);
+  /** The car's line onto the road after the one it is on (null: its way ends here). */
+  private onward(c: Car): Bend | null {
+    const to = c.next, l = c.leg;
+    if (!to) return null;
+    if (c.bend && c.bendTo === to && c.bendLane === c.lane) return c.bend;
+    const n = endNode(l), lane = this.laneOn(c, to, c.lane), p = this.nose, a = this.a, b = this.b;
+    middle(l, l.e.len, p);
+    const tx = p.tx, tz = p.tz;
+    middle(to, 0, p);
+    let r0: number, r1: number;
+    if (to.e === l.e) r0 = r1 = 5;
+    else if (n.signal || roadsAt(n) >= 3) { r0 = Math.min(BEND_MAX, junctionReach(n, l.e) - 1); r1 = Math.min(BEND_MAX, junctionReach(n, to.e) - 1); }
+    else r0 = r1 = Math.min(9, 2.5 + 7 * Math.abs(Math.atan2(tx * p.tz - tz * p.tx, tx * p.tx + tz * p.tz)));
+    r0 = Math.min(r0, l.e.len * 0.45); r1 = Math.min(r1, to.e.len * 0.45);
+    const lay = (leg: Leg, s: number, ln: number, out: typeof a) => {
+      middle(leg, s, p);
+      const off = this.laneAt(c, leg, ln);
+      out.x = p.x - p.tz * off; out.z = p.z + p.tx * off; out.tx = p.tx; out.tz = p.tz;
+    };
+    lay(l, l.e.len - r0, c.lane, a);
+    lay(to, r1, lane, b);
+    c.bend = new Bend(r0, r1, a, b);
+    c.bendTo = to; c.bendLane = c.lane;
+    return c.bend;
   }
 
-  private headingOf(c: Car) {
-    const t = this.travelTangent(c.leg, c.s);
-    return Math.atan2(t.x, t.z);
+  /**
+   * Where on its road the car is `d` meters further on (or back) along its own line. Round a corner that line is shorter
+   * than the way by the middle of the junction, or a little longer: this is what makes it drive, and stand on its
+   * axles, by real meters all the way through.
+   */
+  private go(c: Car, d: number) {
+    const len = c.leg.e.len, back = c.back, on = c.next && len - c.s < BEND_MAX + Math.abs(d) + 1 ? this.onward(c) : null;
+    let s = c.s, left = Math.abs(d);
+    for (let i = 0; i < 2; i++) {
+      // The nearer bend first.
+      const b = (d > 0) === !i ? back : on;
+      if (!b) continue;
+      const mid = b === back ? 0 : len, a = d > 0 ? mid - b.into : mid + b.out, z = d > 0 ? mid + b.out : mid - b.into, dir = d > 0 ? 1 : -1;
+      const before = (a - s) * dir;
+      if (before > 0) { if (before >= left) return s + left * dir; s = a; left -= before; }
+      const inside = (z - s) * dir;
+      if (inside > 0) { if (left * b.pace <= inside) return s + left * b.pace * dir; s = z; left -= inside / b.pace; }
+    }
+    return s + (d > 0 ? left : -left);
+  }
+
+  /**
+   * A point of the car's line `s` meters along its road: before the road starts it is on the one it came from, past its
+   * end on the next, and where two roads meet on its line from lane to lane. On the road's surface, hills and all.
+   */
+  private lineAt(c: Car, s: number, out: Point) {
+    const len = c.leg.e.len;
+    let l = c.leg, at = s, lane = c.lane, bend: Bend | null = null, past = 0;
+    if (c.back && s < c.back.out) { if (s > -c.back.into) { bend = c.back; past = s; } }
+    else if (c.next && s > len - BEND_MAX) {
+      const b = this.onward(c)!;
+      if (s > len - b.into && s < len + b.out) { bend = b; past = s - len; }
+    }
+    if (s < 0 && c.from) { l = c.from; lane = c.fromLane; at = l.e.len + s; }
+    else if (s > len && c.next) { l = c.next; lane = this.laneOn(c, l, lane); at = s - len; }
+    middle(l, at, out);
+    const mx = out.x, mz = out.z, off = this.laneAt(c, l, lane), more = this.aside(c, l, at, off);
+    if (bend) {
+      const p = bend.spot(past, this.a);
+      out.tx = p.tx; out.tz = p.tz;
+      out.x = p.x - p.tz * more; out.z = p.z + p.tx * more;
+    } else { out.x = mx - out.tz * (off + more); out.z = mz + out.tx * (off + more); }
+    out.y += out.gx * (out.x - mx) + out.gz * (out.z - mz) + ROAD_GAP;
+    return out;
+  }
+
+  /**
+   * Stands the car on the road: its front and its back wheels each on its line, the body between them. So it turns in
+   * behind its front wheels, follows every hill and lies with the street, without its tires leaving the ground.
+   * `dt` 0: it is put there at once.
+   */
+  private settle(c: Car, dt: number) {
+    const t = c.type, span = t.front - t.rear, back = this.lineAt(c, this.go(c, t.rear), this.tail), head = this.lineAt(c, this.go(c, t.front), this.nose);
+    const dx = head.x - back.x, dz = head.z - back.z, k = -t.rear / span;
+    const face = dx * dx + dz * dz > 0.01 ? Math.atan2(dx, dz) : Math.atan2(back.tx, back.tz);
+    const x = back.x + dx * k, y = back.y + (head.y - back.y) * k, z = back.z + dz * k, was = c.was, slack = c.slack, o = c.pose, before = c.heading;
+    const moved = Math.hypot(x - was[0], z - was[2]);
+    if (!dt || moved > 20) slack.fill(0);
+    else {
+      // A jump in its line (its way changed, someone stopped beside it): it eases over instead of leaping.
+      const step = c.speed * dt, turn = turnBy(was[3], face);
+      if (moved > step * 1.5 + 0.06) { slack[0] += was[0] - x + Math.sin(face) * step; slack[2] += was[2] - z + Math.cos(face) * step; }
+      if (Math.abs(y - was[1]) > step * 0.4 + 0.04) slack[1] += was[1] - y;
+      if (Math.abs(turn) > step * 0.6 + 0.03) slack[3] -= turn;
+      const left = Math.exp(-3.5 * dt);
+      for (let i = 0; i < 4; i++) slack[i] *= left;
+    }
+    was[0] = x; was[1] = y; was[2] = z; was[3] = face;
+    c.pos.set(x + slack[0], y + slack[1], z + slack[2]);
+    c.heading = face + slack[3];
+    c.pitch = Math.atan2(head.y - back.y, span);
+    c.bank = Math.atan(((head.gx + back.gx) * dz - (head.gz + back.gz) * dx) / (2 * (Math.hypot(dx, dz) || 1)));
+    // The front wheels point along the line where they are; the body leans out of the corner and noses down braking.
+    const aim = THREE.MathUtils.clamp(turnBy(face, Math.atan2(head.tx, head.tz)), -0.6, 0.6);
+    if (!dt) { o.steer = aim; o.lean = o.dive = 0; return; }
+    const rate = turnBy(before, c.heading) / dt;
+    o.steer = THREE.MathUtils.damp(o.steer, aim, 14, dt);
+    o.spin = (o.spin + (c.speed * dt) / t.wheel) % (Math.PI * 2);
+    o.lean = THREE.MathUtils.damp(o.lean, THREE.MathUtils.clamp(rate * c.speed * 0.008, -0.035, 0.035), 5, dt);
+    o.dive = THREE.MathUtils.damp(o.dive, THREE.MathUtils.clamp(-c.accel * 0.006, -0.018, 0.03), 6, dt);
   }
 
   /** A point on a lane's middle line, `s` meters along its road, added to `out` (x, z). */
   private lanePt(l: Leg, lane: number, s: number, out: number[]) {
     along(l.e, l.dir > 0 ? s : l.e.len - s, this.tmp);
-    const off = laneOffset(l.e, l.dir, lane, this.driveLeft);
+    const off = laneOffset(l.e, l.dir, lane);
     out.push(this.tmp.x - this.tmp.tz * l.dir * off, this.tmp.z + this.tmp.tx * l.dir * off);
   }
 
@@ -483,7 +649,7 @@ export class EarthTraffic {
     const c = h.car, onOut = same(c.leg, h.outLeg);
     if (onOut || h.past > 0) {
       h.entered = true;
-      const tail = (onOut ? 0 : h.past) + c.s - c.type.length / 2 - (c.speed / 6 + 0.3);
+      const tail = (onOut ? 0 : h.past) + c.s - c.type.length / 2 - 0.3;
       if (tail >= outReach(h.n, h.outLeg.e)) return null;
       if (tail <= 0) return h.pts.slice(2);
       const out: number[] = [];
@@ -494,7 +660,7 @@ export class EarthTraffic {
     if (same(c.leg, h.inLeg)) {
       h.entered = true;
       const out: number[] = [];
-      this.lanePt(h.inLeg, h.inLane, Math.max(c.s - c.type.length / 2 - (c.speed / 6 + 0.3), h.inLeg.e.len - junctionReach(h.n, h.inLeg.e) - 6), out);
+      this.lanePt(h.inLeg, h.inLane, Math.max(c.s - c.type.length / 2 - 0.3, h.inLeg.e.len - junctionReach(h.n, h.inLeg.e) - 6), out);
       out.push(h.pts[2], h.pts[3], h.pts[4], h.pts[5], h.pts[6], h.pts[7]);
       return out;
     }
@@ -601,13 +767,11 @@ export class EarthTraffic {
   /** Puts a car at the curb where its way starts. It pulls out once `go` is set and its lane is clear. */
   ride(way: Way, length: number, width: number): Ride {
     const steps = way.steps;
-    const type: VType = { id: 'ride', length, speed: RIDE_SPEED, body: NO_SHAPE, lights: NO_SHAPE };
-    const g: Car = {
-      type, idx: -1, leg: steps[0], next: steps[1] ?? null, after: steps.slice(2), lane: 0, s: way.from, speed: 0, max: RIDE_SPEED,
-      pos: new THREE.Vector3(), heading: 0, pitch: 0, live: false, paint: NO_PAINT, holds: [], stuck: 0, idle: 0, wait: 0, claim: null, ride: null,
-    };
+    const type: VType = { id: 'ride', length, speed: RIDE_SPEED, front: 0, rear: 0, wheel: 0.27, body: NO_SHAPE, lights: NO_SHAPE };
+    const g = newCar(type, steps[0], RIDE_SPEED, NO_PAINT);
+    g.next = steps[1] ?? null; g.after = steps.slice(2); g.s = way.from;
     const r: Guest = {
-      pos: g.pos, heading: 0, speed: 0, run: 0, state: 'curb', go: false, length, tick: 0,
+      pos: g.pos, heading: 0, speed: 0, run: 0, state: 'curb', go: false, length, tick: 0, pitch: 0, bank: 0, steer: 0, brake: false, signal: 0,
       width, from: way.from, to: way.to, at: 0, last: steps.length - 1, through: !!way.through, car: g,
     };
     g.ride = r;
@@ -618,9 +782,8 @@ export class EarthTraffic {
     }
     if (!sound) { r.state = 'lost'; return r; }
     r.to = Math.min(r.to, steps[r.last].e.len);
-    g.lane = curbLane(g.leg.e, g.leg.dir, this.driveLeft);
+    g.lane = curbLane(g.leg.e, g.leg.dir);
     this.place(g, 0);
-    r.heading = g.heading;
     this.guests.push(g);
     return r;
   }
@@ -647,15 +810,15 @@ export class EarthTraffic {
       step -= Math.max(0, left); r.run += Math.max(0, left);
       if (!g.next) { g.s = r.to; this.park(g); break; }
       if (!g.next.e.alive) { this.lose(g); return; }
+      g.from = g.back = null;
       g.s = 0; g.leg = g.next; g.lane = this.laneOn(g, g.leg, g.lane); g.next = g.after.shift() ?? null; r.at++;
     }
     this.place(g, 0);
-    r.heading = g.heading;
     r.speed = g.speed = r.state === 'road' ? RIDE_SPEED : 0;
   }
 
-  private lose(g: Car) { g.ride!.state = 'lost'; g.speed = 0; this.retire(g); }
-  private park(g: Car) { g.ride!.state = 'parked'; g.speed = 0; this.retire(g); }
+  private lose(g: Car) { g.ride!.state = 'lost'; g.speed = g.accel = 0; this.retire(g); }
+  private park(g: Car) { g.ride!.state = 'parked'; g.speed = g.accel = 0; this.retire(g); }
 
   /** A ride's place in this step: standing at the curb (the rest steer round it), or in its lane with everyone else. */
   private admit(g: Car) {
@@ -667,7 +830,7 @@ export class EarthTraffic {
     if (r.state === 'curb' && r.go && this.clearToPull(g)) { r.state = 'road'; g.live = true; }
     if (r.state === 'road') { this.list(g); return; }
     if (r.through && r.state === 'parked') return;
-    const inner = (this.driveLeft ? -1 : 1) * curbOffset(g.leg.e, g.leg.dir, this.driveLeft, r.width, CURB_GAP) - r.width / 2;
+    const inner = curbOffset(g.leg.e, g.leg.dir, r.width, CURB_GAP) - r.width / 2;
     this.parked.push({ car: g, e: g.leg.e, dir: g.leg.dir, s: g.s, length: r.length, inner });
   }
 
@@ -688,20 +851,17 @@ export class EarthTraffic {
     return true;
   }
 
-  /** Where a ride is drawn: on its way (the swing to and from the curb included), facing the way it moves. */
+  /** Where a ride is drawn and how it shows: on its way (the swing to and from the curb included), `dt` 0: at once. */
   private place(g: Car, dt: number) {
-    const at = this.target(g, this.tv), s = g.s;
-    g.s = Math.min(s + 1.2, g.leg.e.len);
-    const on = this.target(g, this.tv2);
-    g.s = s;
-    const dx = on.x - at.x, dz = on.z - at.z;
-    const want = dx * dx + dz * dz > 0.01 ? Math.atan2(dx, dz) : this.headingOf(g);
-    if (!dt || g.pos.distanceToSquared(at) > 400) { g.pos.copy(at); g.heading = want; return; }
-    g.pos.x = THREE.MathUtils.damp(g.pos.x, at.x, 6, dt);
-    g.pos.z = THREE.MathUtils.damp(g.pos.z, at.z, 6, dt);
-    g.pos.y = THREE.MathUtils.damp(g.pos.y, at.y, 10, dt);
-    const dh = want - g.heading;
-    g.heading += Math.atan2(Math.sin(dh), Math.cos(dh)) * Math.min(1, dt * 5);
+    const r = g.ride!;
+    // Its owner may draw it larger than life: its wheels stand as far apart as they are drawn.
+    g.type.front = r.length * 0.322; g.type.rear = r.length * -0.34;
+    this.settle(g, dt);
+    r.heading = g.heading; r.pitch = g.pitch; r.bank = g.bank; r.steer = g.pose.steer;
+    r.brake = r.state === 'road' && g.brake;
+    // It signals its way out from the curb, and back in to it.
+    const sign = r.state === 'curb' ? (r.go ? 1 : 0) : r.state !== 'road' ? 0 : r.at === 0 && g.s - r.from < PULL * 0.7 ? 1 : r.at === r.last && !r.through && r.to - g.s < 28 ? -1 : g.sign;
+    r.signal = sign && blink(this.time, g.max + r.from) ? sign : 0;
   }
 
   update(dt: number, player: THREE.Vector3) {
@@ -720,10 +880,10 @@ export class EarthTraffic {
     const lanes = this.lanes;
     lanes.clear();
     const idle: Car[] = [];
-    let bikes = 0, on = 0, standing = 0;
+    let on = 0, standing = 0;
     for (let i = 0; i < this.cars.length; i++) {
       const c = this.cars[i];
-      if (i >= this.budget || (c.type.id === 'bike' && bikes++ >= this.bikesWanted)) { if (c.live) this.retire(c); continue; }
+      if (i >= this.budget) { if (c.live) this.retire(c); continue; }
       if (c.live && !c.leg.e.alive) this.retire(c);
       if (c.live) { this.list(c); on++; if (c.speed < 0.3) standing++; } else idle.push(c);
     }
@@ -748,15 +908,20 @@ export class EarthTraffic {
       }
       if (!list.length) this.boxes.delete(n);
     }
-    const tv = this.tv;
     for (const list of lanes.values()) {
       for (let i = 0; i < list.length; i++) {
         const c = list[i];
         if (!c.live) continue;
-        const len = c.leg.e.len, half = c.type.length / 2, ride = c.ride, bike = c.type.id === 'bike';
+        const len = c.leg.e.len, half = c.type.length / 2, ride = c.ride, bike = c.type.id === 'bike', v = c.speed;
+        // How briskly it pulls away: a bus takes its time.
+        const pull = bike ? 1.2 : c.type.length > 7 ? 2 : 3.2;
         let limit = c.max;
         if (c.leg.e.cls === 'minor' || c.leg.e.cls === 'service') limit = Math.min(limit, 9);
         const toEnd = len - c.s;
+        // What its driver does with the pedals: the most careful of everything there is to mind.
+        let want = cruise(v, limit, pull);
+        // It signals until its back wheels are round as well.
+        c.sign = c.back && c.s + c.type.rear < c.back.out ? c.turned : 0;
         // The next junction on its way: bends and plain joins before it are simply road.
         const road = c.next && toEnd < 70 ? this.stretch(c, 0) : null;
         // The car ahead: in this lane, or the last one into the lane this car is headed for.
@@ -773,7 +938,12 @@ export class EarthTraffic {
             far += l.e.len;
           }
         }
-        if (gap < 20) limit = Math.min(limit, Math.max(0, (gap - 2.5) * 0.9));
+        // Where the road ends and everyone turns right round there is room for one car at a time.
+        if (lead && c.next && c.next.e === c.leg.e && toEnd < 60) {
+          const turn = this.onward(c)!, line = toEnd - turn.into - half, lh = lead.type.length / 2;
+          if (line > -1 && (leadAt === 0 ? lead.s + lh > len - turn.into : leadAt === 1 && lead.s - lh < turn.out + 1)) want = Math.min(want, slowFor(v, line));
+        }
+        if (lead && gap < 70) want = Math.min(want, follow(v, gap, lead.speed, pull));
         if (c.next) {
           const n = road?.gate ?? null, toNode = road ? road.len - c.s : 0;
           if (n && road && toNode < 70) {
@@ -785,12 +955,13 @@ export class EarthTraffic {
             let red = false;
             if (n.signal && stop > -0.5 && !(mine >= 0 && c.holds[mine].linked)) {
               const st = signalState(n.phase, approachGroup(n, inLeg.e), this.time);
-              red = st === 'r' || (st === 'y' && stop > 9);
+              // On yellow it stops where it still can without standing on the brakes.
+              red = st === 'r' || (st === 'y' && stop > Math.max(9, (v * v) / 7));
             }
             if (red && mine >= 0) { this.release(c, mine); mine = -1; }
             if (mine < 0) {
               // It asks for the junction once it is near enough that it would otherwise have to brake, and never past a car that is still waiting for it.
-              let go = !red && stop < Math.max(6, c.speed / 0.6 + 2) && !(lead && leadAt <= j && !lead.holds.some((h) => h.n === n));
+              let go = !red && stop < Math.max(6, stopping(v) + v * 0.4 + 1.5) && !(lead && leadAt <= j && !lead.holds.some((h) => h.n === n));
               if (go) {
                 const answer = this.enter(c, j, toNode);
                 go = answer === 0;
@@ -823,41 +994,38 @@ export class EarthTraffic {
                   c.stuck = 3;
                 }
               }
-              if (!go) limit = Math.min(limit, Math.max(0, stop * 0.6));
+              if (!go) want = Math.min(want, slowFor(v, stop - 0.25));
             }
-            // Slow for the corner.
-            if (j > 0 && toNode < 16 && outLeg.e !== inLeg.e) {
-              const a = this.travelTangent(inLeg, inLeg.e.len - 0.1), b = this.travelTangent(outLeg, 0.1);
-              if (a.x * b.x + a.z * b.z < 0.7) limit = Math.min(limit, 5.5);
+            // Which way it goes there: the indicator, and slower round a corner beyond the next join.
+            if (toNode < 45) {
+              const a = this.travelTangent(inLeg, inLeg.e.len - 0.1), b = this.travelTangent(outLeg, 0.1), turn = Math.atan2(a.z * b.x - a.x * b.z, a.x * b.x + a.z * b.z);
+              if (Math.abs(turn) > 0.45 && toNode < 38) c.sign = outLeg.e === inLeg.e ? 1 : Math.sign(turn);
+              if (j > 0 && Math.abs(turn) > 0.8) want = Math.min(want, slowFor(v, toNode - 8, 4.5));
             }
           }
-          const next = c.next, n0: NNode = endNode(c.leg);
-          if (next && next.e === c.leg.e) {
-            // Turning right round at a dead end.
-            if (toEnd < 12) limit = Math.min(limit, 4);
-          } else if (next && n0.edges.length >= 3 && toEnd < 16) {
-            const a = this.travelTangent(c.leg, len - 0.1), b = this.travelTangent(next, 0.1);
-            if (a.x * b.x + a.z * b.z < 0.7) limit = Math.min(limit, 5.5);
+          // Slow for the corner at the end of this road, and all the way round it.
+          if (toEnd < 45) {
+            const bend = this.onward(c)!;
+            if (bend.speed < c.max) want = Math.min(want, toEnd > bend.into ? slowFor(v, toEnd - bend.into, bend.speed) : Math.max(-4, (bend.speed - v) / 0.4));
           }
         } else if (ride) {
           // The end of its way: it eases in to the curb.
-          if (!ride.through) limit = Math.min(limit, Math.sqrt(4.8 * Math.max(0, ride.to - c.s)) + 0.25);
+          if (!ride.through) want = Math.min(want, slowFor(v, ride.to - c.s) + 1);
         } else {
           // Nowhere to go on from here: it rolls to the end of its road (to the line, where that is a junction) and leaves the road there.
           const n0 = endNode(c.leg), left = toEnd - (n0.signal || roadsAt(n0) >= 3 ? junctionReach(n0, c.leg.e) + half : 0);
           if (left < 0.4) { this.retire(c); continue; }
-          if (left < 12) limit = Math.min(limit, Math.max(1.2, left * 0.5));
+          want = Math.min(want, Math.max(slowFor(v, left), (1.2 - v) / 0.4));
         }
-        this.target(c, tv);
+        if (c.back && c.s < c.back.out && c.back.speed < c.max) want = Math.min(want, Math.max(-4, (c.back.speed - v) / 0.4));
         const fx = Math.sin(c.heading), fz = Math.cos(c.heading);
-        const dx = player.x - tv.x, dz = player.z - tv.z;
+        const dx = player.x - c.pos.x, dz = player.z - c.pos.z;
         const fwd = dx * fx + dz * fz, side = Math.abs(dx * fz - dz * fx);
-        if (this.afoot && fwd > 0 && fwd < 12 + c.type.length / 2 && side < 1.8 && Math.abs(player.y - tv.y) < 2) limit = Math.min(limit, Math.max(0, fwd - c.type.length / 2 - 2));
-        const accel = limit > c.speed ? (ride ? 2.7 : 3) : 9;
-        c.speed += THREE.MathUtils.clamp(limit - c.speed, -accel * dt, accel * dt);
+        if (this.afoot && fwd > 0 && fwd < Math.max(12, stopping(v) + 5) + half && side < 1.8 && Math.abs(player.y - c.pos.y) < 2) want = Math.min(want, slowFor(v, fwd - half - 2));
+        press(c, want, dt);
         if (c.speed > 0.3) c.idle = 0;
         else if ((c.idle += dt) > GIVE_UP && !ride) { this.retire(c); continue; }
-        const step = c.speed * dt;
+        const step = c.speed > 0 ? this.go(c, c.speed * dt) - c.s : 0;
         c.s += step;
         if (ride) {
           ride.run += step;
@@ -868,6 +1036,9 @@ export class EarthTraffic {
           if (!to || !to.e.alive) { if (ride) this.lose(c); else this.retire(c); continue; }
           // Leaving a road out of a junction: its tail may still be in the junction behind.
           for (const h of c.holds) { if (h.past > 0) h.past += len; else if (same(c.leg, h.outLeg)) h.past = len; }
+          c.back = this.onward(c);
+          c.from = c.leg; c.fromLane = c.lane;
+          c.turned = c.sign;
           c.s -= len;
           c.leg = to;
           c.wait = 0;
@@ -877,34 +1048,19 @@ export class EarthTraffic {
         }
       }
     }
-    // Cars on the road are packed at the front of each type's instances and only those are drawn.
-    const slot = this.mix();
+    // Only the cars on the road are drawn.
+    this.fleet.begin();
     const headK = lights.enabled ? shared.uNight.value * 1.5 : 0;
-    for (const c of this.cars) {
-      const body = this.bodies.get(c.type.id)!, li = this.lights.get(c.type.id)!;
+    for (let i = 0; i < this.cars.length; i++) {
+      const c = this.cars[i];
       if (c.live && Math.hypot(c.pos.x - player.x, c.pos.z - player.z) > 400) this.spawn(c, player, 140, 330);
       if (!c.live) continue;
-      this.target(c, tv);
-      if (c.pos.distanceToSquared(tv) > 400) c.pos.copy(tv);
-      c.pos.x = THREE.MathUtils.damp(c.pos.x, tv.x, 6, dt);
-      c.pos.z = THREE.MathUtils.damp(c.pos.z, tv.z, 6, dt);
-      c.pos.y = THREE.MathUtils.damp(c.pos.y, tv.y - 0.08, 10, dt);
-      const want = this.headingOf(c);
-      let dh = want - c.heading; dh = Math.atan2(Math.sin(dh), Math.cos(dh));
-      c.heading += dh * Math.min(1, dt * 5);
-      // Pitch with the road (SF hills).
-      const l = c.leg, half = c.type.length / 2;
-      along(l.e, THREE.MathUtils.clamp(l.dir > 0 ? c.s + half : l.e.len - c.s - half, 0, l.e.len), this.tmp);
-      const yf = this.tmp.y;
-      along(l.e, THREE.MathUtils.clamp(l.dir > 0 ? c.s - half : l.e.len - c.s + half, 0, l.e.len), this.tmp);
-      const pitch = Math.atan2(yf - this.tmp.y, c.type.length);
-      c.pitch = THREE.MathUtils.damp(c.pitch, pitch, 8, dt);
-      this.q.setFromEuler(this.eu.set(-c.pitch, c.heading, 0, 'YXZ'));
-      this.m4.compose(c.pos, this.q, this.one);
-      const n = slot[c.type.id]++;
-      body.setMatrixAt(n, this.m4);
-      body.setColorAt(n, c.paint);
-      li.setMatrixAt(n, this.m4);
+      this.settle(c, dt);
+      const o = c.pose;
+      o.brake = c.brake;
+      o.signal = c.sign && blink(this.time, i) ? c.sign : 0;
+      this.q.setFromEuler(this.eu.set(-c.pitch, c.heading, c.bank, 'YXZ'));
+      this.fleet.add(c.type.id, this.m4.compose(c.pos, this.q, this.one), c.paint, o);
       // Headlights after dark: a pool of light on the road ahead of each car near you.
       if (headK > 0 && c.type.id !== 'bike') {
         const ddx = c.pos.x - player.x, ddz = c.pos.z - player.z;
@@ -914,21 +1070,13 @@ export class EarthTraffic {
         }
       }
     }
+    this.fleet.end();
     for (const g of this.guests) {
       const r = g.ride!;
       if (r.state === 'lost') continue;
-      this.place(g, r.state === 'road' ? dt : 0);
-      r.heading = g.heading;
+      this.place(g, r.state === 'curb' ? 0 : dt);
       r.speed = g.speed;
     }
-    for (const id of this.bodies.keys()) {
-      const b = this.bodies.get(id)!, li = this.lights.get(id)!;
-      b.count = li.count = slot[id];
-      b.instanceMatrix.needsUpdate = li.instanceMatrix.needsUpdate = true;
-      if (b.instanceColor) b.instanceColor.needsUpdate = true;
-    }
-    const k = 0.7 + shared.uNight.value * 2.6;
-    this.lightMat.color.setRGB(k, k, k);
   }
 }
 
@@ -956,6 +1104,9 @@ export class EarthPedestrians {
   private crowd: Crowd;
   private tmp = { x: 0, z: 0, y: 0, tx: 0, tz: 0 };
   private nearEdges: NEdge[] = [];
+  /** How many meters of way there are up to and with each of them, and how many people are on them. */
+  private upTo: number[] = [];
+  private out = 0;
   private nearAt = -1;
   private nearV = -1;
   private clock = 0;
@@ -1013,17 +1164,22 @@ export class EarthPedestrians {
     if (this.clock - this.nearAt > 0.5 || this.nearV !== this.net.version) {
       this.nearEdges = this.net.near(around.x, around.z, 200, 'walk');
       this.nearAt = this.clock; this.nearV = this.net.version;
+      let sum = 0; this.upTo = this.nearEdges.map((e) => (sum += e.len));
     }
-    const edges = this.nearEdges;
-    if (!edges.length) return;
+    const edges = this.nearEdges, upTo = this.upTo, all = upTo[edges.length - 1] ?? 0;
+    // (On a lone path along the water or a pier they do not all crowd together: one for every five meters.)
+    if (!edges.length || this.out > all / 5) return;
     for (let tries = 0; tries < 30; tries++) {
-      const e = edges[Math.floor(Math.random() * edges.length)];
+      // Every meter has the same chance, not every way: the short pieces where paths meet were full of people.
+      const pick = Math.random() * all; let lo = 0, hi = edges.length - 1;
+      while (lo < hi) { const m = (lo + hi) >> 1; if (upTo[m] > pick) hi = m; else lo = m + 1; }
+      const e = edges[lo];
       if (e.bridge && e.drive) continue;
       const s = Math.random() * e.len;
       along(e, s, this.tmp);
       const d = Math.hypot(this.tmp.x - around.x, this.tmp.z - around.z);
       if (d < rMin || d > rMax) continue;
-      p.leg = { e, dir: Math.random() < 0.5 ? 1 : -1 };
+      p.leg = { e, dir: Math.random() < 0.5 ? 1 : -1 }; this.out++;
       p.s = p.leg.dir > 0 ? s : e.len - s;
       this.setOffset(p);
       const q = this.at(p, p.s);
@@ -1084,6 +1240,7 @@ export class EarthPedestrians {
 
   update(dt: number, player: THREE.Vector3) {
     this.clock += dt;
+    this.out = 0; for (const p of this.peds) if (p.leg) this.out++;
     for (let i = 0; i < this.peds.length; i++) {
       const p = this.peds[i], m = p.m;
       if (i >= this.budget) { m.visible = false; p.leg = null; continue; }
@@ -1167,129 +1324,5 @@ export class EarthPedestrians {
       m.visible = dist < 200;
     }
     this.crowd.update(dt);
-  }
-}
-
-// ---------------------------------------------------------------------------------------------
-
-/** A container ship, 180 m long, facing +Z, waterline at y = 0. One merged mesh with vertex colors. */
-function cargoShip(seed: number) {
-  const rnd = (i: number) => { const x = Math.sin(seed * 91.7 + i * 12.9898) * 43758.5453; return x - Math.floor(x); };
-  const parts: THREE.BufferGeometry[] = [];
-  const box = (w: number, h: number, l: number, x: number, y: number, z: number, c: number) => parts.push(tint(new THREE.BoxGeometry(w, h, l).translate(x, y, z), c));
-  const L = 180, W = 28;
-  // Hull: dark red below the waterline band, black above, a pointed bow.
-  box(W, 6, L - 20, 0, -2, -5, 0x7a2a22);
-  box(W, 9, L - 20, 0, 5.5, -5, 0x1f2226);
-  const bow = new THREE.CylinderGeometry(W / 2, W / 2, 15, 3, 1).rotateY(Math.PI / 6).scale(1, 1, 1.4).translate(0, 2.5, L / 2 - 14);
-  parts.push(tint(bow, 0x1f2226));
-  box(W - 1, 0.6, L - 22, 0, 10.2, -5, 0x8a3a2e); // deck
-  // Containers, six tiers across, in bays along the deck.
-  const COL = [0xc23b2b, 0x2a5aa6, 0x2f8a5a, 0xe0a33a, 0xdedcd5, 0x6b6f75, 0xb85d2a, 0x3b7f9a];
-  for (let bay = 0; bay < 11; bay++) for (let row = 0; row < 9; row++) {
-    const h = 2 + Math.floor(rnd(bay * 31 + row) * 4);
-    for (let k = 0; k < h; k++) box(2.4, 2.55, 12, -9.6 + row * 2.4, 11.8 + k * 2.6, -60 + bay * 12.6, COL[Math.floor(rnd(bay * 97 + row * 7 + k) * COL.length)]);
-  }
-  // Bridge house and funnel at the stern.
-  box(W - 4, 16, 12, 0, 18, -L / 2 + 16, 0xeeeae2);
-  box(W + 4, 1.2, 6, 0, 25.6, -L / 2 + 19, 0xeeeae2);
-  for (let k = 0; k < 4; k++) box(W - 5, 1.1, 0.2, 0, 13 + k * 3.6, -L / 2 + 22.1, 0x2a3540); // windows
-  box(5, 9, 6, 0, 30, -L / 2 + 10, 0x2a2d32);
-  box(5.2, 2, 6.2, 0, 32, -L / 2 + 10, 0xc23b2b);
-  for (const g of parts) if (!g.attributes.normal) g.computeVertexNormals();
-  return mergeGeometries(parts)!;
-}
-
-interface Ship { pos: THREE.Vector3; heading: number; speed: number; live: boolean; turn: number; bob: number }
-
-/**
- * Container ships on the open sea: they appear a few kilometers out wherever there's ocean, steam
- * along in straight lines at 15–20 knots and turn away from land they can see ahead.
- */
-export class EarthShips {
-  group = new THREE.Group();
-  private ships: Ship[] = [];
-  private mesh: THREE.InstancedMesh;
-  private wake: THREE.InstancedMesh;
-  private m4 = new THREE.Matrix4();
-  private q = new THREE.Quaternion();
-  private eu = new THREE.Euler();
-  private t = 0;
-  private wakeScale = new THREE.Vector3(1, 1, 1);
-
-  constructor(count: number, private waterAt: (x: number, z: number) => number, private seaY: () => number) {
-    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, metalness: 0.1 });
-    this.mesh = new THREE.InstancedMesh(cargoShip(1), mat, count);
-    this.mesh.castShadow = true;
-    this.mesh.frustumCulled = false;
-    const wakeGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2).translate(0, 0, -0.5);
-    // Foam that fades along its length and at its edges, drawn over the waves (which would otherwise
-    // cut it into patches as they roll through it).
-    const cv = document.createElement('canvas');
-    cv.width = 64; cv.height = 256;
-    const g = cv.getContext('2d')!;
-    for (let y = 0; y < 256; y++) {
-      // Canvas bottom (v = 0) is the stern end of the plane: brightest there.
-      const along = y / 255;
-      const grad = g.createLinearGradient(0, 0, 64, 0);
-      grad.addColorStop(0, 'rgba(255,255,255,0)');
-      grad.addColorStop(0.5, `rgba(255,255,255,${(along ** 1.6 * 0.9).toFixed(3)})`);
-      grad.addColorStop(1, 'rgba(255,255,255,0)');
-      g.fillStyle = grad; g.fillRect(0, y, 64, 1);
-    }
-    const tex = new THREE.CanvasTexture(cv);
-    this.wake = new THREE.InstancedMesh(wakeGeo, new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: 0.55, depthWrite: false, depthTest: false }), count);
-    this.wake.renderOrder = 2;
-    this.wake.frustumCulled = false;
-    this.mesh.count = this.wake.count = 0;
-    this.group.add(this.mesh, this.wake);
-    for (let i = 0; i < count; i++) this.ships.push({ pos: new THREE.Vector3(), heading: 0, speed: 0, live: false, turn: 0, bob: Math.random() * 10 });
-  }
-
-  /** Is (x, z) open sea (sea-level water, not a lake or river)? NaN-safe: unknown is "no". */
-  private sea(x: number, z: number) {
-    const w = this.waterAt(x, z);
-    return !Number.isNaN(w) && Math.abs(w - this.seaY()) < 1.5;
-  }
-
-  /** The world re-centered: start over around the player. */
-  reset() { for (const s of this.ships) s.live = false; }
-
-  update(dt: number, player: THREE.Vector3) {
-    this.t += dt;
-    let n = 0;
-    for (const s of this.ships) {
-      const d = Math.hypot(s.pos.x - player.x, s.pos.z - player.z);
-      if (s.live && d > 9000) s.live = false;
-      if (!s.live) {
-        // A few tries a frame at a random spot 1.2–6 km out, with sea under the whole hull.
-        for (let k = 0; k < 3 && !s.live; k++) {
-          const a = Math.random() * Math.PI * 2, r = 1200 + Math.random() * 4800;
-          const x = player.x + Math.sin(a) * r, z = player.z + Math.cos(a) * r, h = Math.random() * Math.PI * 2;
-          const fx = Math.sin(h), fz = Math.cos(h);
-          if (this.sea(x, z) && this.sea(x + fx * 120, z + fz * 120) && this.sea(x - fx * 100, z - fz * 100) && this.sea(x + fz * 40, z - fx * 40) && this.sea(x - fz * 40, z + fx * 40)) {
-            s.pos.set(x, this.seaY(), z); s.heading = h; s.speed = 7.5 + Math.random() * 3; s.live = true; s.turn = 0;
-          }
-        }
-        if (!s.live) continue;
-      }
-      // Land ahead (within ~600 m)? Turn, and keep turning until the way is clear.
-      const fx = Math.sin(s.heading), fz = Math.cos(s.heading);
-      const aheadKnown = !Number.isNaN(this.waterAt(s.pos.x + fx * 600, s.pos.z + fz * 600));
-      if (aheadKnown && !this.sea(s.pos.x + fx * 600, s.pos.z + fz * 600)) s.turn = s.turn || (Math.random() < 0.5 ? -1 : 1);
-      else if (s.turn && this.sea(s.pos.x + fx * 900, s.pos.z + fz * 900)) s.turn = 0;
-      s.heading += s.turn * 0.04 * dt;
-      s.pos.x += fx * s.speed * dt; s.pos.z += fz * s.speed * dt;
-      s.pos.y = this.seaY() + Math.sin(this.t * 0.5 + s.bob) * 0.4;
-      this.q.setFromEuler(this.eu.set(Math.sin(this.t * 0.37 + s.bob) * 0.01, s.heading, Math.sin(this.t * 0.29 + s.bob) * 0.015, 'YXZ'));
-      this.m4.compose(s.pos, this.q, this.wakeScale.set(1, 1, 1));
-      this.mesh.setMatrixAt(n, this.m4);
-      // A long white wake trailing from the stern.
-      this.m4.compose(new THREE.Vector3(s.pos.x - fx * 88, this.seaY() + 0.15, s.pos.z - fz * 88), this.q.setFromEuler(this.eu.set(0, s.heading, 0)), this.wakeScale.set(26, 1, 420));
-      this.wake.setMatrixAt(n, this.m4);
-      n++;
-    }
-    this.mesh.count = this.wake.count = n;
-    this.mesh.instanceMatrix.needsUpdate = this.wake.instanceMatrix.needsUpdate = true;
   }
 }

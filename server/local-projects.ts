@@ -61,11 +61,17 @@ function allProjects(): Saved[] {
 }
 /** A project as the city gets it: its fields by name, so what else is in the file stays there. */
 const cityProject = ({ id, name, dir, missing, finishedAt }: Saved): ChatProject => ({ id, name, dir, ...(missing === undefined ? {} : { missing }), ...(finishedAt ? { finishedAt } : {}) });
+/** The projects you added, with their folders, for the bot (bot.ts). */
+export const ownFolders = () => placed().flatMap(({ name, dir }) => (dir ? [{ name, dir }] : []));
+/** What you called the Chairman. '' when you did not. */
+export const chairName = () => settings.chairName;
 /** While private projects are hidden there is General, and none of yours. */
 const cityProjects = () => (hidingPrivate() ? [GENERAL] : allProjects().map(cityProject));
 /** One project, in answer to adding it: saved, and not named while private projects are hidden. */
 const shownProject = (p: Saved): ChatProject => (hidingPrivate() ? { id: p.id, name: 'Private project', dir: null, hidden: true, ...(p.finishedAt ? { finishedAt: p.finishedAt } : {}) } : cityProject(p));
-const tellProjects = () => broadcast({ type: 'chat:projects', projects: cityProjects(), hidden: hidingPrivate() });
+/** Which projects there are, and whether they may be shown: said whenever that changes, and to every page as it connects. */
+export const projectsNews = () => ({ type: 'chat:projects' as const, projects: cityProjects(), hidden: hidingPrivate() });
+const tellProjects = () => broadcast(projectsNews());
 
 // ---------- folders that look like projects ----------
 

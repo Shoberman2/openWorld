@@ -9,14 +9,14 @@ export type Intent =
   | { do: 'outside' }
   | { do: 'time'; to: 'real' | 'morning' | 'midday' | 'evening' | 'night' }
   | { do: 'weather'; to: 'live' | 'clear' | 'cloudy' | 'rain' | 'storm' | 'snow' | 'fog' | 'dust' }
-  | { do: 'open'; what: 'settings' | 'activity' | 'directory' | 'agents' | 'world' }
+  | { do: 'open'; what: 'settings' | 'activity' | 'directory' | 'agents' | 'map' }
   | { do: 'close' }
   | { do: 'look'; to: 'toy' | 'smooth' | 'animated' | 'pixel' }
   | { do: 'theme'; to: 'light' | 'dark' }
   | { do: 'sound'; to: 'mute' | 'unmute' | 'up' | 'down' }
   | { do: 'ride'; to: 'foot' | 'skate' | 'bike' | 'jeep' | 'plane' | 'kayak' | 'boat' | 'shuttle' }
   | { do: 'watch'; agent: string }
-  /** Words for an agent: they are not sent, the city shows the work they are about (null: all of it). */
+  /** Words for the bot, or for an agent through it (null: no project was named). */
   | { do: 'ask'; project: string | null }
   | { do: 'quiet' }
   | { do: 'deaf' }
@@ -26,14 +26,14 @@ export interface Known {
   /** Project names, as their buildings are called. */
   projects: string[];
   agents: { id: string; title: string }[];
-  /** The name the Chairman was given, when he has one: he answers to it as he does to his title. */
+  /** The name the operator was given, when there is one: it is answered to like the title. */
   chair?: string;
 }
 
 export interface Understood {
   /** Null when it is not a command. */
   intent: Intent | null;
-  /** It began with "Chairman": meant for him even when the microphone is left on. */
+  /** It began with "Operator" (or "Chairman", as it was in earlier versions): meant for the bot even when the microphone is left on. */
   addressed: boolean;
   /** What was said, without the address. */
   text: string;
@@ -121,7 +121,7 @@ export function nameOf<T>(said: string, items: T[], label: (item: T) => string):
 
 const POLITE = /^(?:(?:please|can you|could you|would you|will you|i want to|i want you to|i'd like to|i would like to|let's|lets|now|just|go ahead and|ok|okay|hey|so) )+/;
 const TAIL = /(?: (?:please|now|for me|thanks|thank you|right now))+$/;
-const ADDRESS = /^(?:(?:hey|hi|ok|okay|hello|so|and|excuse me)[ ,]+)?(?:mr\.? |mister )?(?:the )?chairman[,.:;!?]*(?:\s+|$)/i;
+const ADDRESS = /^(?:(?:hey|hi|ok|okay|hello|so|and|excuse me)[ ,]+)?(?:mr\.? |mister )?(?:the )?(?:chairman|operator|operations)[,.:;!?]*(?:\s+|$)/i;
 
 type Rule = [RegExp, (m: RegExpMatchArray) => Intent | null];
 
@@ -131,15 +131,15 @@ const RULES: Rule[] = [
   [/^(?:stop listening|that's all|that is all|goodbye|done listening|go to sleep)$/, () => ({ do: 'deaf' })],
 
   // Where you stand.
-  [/^(?:show|open|see|go to|go back to|back to|switch to|give me|take me to)?\s*(?:me )?(?:the )?(?:world map|globe|world)$/, () => ({ do: 'open', what: 'world' })],
+  [/^(?:show|open|see|go to|go back to|back to|switch to|give me|take me to)?\s*(?:me )?(?:the )?(?:map of (?:new york(?: city)?|the city)|new york(?: city)?(?: map)?)$/, () => ({ do: 'open', what: 'map' })],
   [/^(?:show|open|see|go to|go back to|back to|switch to|give me|take me to)?\s*(?:me )?(?:the )?(?:whole |entire |full )?(?:city map|city view|map view|map|overview|city|bird's eye view|birds eye view|view from above)$/, () => ({ do: 'view', to: 'map' })],
   [/^(?:zoom out|(?:show|see) (?:me )?the whole city)$/, () => ({ do: 'view', to: 'map' })],
   [/^(?:show|open|see|go to|go back to|back to|switch to|give me|take me to|put me on|go down to)?\s*(?:me )?(?:the )?(?:street view|straight view|street level|streets|street|ground level|ground|first person view|first person)$/, () => ({ do: 'view', to: 'street' })],
   [/^(?:zoom in|walk around|look around)$/, () => ({ do: 'view', to: 'street' })],
   [/^(?:go|take me|bring me|head|fly|return|back)?\s*(?:back )?(?:to )?(?:my )?home$/, () => ({ do: 'home' })],
-  [/^(?:(?:go to|go see|see|visit|take me to|bring me to|show me|find|walk to|meet|meet with)\s+)?(?:the )?(?:chairman's (?:office|desk|room)|boardroom|board room)$/, () => ({ do: 'chairman' })],
-  [/^(?:go to|go see|see|visit|take me to|bring me to|show me|find|walk to|meet|meet with)\s+(?:the )?chairman$/, () => ({ do: 'chairman' })],
-  [/^(?:(?:go|step|walk|head|get)\s+(?:back )?(?:outside|out)|(?:leave|exit)(?: (?:the |this )?(?:building|room|office|boardroom|apartment))?)$/, () => ({ do: 'outside' })],
+  [/^(?:(?:go to|go see|see|visit|take me to|bring me to|show me|find|walk to|meet|meet with)\s+)?(?:the )?(?:(?:chairman|operator)'s (?:office|desk|room)|control room|headquarters|boardroom|board room)$/, () => ({ do: 'chairman' })],
+  [/^(?:go to|go see|see|visit|take me to|bring me to|show me|find|walk to|meet|meet with)\s+(?:the )?(?:chairman|operator|operations)$/, () => ({ do: 'chairman' })],
+  [/^(?:(?:go|step|walk|head|get)\s+(?:back )?(?:outside|out)|(?:leave|exit)(?: (?:the |this )?(?:building|room|office|control room|boardroom|apartment))?)$/, () => ({ do: 'outside' })],
 
   // The sky.
   [/^(?:use |show |set |switch to |go back to |back to )?(?:the )?(?:real|actual|current|live|local|normal) (?:time|clock)$/, () => ({ do: 'time', to: 'real' })],
@@ -150,11 +150,11 @@ const RULES: Rule[] = [
 
   // Windows.
   [/^(?:open|show|go to)?\s*(?:me )?(?:the )?(?:settings|preferences|options)$/, () => ({ do: 'open', what: 'settings' })],
-  [/^(?:open|show)\s+(?:me )?(?:the |my )?(?:activity|work|sessions|session list|chat window|chats|chat|conversations|conversation)$/, () => ({ do: 'open', what: 'activity' })],
+  [/^(?:open|show)\s+(?:me )?(?:the |my )?(?:live|activity|work|sessions|session list|chat window|chats|chat|conversations|conversation)$/, () => ({ do: 'open', what: 'activity' })],
   [/^(?:(?:open|show|check)\s+)?(?:me )?(?:the |my )?inbox$/, () => ({ do: 'open', what: 'activity' })],
   [/^(?:open|show)\s+(?:me )?(?:the |my )?(?:directory|project list|list of projects|projects)$/, () => ({ do: 'open', what: 'directory' })],
   [/^(?:open|show|list)\s+(?:me )?(?:the |my |all the |all my |all )?(?:agents|residents|team|crew|bots|workforce)$/, () => ({ do: 'open', what: 'agents' })],
-  [/^(?:close|hide|dismiss)(?: (?:it|that|this|everything|the (?:window|panel|activity|chat|settings|inbox|directory|map|menu)))?$/, () => ({ do: 'close' })],
+  [/^(?:close|hide|dismiss)(?: (?:it|that|this|everything|the (?:window|panel|live|activity|chat|settings|inbox|directory|map|menu)))?$/, () => ({ do: 'close' })],
 
   // How it looks and sounds.
   [new RegExp(`^(?:switch to|use|make it|set (?:the )?look to|change (?:the )?look to|go)?\\s*(?:the )?(${any(LOOK)})(?: look| mode| style| view| graphics| city)?$`), (m) => ({ do: 'look', to: LOOK[m[1]] })],
@@ -179,15 +179,18 @@ export function understand(said: string, known: Known): Understood {
     text = text.replace(new RegExp(`^((?:(?:hey|hi|ok|okay|hello|so|and|excuse me)[ ,]+)?)${name}(?=[,.:;!?]*(?:\\s|$))`, 'i'), '$1Chairman')
       .replace(new RegExp(`^((?:ask|tell|go to|go see|see|visit|take me to|bring me to|show me|find|walk to|meet|meet with)\\s+)${name}(?=[,.:;!?]*(?:\\s|$))`, 'i'), '$1the Chairman');
   }
-  const address = text.match(ADDRESS);
-  const addressed = !!address;
+  const address = text.match(ADDRESS), addressed = !!address, whole = text;
+  // (With nothing between the two it can be the first word of what is said: "Operator precedence is wrong". That is passed on as it was said.)
+  const called = !address || !!given || /[,.:;!?]\s*$/.test(address[0]) || /^(?:hey|hi|ok|okay|hello|excuse me|mr|mister)\b/i.test(address[0]);
   if (address) text = capital(text.slice(address[0].length).trim());
-  const done = (intent: Intent | null): Understood => ({ intent, addressed, text });
+  const done = (intent: Intent | null): Understood => ({ intent, addressed, text: text && !intent && !called ? whole : text });
   if (!text) return done(null);
+  /** A project with that very name is meant by it. ("The operator" is still the one who runs the city.) */
+  const namesake = known.projects.some((p) => /^(?:operator|chairman)$/i.test(p.trim())) && /\b(?:operator|chairman)\b/i.test(text) && !/\bthe (?:operator|chairman)\b/i.test(text);
 
-  // "Ask the Chairman …" is for him, whatever follows.
-  const toChair = text.match(/^(?:ask|tell)\s+(?:the\s+)?chairman\b[,:]?\s+(?:to\s+)?(\S.*)$/i);
-  if (toChair) return { intent: { do: 'ask', project: null }, addressed: true, text: capital(toChair[1].trim()) };
+  // "Ask the operator …" is for the bot, whatever follows.
+  const toChair = text.match(/^(?:ask|tell)\s+(?:the\s+)?(?:chairman|operator|operations)\b[,:]?\s+(?:to\s+)?(\S.*)$/i);
+  if (toChair && !namesake) return { intent: { do: 'ask', project: null }, addressed: true, text: capital(toChair[1].trim()) };
 
   // "Ask Storefront to …", "In Storefront, …": about the work in that project.
   const toProject = text.match(/^(?:ask|tell|have|get)\s+(?:the\s+)?(.+?)\s+(?:(?:project|team|agents?|building)\s+)?to\s+(.+)$/i)
@@ -202,7 +205,7 @@ export function understand(said: string, known: Known): Understood {
   if (!p) return done(null);
   for (const [rule, make] of RULES) {
     const m = p.match(rule);
-    if (m) { const intent = make(m); if (intent) return done(intent); }
+    if (m) { const intent = make(m); if (intent && !(namesake && intent.do === 'chairman')) return done(intent); }
   }
 
   // Names: an agent to follow, a project to go to.
@@ -228,5 +231,10 @@ export function understand(said: string, known: Known): Understood {
   return done(null);
 }
 
+/** In the talk with the bot: whether this is for the city itself. "Open Harbor" and "show me Harbor" are about its threads there, "go to Harbor" is not. (Nor are the residents: whoever asks for the agents gets his list of them.) */
+export const forCity = (intent: Intent, said: string) => ['view', 'home', 'chairman', 'outside', 'time', 'weather', 'look', 'theme', 'sound', 'ride', 'close'].includes(intent.do)
+  || intent.do === 'open' && (['settings', 'map', 'directory'].includes(intent.what) || intent.what === 'agents' && /\bresidents\b/i.test(said))
+  || (intent.do === 'go' || intent.do === 'watch') && /\b(?:go|take me|bring me|fly|travel|head|visit|enter|walk|step|teleport|watch|follow)\b/i.test(said);
+
 /** A few things to try, for "what can I say". */
-export const EXAMPLES = ['Show the map', 'Make it night', 'Let it snow', 'Go to a project by name', 'Visit the Chairman', 'Open settings'];
+export const EXAMPLES = ['Show the map', 'Make it night', 'Let it snow', 'Go to a project by name', 'Visit the operator', 'Open settings'];

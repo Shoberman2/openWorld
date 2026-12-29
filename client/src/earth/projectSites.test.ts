@@ -5,15 +5,15 @@ import { ProjectSites, placeWanted } from './projectSites.ts';
 type Repo = { name: string };
 type Site = { repo: Repo };
 function city(...names: string[]) {
-  const sites: Site[] = names.map((name) => ({ repo: { name } })), shown = new Set<string>(names), builds: { name: string; ready: () => void; fail: () => void }[] = [];
+  const sites: Site[] = names.map((name) => ({ repo: { name } })), shown = new Set<string>(names), gone: string[] = [], builds: { name: string; ready: () => void; fail: () => void }[] = [];
   const at = { ground: {} as object | null };
   const all = new ProjectSites<Repo, Site, string>(sites, {
     choose: (repos) => repos.map((repo) => ({ repo })), build: (site) => new Promise((done, no) => { builds.push({ name: site.repo.name, ready: () => done(site.repo.name), fail: () => no(new Error('no picture')) }); }),
-    here: () => at.ground, show: (g) => { shown.add(g); }, hide: (g) => { shown.delete(g); },
+    here: () => at.ground, show: (g) => { shown.add(g); }, hide: (g) => { shown.delete(g); }, gone: (g) => { gone.push(g); },
   });
   sites.forEach((site) => all.adopt(site, site.repo.name));
   const list = () => sites.map((s) => s.repo.name).sort();
-  return { list, shown, builds, at, reserved: () => all.reserved.map((s) => s.repo.name).sort(), api: { addProjectSites: all.add.bind(all), removeProjectSites: all.remove.bind(all) }, settle: () => new Promise((done) => setTimeout(done, 5)) };
+  return { list, shown, gone, builds, at, reserved: () => all.reserved.map((s) => s.repo.name).sort(), api: { addProjectSites: all.add.bind(all), removeProjectSites: all.remove.bind(all), letGo: all.letGo.bind(all) }, settle: () => new Promise((done) => setTimeout(done, 5)) };
 }
 const names = (sites: Site[]) => sites.map((s) => s.repo.name);
 
@@ -80,6 +80,20 @@ test('what is taken down for now comes back as it was, and what is hidden for su
   assert.equal(c.builds.length, 1);
   c.builds[0].ready();
   assert.deepEqual(names(await again), ['Other']);
+});
+
+test('one that comes back has the size and the place in the plan that it had, and what else is known of it now', async () => {
+  type Planned = { name: string; tier: string; rank?: number; about: string };
+  const site = { repo: { name: 'Mine', tier: 'landmark', rank: 1, about: 'before' } as Planned }, sites = [site], shown = new Set(['Mine']);
+  const all = new ProjectSites<Planned, typeof site, string>(sites, {
+    choose: () => assert.fail('it has a building'), build: () => assert.fail('it has a building'), here: () => sites, show: (g) => { shown.add(g); }, hide: (g) => { shown.delete(g); },
+    again(was, repo) { repo.tier = was.repo.tier; repo.rank = was.repo.rank; was.repo = repo; },
+  });
+  all.adopt(site, 'Mine');
+  all.remove(new Set(['Mine']), true);
+  assert.deepEqual([sites, all.reserved, shown.size], [[], [site], 0]);
+  await all.add([{ name: 'Mine', tier: 'small', about: 'now' }]);
+  assert.deepEqual([sites, sites[0] === site, all.reserved, [...shown]], [[{ repo: { name: 'Mine', tier: 'landmark', rank: 1, about: 'now' } }], true, [], ['Mine']]);
 });
 
 test('coming back and being built at once: hidden again meanwhile, neither stays', async () => {
@@ -160,4 +174,26 @@ test('one that comes back waits for the new one beside it, and nothing is up tha
   c.at.ground = {};
   for (const b of c.builds.slice(m)) b.ready();
   assert.deepEqual([await away, seen(), c.reserved()], [[], only, ['New']]);
+});
+
+test('one that will not come back leaves its building, and the others keep theirs', () => {
+  const c = city('A', 'B', 'C');
+  c.api.removeProjectSites(new Set(['A', 'B']), true);
+  c.api.letGo(['A', 'C', 'nobody']);
+  assert.deepEqual([c.gone, c.reserved(), c.list()], [['A'], ['B'], ['C']]);
+});
+
+test('what is never shown again is let go of, once, and what is only put aside is not', async () => {
+  const c = city('A', 'B', 'C');
+  c.api.removeProjectSites(new Set(['A']), true);
+  assert.deepEqual(c.gone, []);
+  c.api.removeProjectSites(new Set(['B']));
+  assert.deepEqual(c.gone.sort(), ['A', 'B'], 'for good now, and with it the one from before');
+  // One that is built for nobody: hidden meanwhile, or you are in another city by then.
+  let wanted = true;
+  const placing = c.api.addProjectSites([{ name: 'D' }], () => wanted);
+  await c.settle(); wanted = false; c.builds[0].ready(); await placing;
+  const away = c.api.addProjectSites([{ name: 'E' }]);
+  await c.settle(); c.at.ground = {}; c.builds[1].ready(); await away;
+  assert.deepEqual([c.gone.sort(), c.list()], [['A', 'B', 'D', 'E'], ['C']]);
 });

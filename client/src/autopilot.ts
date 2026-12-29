@@ -1,5 +1,5 @@
 // Autopilot, like the game this is styled after: pick a place on the map, and the shuttle (or the prop
-// plane) climbs out, turns onto the great-circle course and cruises there with time running up to 40×,
+// plane) climbs out, turns onto its course and cruises there with time running up to 40×,
 // so the sun and clouds race past, then slows down, descends and hands you the controls overhead.
 // Any flying input (WASD, Space, Shift, C) takes over at once.
 import * as THREE from 'three';
@@ -8,9 +8,11 @@ import type { Player } from './player.ts';
 import type { DayNight } from './engine.ts';
 import type { EarthApi } from './earth/index.ts';
 import { bearing, haversine } from './earth/frame.ts';
+import { wayInCity } from './cityLimits.ts';
 import { Plane, Shuttle, type Vehicle } from './vehicles/index.ts';
 
-export interface AutopilotTarget { lat: number; lon: number; name: string }
+/** `repo`: whose building it is, where it is one. */
+export interface AutopilotTarget { lat: number; lon: number; name: string; repo?: string }
 
 /** How each aircraft cruises (meters above the ground, m/s) and where it starts down and hands over. */
 const PROFILE = {
@@ -31,6 +33,8 @@ export class Autopilot {
   private since = 0;
   private lapseByUs = false;
   private vy = 0;
+  /** Where it turns before that, to stay over the city: the next one first. */
+  private way: { lat: number; lon: number }[] = [];
 
   constructor(private o: {
     earth: EarthApi; player: Player; input: Input; dayNight: DayNight;
@@ -49,6 +53,7 @@ export class Autopilot {
     this.scale = 1;
     this.phase = 'climb';
     this.vy = 0;
+    this.way = wayInCity(this.o.earth.frame.toGeo(v.pos.x, v.pos.z), t);
     if (v instanceof Shuttle && v.grounded) v.launch(false);
     this.o.player.autopilot = (veh, dt) => this.drive(veh, dt);
     return true;
@@ -82,7 +87,7 @@ export class Autopilot {
     // the autopilot takes over above that.
     if (v instanceof Shuttle && v.launching) {
       if (v.grounded) {
-        const b0 = (bearing(here, t) * Math.PI) / 180;
+        const b0 = (bearing(here, this.way[0] ?? t) * Math.PI) / 180;
         v.heading = Math.atan2(Math.sin(b0), -Math.cos(b0));
       }
       return false;
@@ -92,8 +97,10 @@ export class Autopilot {
       this.o.onArrive(t);
       return false;
     }
-    // Great-circle course; local heading convention: forward = (sin h, 0, cos h), x east, z south.
-    const b = (bearing(here, t) * Math.PI) / 180;
+    if (this.way.length && haversine(here, this.way[0]) < 1500) this.way.shift();
+    const next = this.way[0] ?? t;
+    // The course; local heading convention: forward = (sin h, 0, cos h), x east, z south.
+    const b = (bearing(here, next) * Math.PI) / 180;
     const want = Math.atan2(Math.sin(b), -Math.cos(b));
     let dh = want - v.heading;
     dh = Math.atan2(Math.sin(dh), Math.cos(dh));
@@ -115,7 +122,8 @@ export class Autopilot {
     const backlog = st.far + st.queued * 0.5;
     this.limited = backlog > 8;
     const cap = backlog > 18 ? 4 : backlog > 8 ? 12 : MAX_SCALE;
-    const room = (dist - P.approach) / Math.max(1, v.speed * 3);
+    // (And in a turn: it would not get around it.)
+    const room = Math.abs(dh) > 0.4 ? 1 : (next === t ? dist - P.approach : haversine(here, next)) / Math.max(1, v.speed * 3);
     const target = agl > P.arriveAgl * 0.8 ? THREE.MathUtils.clamp(room, 1, cap) : 1;
     this.scale = THREE.MathUtils.damp(this.scale, target, target > this.scale ? 0.8 : 3, dt);
     const lapse = this.scale > 5;

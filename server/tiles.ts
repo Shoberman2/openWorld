@@ -1,15 +1,23 @@
 // Map tiles for the streaming world, proxied and cached on disk so a place loads instantly the second time.
 //   /api/tiles/v/:z/:x/:y    OpenMapTiles vector tiles (OpenFreeMap, © OpenStreetMap contributors), z0-14, .pbf
 //   /api/tiles/dem/:z/:x/:y  Terrain elevation (Mapterhorn, terrarium RGB encoding, 512 px .webp; AWS terrain tiles fallback)
+//   /api/tiles/air/:z/:x/:y  New York City's own aerial photos, straight down (NYC OTI, 2016), z15-19, 256 px .jpg
 //   /api/tiles/sat/:z/:x/:y  Sentinel-2 cloudless 2016 imagery (EOX, CC BY 4.0), 256 px .jpg
 import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, readdirSync, statSync, unlinkSync, utimesSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { gunzipSync } from 'node:zlib';
 import type { Express, Request, Response } from 'express';
 import { PATHS } from './config.ts';
-import { defaultCityTile } from './defaultCity.ts';
 
 const UA = 'OpenWorldHQ/0.1 (local open-world game)';
 const DIR = join(PATHS.cache, 'tiles');
+/** New York's map as it came with the app (tools/nyc/map.mjs): there at once, and without a network. */
+const SHIPPED = process.env.OPENWORLD_CITY_MAP ?? join(dirname(fileURLToPath(import.meta.url)), '..', 'client', 'dist', 'nyc', 'map');
+export function shipped(kind: string, z: number, x: number, y: number, from = SHIPPED): Buffer | null {
+  const file = join(from, kind, String(z), String(x), String(y));
+  try { return kind === 'v' ? gunzipSync(readFileSync(`${file}.gz`)) : readFileSync(file); } catch { return null; }
+}
 
 interface Source {
   dir: string;
@@ -47,6 +55,10 @@ const SOURCES: Record<string, Source> = {
     dir: 'sat', maxZ: 15, type: 'image/jpeg',
     async urls(z, x, y) { return [`https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g/${z}/${y}/${x}.jpg`]; },
   },
+  air: {
+    dir: 'air-2024', maxZ: 19, type: 'image/jpeg',
+    async urls(z, x, y) { return [`https://tiles.arcgis.com/tiles/yG5s3afENB5iO9fj/arcgis/rest/services/NYC_Orthos_2024/MapServer/tile/${z}/${y}/${x}`]; },
+  },
 };
 
 const inflight = new Map<string, Promise<{ body: Buffer; type: string } | null>>();
@@ -55,7 +67,7 @@ const inflight = new Map<string, Promise<{ body: Buffer; type: string } | null>>
  * separate lanes so a burst of distant imagery never delays the map data you're standing on.
  */
 const LANES: Record<string, { max: number; active: number; queue: (() => void)[] }> = {
-  v: { max: 6, active: 0, queue: [] }, dem: { max: 4, active: 0, queue: [] }, sat: { max: 4, active: 0, queue: [] },
+  v: { max: 6, active: 0, queue: [] }, dem: { max: 4, active: 0, queue: [] }, sat: { max: 4, active: 0, queue: [] }, air: { max: 8, active: 0, queue: [] },
   // Background warming of tiles next to the ones you asked for: never more than two at a time.
   pre: { max: 2, active: 0, queue: [] },
 };
@@ -68,6 +80,8 @@ async function slot<T>(kind: string, fn: () => Promise<T>): Promise<T> {
 
 async function getTile(kind: string, z: number, x: number, y: number, lane = kind) {
   const src = SOURCES[kind];
+  const ours = shipped(kind, z, x, y);
+  if (ours) return { body: ours, type: src.type };
   const file = join(DIR, src.dir, String(z), String(x), `${y}`);
   for (const [ext, type] of [['', src.type], ['.alt', src.fallbackType ?? src.type]] as const) {
     if (existsSync(file + ext)) {
@@ -157,22 +171,22 @@ function warmAround(z: number, x: number, y: number) {
   getTile('dem', z - 1, x >> 1, y >> 1, 'pre').catch(() => {});
 }
 
+/** New York and what can be seen from high over it. The map of the rest of the world is only there from very far up. */
+export function inSight(z: number, x: number, y: number) {
+  if (z < 8) return true;
+  const n = 2 ** z, lon = (t: number) => (t / n) * 360 - 180, lat = (t: number) => (Math.atan(Math.sinh(Math.PI * (1 - (2 * t) / n))) * 180) / Math.PI;
+  return lon(x + 1) > -81 && lon(x) < -66.5 && lat(y) > 35 && lat(y + 1) < 46.5;
+}
+
 export function registerTiles(app: Express) {
   app.get('/api/tiles/:kind/:z/:x/:y', async (req: Request, res: Response) => {
     const kind = String(req.params.kind);
     const z = Number(req.params.z), x = Number(req.params.x), y = Number(String(req.params.y).replace(/\.\w+$/, ''));
     const src = Object.hasOwn(SOURCES, kind) ? SOURCES[kind] : undefined;
     const n = 2 ** z;
-    if (!src || !Number.isInteger(z) || !Number.isInteger(x) || !Number.isInteger(y) || z < 0 || z > src.maxZ || x < 0 || y < 0 || x >= n || y >= n) {
+    // (Nobody gets the map of another place from here.)
+    if (!src || !Number.isInteger(z) || !Number.isInteger(x) || !Number.isInteger(y) || z < 0 || z > src.maxZ || x < 0 || y < 0 || x >= n || y >= n || !inSight(z, x, y)) {
       res.status(400).json({ error: 'bad tile' });
-      return;
-    }
-    // The Default City is made here, not fetched: its patch of sea answers with its own streets and ground.
-    const own = defaultCityTile(kind, z, x, y);
-    if (own) {
-      res.setHeader('Content-Type', own.type);
-      res.setHeader('Cache-Control', 'public, max-age=300');
-      res.end(own.body);
       return;
     }
     try {

@@ -1,8 +1,8 @@
 // The marks of the companies whose models work in the city. They are here for one job: to say whose model an agent
 // is running on, the way a model picker does. Every mark belongs to its owner, and OpenWorld is not affiliated with
 // or endorsed by any of them. The drawings come from the open @lobehub/icons set.
-import * as THREE from 'three';
 import type { BotFamily } from './bot.ts';
+import { operatorUrl } from '../design/operator.ts';
 
 export interface Brand {
   /** Whose mark it is. */
@@ -31,33 +31,14 @@ export function brandSvg(family: BotFamily, ink = BRANDS[family].ink) {
 /** The same, as an address a stylesheet or an image can load. */
 export const brandUrl = (family: BotFamily, ink?: string) => `data:image/svg+xml,${encodeURIComponent(brandSvg(family, ink))}`;
 
-const textures = new Map<BotFamily, THREE.CanvasTexture>();
-/**
- * The mark as a texture on nothing, shared by every agent of the family.
- * The drawing arrives a moment after the texture does (an SVG is decoded off the main thread).
- */
-export function brandTexture(family: BotFamily) {
-  let tex = textures.get(family);
-  if (tex) return tex;
-  const size = 256, pad = size * 0.04, canvas = document.createElement('canvas');
-  canvas.width = canvas.height = size;
-  tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
-  const made = tex;
-  const img = new Image();
-  img.onload = () => { canvas.getContext('2d')!.drawImage(img, pad, pad, size - pad * 2, size - pad * 2); made.needsUpdate = true; };
-  img.src = `data:image/svg+xml,${encodeURIComponent(brandSvg(family).replace('<svg ', `<svg width="${size}" height="${size}" `))}`;
-  textures.set(family, tex);
-  return tex;
-}
-
 /** The small square that stands for an agent in tags and lists: its company's app icon. Safe to call more than once. */
 export function installBrandChips() {
   if (document.getElementById('brand-chips')) return;
   const style = document.createElement('style');
   style.id = 'brand-chips';
   style.textContent = (Object.keys(BRANDS) as BotFamily[])
-    .map((f) => `body :is(.bot-chip, .oww-face)[data-kind="${f}"] { background: ${BRANDS[f].tile} url("${brandUrl(f)}") center / 68% no-repeat; }`).join('\n');
+    .map((f) => `body :is(.bot-chip, .owc-face)[data-kind="${f}"] { background: ${BRANDS[f].tile} url("${brandUrl(f)}") center / 68% no-repeat; }`)
+    // What Operations asks or does by itself has its own face.
+    .concat(`body :is(.bot-chip, .owc-face)[data-kind="studio"] { background: #1a1a18 url("${operatorUrl('#fff', '#1a1a18')}") center / 76% no-repeat; }`).join('\n');
   document.head.append(style);
 }

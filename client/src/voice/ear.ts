@@ -40,9 +40,9 @@ export interface Take {
 /** Why the microphone could not be opened, in words for a person. */
 export function micProblem(e: unknown): string {
   const name = (e as { name?: string })?.name ?? '';
-  if (name === 'NotAllowedError' || name === 'SecurityError') return 'The microphone is blocked for OpenWorld. Allow it in System Settings, under Privacy & Security, Microphone, then press Speak again.';
+  if (name === 'NotAllowedError' || name === 'SecurityError') return 'The microphone is blocked for OpenWorld. Allow it in System Settings, under Privacy & Security, Microphone, then press the microphone again.';
   if (name === 'NotFoundError' || name === 'OverconstrainedError') return 'No microphone was found on this computer.';
-  if (name === 'NotReadableError') return 'Another app is holding the microphone. Close it and press Speak again.';
+  if (name === 'NotReadableError') return 'Another app is holding the microphone. Close it and press the microphone again.';
   return 'The microphone could not be opened.';
 }
 

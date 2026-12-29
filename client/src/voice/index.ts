@@ -1,6 +1,6 @@
 // Voice: press Speak, say it, and the city does it. A sentence the city knows (the view, the time, the weather,
-// a place to go, a window to open) is done at once. Nothing said here is sent to an agent: they are answered in
-// their own app. Hearing happens on this computer (voice/worker.ts); speaking uses the system's own voice.
+// a place to go, a window to open) is done at once. Anything else is for the bot (work/talk.ts), as if it was typed there,
+// and its answer is read aloud. Hearing happens on this computer (voice/worker.ts); speaking uses the system's own voice.
 import { prefs } from '../prefs.ts';
 import { EXAMPLES, isNothing, understand, type Intent, type Known } from './commands.ts';
 import { Ear, micProblem, type Take } from './ear.ts';
@@ -28,6 +28,8 @@ export interface Outcome {
 export interface VoiceHooks {
   known(): Known;
   run(intent: Intent): Promise<Outcome> | Outcome;
+  /** Say it to the bot. Comes back with its answer in words, and whether that is what was wanted. */
+  ask(text: string): Promise<Outcome>;
   /** One line on screen. */
   note(html: string, ms?: number): void;
   track?(event: string, props: Record<string, string | number | boolean>): void;
@@ -46,7 +48,7 @@ function stretches(text: string): string[] {
   return out.map((s) => s.trim()).filter(Boolean);
 }
 
-/** The Chairman's voice: a good English one the system already has. */
+/** The operator's voice: a good English one the system already has. */
 function pickVoice(): SpeechSynthesisVoice | null {
   const all = speechSynthesis.getVoices().filter((v) => /^en\b/i.test(v.lang));
   if (!all.length) return null;
@@ -138,7 +140,7 @@ export class Voice {
     }
     if (turn !== this.turn) { ear.close(); return; }
     this.ear = ear;
-    ear.onLost = () => { if (turn === this.turn) { this.h.note('The microphone went away. Press Speak to try again.', 7000); this.end(); } };
+    ear.onLost = () => { if (turn === this.turn) { this.h.note('The microphone went away. Press it to try again.', 7000); this.end(); } };
     const keeping = prefs.voiceKeep;
     this.set({ keeping });
     this.h.track?.('voice_start', { keeping });
@@ -169,7 +171,7 @@ export class Voice {
           if (turn !== this.turn) return;
           await this.act(text ?? '', keeping);
           if (turn !== this.turn) return;
-        } else if (!keeping) this.h.note('I did not hear anything. Press Speak and try again.');
+        } else if (!keeping) this.h.note('I did not hear anything. Press the microphone and try again.');
         if (!keeping || !prefs.voiceKeep) break;
       }
     } catch (e) {
@@ -239,7 +241,7 @@ export class Voice {
     // Left on at any point of this sentence (the setting may have changed while it was said) counts as left on.
     const open = keeping || prefs.voiceKeep;
     if (isNothing(text)) {
-      if (!open) this.h.note('I did not catch that. Press Speak and try again.');
+      if (!open) this.h.note('I did not catch that. Press the microphone and try again.');
       return;
     }
     const heard = understand(text, this.h.known());
@@ -251,9 +253,9 @@ export class Voice {
       this.say(`Try: ${EXAMPLES.slice(0, 3).join('. ')}.`);
       return;
     }
-    // With the microphone left on, a room has other voices in it: only a command, or words for the Chairman by name, count.
+    // With the microphone left on, a room has other voices in it: only a command, or words for the operator by name, count.
     if (open && !heard.addressed && (!intent || intent.do === 'ask')) return;
-    if (intent) {
+    if (intent && intent.do !== 'ask') {
       let out: Outcome;
       try { out = await this.h.run(intent); } catch { out = { ok: false, say: 'That did not work.' }; }
       this.h.note(`<b>${esc(text)}</b>${out.say ? ` · ${esc(out.say)}` : ''}`);
@@ -262,8 +264,11 @@ export class Voice {
       return;
     }
     if (!heard.text) return;
-    this.h.note(`<b>${esc(text)}</b> · That is not something the city does. Agents are answered in their own app.`, 9000);
-    this.h.track?.('voice_ask', { keeping: open });
+    // (Words for an agent are a command, and counted as one when they were passed on, or could not be.)
+    if (!intent) this.h.track?.('voice_ask', { keeping: open });
+    const { ok, say } = await this.h.ask(heard.text).catch(() => ({ ok: false, say: 'That did not work.' }));
+    if (say) this.say(say);
+    if (intent) this.h.track?.('voice_command', { do: intent.do, ok });
   }
 
   /** Read something aloud (when Say it aloud is on). */

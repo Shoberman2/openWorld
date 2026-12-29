@@ -18,6 +18,12 @@ export class Input {
   allowPointerLock = true;
   /** Input from another device (VR controllers): held key codes and an analog stick (x right, y forward). */
   virtual = { keys: new Set<string>(), x: 0, y: 0 };
+  /** Asked before the actions are, for a key that means something else where you are now. True when it was taken. */
+  first: ((e: KeyboardEvent) => boolean) | null = null;
+  /** Escape let go of the mouse. The browser takes that key for itself, so nobody else hears of it. */
+  onEscape: (() => void) | null = null;
+  /** We let the mouse go ourselves: for Alt, a panel, the map. */
+  private letGo = false;
   private pressHandlers = new Map<string, Array<(e?: KeyboardEvent) => void>>();
   /** Alt is holding the cursor free; re-lock on release unless you clicked some UI meanwhile. */
   private altHeld = false;
@@ -29,12 +35,13 @@ export class Input {
     window.addEventListener('keydown', (e) => {
       if ((e.code === 'AltLeft' || e.code === 'AltRight') && !e.repeat) {
         e.preventDefault(); // no browser menu bar focus on Windows
-        if (!this.altHeld) { this.altHeld = true; this.altRelock = this.locked; if (this.locked) document.exitPointerLock(); }
+        if (!this.altHeld) { this.altHeld = true; this.altRelock = this.locked; if (this.locked) this.release(); }
         return;
       }
       if (isTyping(e)) return;
       if (e.code === 'Tab' && !this.allowPointerLock && e.target instanceof Element
         && e.target.closest('.city-view-roster, .panel')) return;
+      if (this.first?.(e)) return;
       const code = keymap.translate(e.code);
       if (e.code === 'Tab' || code === 'Tab') e.preventDefault();
       if (!code) return;
@@ -66,8 +73,12 @@ export class Input {
       if (this.enabled && this.allowPointerLock && !this.locked && !this.altHeld) canvas.requestPointerLock?.(); // (phones have no pointer to lock)
     });
     document.addEventListener('pointerlockchange', () => {
+      const held = this.locked, ours = this.letGo;
       this.locked = document.pointerLockElement === canvas;
+      this.letGo = false;
       document.body.classList.toggle('mouse-look', this.locked);
+      // (Another window in front takes the mouse as well, and that is nobody's wish to leave.)
+      if (held && !this.locked && !ours && document.hasFocus()) this.onEscape?.();
     });
     window.addEventListener('mousemove', (e) => {
       if (!this.enabled) return;
@@ -136,7 +147,7 @@ export class Input {
     if (!on) {
       this.keys.clear();
       this.virtual.keys.clear();
-      if (document.pointerLockElement) document.exitPointerLock();
+      if (document.pointerLockElement) this.release();
     }
   }
 
@@ -147,7 +158,12 @@ export class Input {
   /** Let the mouse go (a free cursor for the phone or a panel) until the game view is clicked again. */
   free() {
     this.altRelock = false;
-    if (document.pointerLockElement) document.exitPointerLock();
+    if (document.pointerLockElement) this.release();
+  }
+
+  private release() {
+    this.letGo = true;
+    document.exitPointerLock();
   }
 }
 

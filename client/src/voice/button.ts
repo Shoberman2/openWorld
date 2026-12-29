@@ -1,27 +1,25 @@
-// The Speak button at the foot of Activity. The button says what pressing it does (Speak, Stop); the line under it says
-// what the microphone is doing.
+// The microphone in the box where you write to the operator. Its name says what pressing it does; the words beside it say
+// what it is doing.
+import { icon } from '../design/icons.ts';
 import type { Voice } from './index.ts';
 
-/** `status` gets the words for that line (null when the microphone is off). */
+/** `status` gets those words (null when the microphone is off). */
 export function speakButton(voice: Voice, status: (words: string | null) => void): HTMLButtonElement {
   const b = document.createElement('button');
   b.type = 'button';
-  b.className = 'oww-quiet oww-hear';
+  b.className = 'so-icon-btn oww-hear';
+  b.innerHTML = icon('mic', 18);
   let told: string | null | undefined;
   voice.on((s) => {
     const idle = s.phase === 'idle';
-    const word = idle ? 'Speak' : 'Stop';
-    if (b.textContent !== word) b.textContent = word;
     b.dataset.s = s.phase;
     b.style.setProperty('--lvl', s.level.toFixed(2));
     b.setAttribute('aria-pressed', String(!idle));
-    const hint = idle ? 'Say what the city should do'
-      : s.phase === 'listening' ? (s.keeping ? 'The microphone is on. Press to turn it off' : 'Listening. Press when you are done, or just pause')
-      : 'Press to cancel';
-    if (b.title !== hint) { b.title = hint; b.setAttribute('aria-label', hint); }
+    const name = idle ? 'Speak' : s.phase === 'listening' ? 'Stop listening' : 'Cancel';
+    if (b.title !== name) { b.title = name; b.setAttribute('aria-label', name); }
     const now = idle ? null
       : s.phase === 'starting' ? 'Starting'
-      : s.phase === 'listening' ? 'Listening'
+      : s.phase === 'listening' ? (s.keeping ? 'Listening until you turn it off' : 'Listening')
       : s.loading !== null ? `Loading ${Math.round(s.loading * 100)}%`
       : 'Thinking';
     if (now !== told) { told = now; status(now); }

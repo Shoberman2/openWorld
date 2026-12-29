@@ -1,27 +1,30 @@
 // Stages what the desktop app carries, in desktop/app:
 //   client/dist       the built city (the same build `npm start` serves)
 //   server/index.mjs  the OpenWorld server as one file, so the app needs no node_modules
-// The two character rigs are left out: Adobe's terms don't allow passing the raw files on, and the
-// city loads them from the three.js examples when they are not on disk (see client/src/characters.ts).
+//   server/sessions.mjs  the command that prints the sessions once (server/sessions.ts)
+// The character rig is left out: Adobe's terms don't allow passing the raw file on, and the
+// city loads it from the three.js examples when it is not on disk (see client/src/characters.ts).
 import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
+import { needCity } from '../scripts/city-files.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..');
 const out = join(here, 'app');
 
+needCity(root);
 const built = spawnSync('npm', ['run', 'build'], { cwd: root, stdio: 'inherit', shell: process.platform === 'win32' });
 if (built.status !== 0) process.exit(built.status ?? 1);
 
 rmSync(out, { recursive: true, force: true });
 mkdirSync(join(out, 'server'), { recursive: true });
 
-await build({
-  entryPoints: [join(root, 'server', 'index.ts')],
-  outfile: join(out, 'server', 'index.mjs'),
+for (const name of ['index', 'sessions']) await build({
+  entryPoints: [join(root, 'server', `${name}.ts`)],
+  outfile: join(out, 'server', `${name}.mjs`),
   bundle: true,
   platform: 'node',
   format: 'esm',

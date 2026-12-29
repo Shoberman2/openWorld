@@ -1,41 +1,18 @@
-// Street name signs on every street corner, from the real street names in the map: New York's green
-// blades ("W 42 St"), and a local style elsewhere (Paris enamel plaques, London's white signs…).
+// Street name signs on every street corner, from the real street names in the map: New York's green blades ("W 42 St").
 // Where a corner has a traffic signal, the blades go on the signal mast instead of a pole of their own.
 import * as THREE from 'three';
 import type { EdgeData, FootprintData } from '../build/types.ts';
 
-interface SignStyle { bg: string; fg: string; border: string; font: string; upper: boolean }
-const STYLES: Record<string, SignStyle> = {
-  nyc: { bg: '#0d6b3c', fg: '#ffffff', border: '#ffffff', font: '600 54px "Helvetica Neue", Helvetica, Arial, sans-serif', upper: false },
-  us: { bg: '#0d6b3c', fg: '#ffffff', border: '#ffffff', font: '600 54px "Helvetica Neue", Helvetica, Arial, sans-serif', upper: true },
-  fr: { bg: '#1d3f8f', fg: '#ffffff', border: '#2f8a4a', font: '600 44px Georgia, "Times New Roman", serif', upper: true },
-  gb: { bg: '#f7f7f2', fg: '#111111', border: '#111111', font: '700 48px "Helvetica Neue", Helvetica, Arial, sans-serif', upper: true },
-  de: { bg: '#1e4ea1', fg: '#ffffff', border: '#ffffff', font: '600 46px "DIN Alternate", "Helvetica Neue", Arial, sans-serif', upper: false },
-  jp: { bg: '#1f5fa8', fg: '#ffffff', border: '#ffffff', font: '600 46px "Hiragino Sans", "Helvetica Neue", Arial, sans-serif', upper: false },
-  default: { bg: '#1f4f8f', fg: '#ffffff', border: '#ffffff', font: '600 46px "Helvetica Neue", Helvetica, Arial, sans-serif', upper: false },
-};
-
-export function signStyleKey(country: string, nyc: boolean) {
-  if (nyc) return 'nyc';
-  if (country === 'us' || country === 'ca') return 'us';
-  if (country === 'fr' || country === 'be') return 'fr';
-  if (country === 'gb' || country === 'ie') return 'gb';
-  if (country === 'de' || country === 'at' || country === 'nl') return 'de';
-  if (country === 'jp') return 'jp';
-  return 'default';
-}
+const GREEN = '#0d6b3c', WHITE = '#ffffff', FONT = '600 54px "Helvetica Neue", Helvetica, Arial, sans-serif';
 
 const ORD = /\b(\d+)(st|nd|rd|th)\b/gi;
-/** "West 42nd Street" → "W 42 St" (New York); "Avenue of the Americas" stays. */
-export function shortName(name: string, style: string) {
-  if (style !== 'nyc' && style !== 'us') return name;
-  let s = name
+/** "West 42nd Street" → "W 42 St"; "Avenue of the Americas" stays. */
+export function shortName(name: string) {
+  return name
     .replace(/\bWest\b/g, 'W').replace(/\bEast\b/g, 'E').replace(/\bNorth\b/g, 'N').replace(/\bSouth\b/g, 'S')
     .replace(/\bStreet\b/g, 'St').replace(/\bBoulevard\b/g, 'Blvd').replace(/\bPlace\b/g, 'Pl').replace(/\bDrive\b/g, 'Dr')
     .replace(/\bRoad\b/g, 'Rd').replace(/\bLane\b/g, 'Ln').replace(/\bParkway\b/g, 'Pkwy').replace(/\bTerrace\b/g, 'Ter')
-    .replace(/\bAvenue\b(?! of)/g, style === 'nyc' ? 'Av' : 'Ave');
-  if (style === 'nyc') s = s.replace(ORD, '$1');
-  return s;
+    .replace(/\bAvenue\b(?! of)/g, 'Av').replace(ORD, '$1');
 }
 
 const SLOT_W = 512, SLOT_H = 72;
@@ -52,7 +29,7 @@ export interface StreetSigns { group: THREE.Group; update(x: number, z: number):
  * Build the signs for one detailed chunk. Everything is chunk-local; the returned object goes into
  * the chunk's group (it's disposed with it). `signalPoles` is the chunk's [x, y, z, rot, sig, group] list.
  */
-export function buildSigns(edges: EdgeData[], size: number, styleKey: string, poleGeo: THREE.BufferGeometry, poleMat: THREE.Material, signalPoles: Float32Array, footprints: FootprintData[]): StreetSigns | null {
+export function buildSigns(edges: EdgeData[], size: number, poleGeo: THREE.BufferGeometry, poleMat: THREE.Material, signalPoles: Float32Array, footprints: FootprintData[]): StreetSigns | null {
   // Arms at each node: which named streets leave it, in which direction.
   const arms = new Map<string, Arm[]>();
   for (const e of edges) {
@@ -165,7 +142,7 @@ export function buildSigns(edges: EdgeData[], size: number, styleKey: string, po
       let built = 0;
       for (const c of cells.values()) {
         const d = Math.hypot(c.cx - x, c.cz - z);
-        if (d < CELL_NEAR && !c.mesh && built < 2) { c.mesh = bladeMesh(c.signs, styleKey); grp.add(c.mesh); built++; }
+        if (d < CELL_NEAR && !c.mesh && built < 2) { c.mesh = bladeMesh(c.signs); grp.add(c.mesh); built++; }
         else if (d > CELL_FAR) drop(c);
       }
     },
@@ -176,23 +153,21 @@ export function buildSigns(edges: EdgeData[], size: number, styleKey: string, po
 const CELL = 200, CELL_NEAR = 300, CELL_FAR = 420;
 
 /** The blades of one cell: a texture with each name once, and two blades per corner. */
-function bladeMesh(signs: Sign[], styleKey: string) {
-  const st = STYLES[styleKey] ?? STYLES.default;
+function bladeMesh(signs: Sign[]) {
   const names = [...new Set(signs.flatMap((s) => [s.a.name, s.b.name]))];
-  const label = (n: string) => { const t = shortName(n, styleKey); return st.upper ? t.toUpperCase() : t; };
   const H = Math.max(1, names.length) * SLOT_H;
   const c = document.createElement('canvas'); c.width = SLOT_W; c.height = H;
   const g = c.getContext('2d')!;
   const widths = new Map<string, number>();
   names.forEach((n, i) => {
-    const y = i * SLOT_H, t = label(n);
-    g.font = st.font;
+    const y = i * SLOT_H, t = shortName(n);
+    g.font = FONT;
     const w = g.measureText(t).width, k = Math.min(1, (SLOT_W - 40) / Math.max(1, w));
     const wf = Math.min(1, Math.max(0.42, (w * k + 44) / SLOT_W)), x0 = (SLOT_W * (1 - wf)) / 2;
     // The plate is only as long as its name: background and border drawn to that width.
-    g.fillStyle = st.bg; g.fillRect(x0, y, SLOT_W * wf, SLOT_H);
-    g.strokeStyle = st.border; g.lineWidth = 3.5; g.strokeRect(x0 + 5, y + 5, SLOT_W * wf - 10, SLOT_H - 10);
-    g.fillStyle = st.fg; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillStyle = GREEN; g.fillRect(x0, y, SLOT_W * wf, SLOT_H);
+    g.strokeStyle = WHITE; g.lineWidth = 3.5; g.strokeRect(x0 + 5, y + 5, SLOT_W * wf - 10, SLOT_H - 10);
+    g.fillStyle = WHITE; g.textAlign = 'center'; g.textBaseline = 'middle';
     g.save(); g.translate(SLOT_W / 2, y + SLOT_H / 2 + 2); g.scale(k, 1); g.fillText(t, 0, 0); g.restore();
     widths.set(n, wf);
   });

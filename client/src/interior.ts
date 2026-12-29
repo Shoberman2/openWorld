@@ -11,7 +11,7 @@ import { botAccent, makeBot, type Bot } from './city/bot.ts';
 import { Colliders, type PlayerWorld } from './player.ts';
 import { Lift } from './rooms/lift.ts';
 import { FloorViews, type CityViewPlacement } from './rooms/cityView.ts';
-import { planarUV, surfaceMaterial } from './rooms/surfaces.ts';
+import { planarUV, surfaceMaterial, surfacesReady } from './rooms/surfaces.ts';
 import { quality } from './engine.ts';
 import { esc } from './interact.ts';
 import {
@@ -117,8 +117,11 @@ const lerpAngle = (a: number, b: number, t: number) => a + Math.atan2(Math.sin(b
 
 // ---------- build ----------
 
+/** What is in it of wood, stone and cloth is painted on another thread: begun when the door opens, it is there when the first wall goes up. */
+export const interiorReady = () => surfacesReady('concrete', 'oak', 'terrazzo', 'plaster', 'felt', 'acoustic', 'fabric', 'carpet', 'walnut', 'carpetWarm', 'marble');
+
 export async function buildInterior(ctx: GameCtx, repo: Repo, view?: CityViewPlacement): Promise<Interior> {
-  const detail: RepoDetail = await api.repo(repo.name).catch(() => ({ repo, readme: '', workers: [], decisions: [], agents: [] }));
+  const [detail] = await Promise.all([api.repo(repo.name).catch((): RepoDetail => ({ repo, readme: '', workers: [], decisions: [], agents: [] })), interiorReady()]);
   track('building_entered', { repo: repo.name, tier: repo.tier });
   // It may have been hidden while GitHub answered.
   if (ctx.masked()) { detail.decisions = []; detail.agents = []; }
@@ -153,11 +156,7 @@ export async function buildInterior(ctx: GameCtx, repo: Repo, view?: CityViewPla
   const texs: THREE.Texture[] = [];
   const M = <T extends THREE.Material>(m: T) => { mats.push(m); return m; };
   const T = <X extends THREE.Texture>(t: X) => { texs.push(t); return t; };
-  const S = (name: Parameters<typeof surfaceMaterial>[0], opts: Parameters<typeof surfaceMaterial>[1] = {}) => {
-    const m = M(surfaceMaterial(name, { lite, ...opts }));
-    for (const k of ['map', 'normalMap', 'roughnessMap'] as const) { const t = (m as THREE.MeshStandardMaterial)[k]; if (t) T(t); }
-    return m;
-  };
+  const S = (name: Parameters<typeof surfaceMaterial>[0], opts: Parameters<typeof surfaceMaterial>[1] = {}) => M(surfaceMaterial(name, { lite, ...opts }));
 
   const brand = new THREE.Color(repo.brandColor || '#4fd1ff');
   const mat = {
@@ -831,8 +830,8 @@ export async function buildInterior(ctx: GameCtx, repo: Repo, view?: CityViewPla
     solid(kiosk.x - 0.35, kiosk.z - 0.25, kiosk.x + 0.35, kiosk.z + 0.25, 2);
     const { c, g } = canvas(400, 300);
     g.fillStyle = '#071a14'; g.fillRect(0, 0, 400, 300);
-    g.fillStyle = '#3ddc97'; g.font = '800 44px Inter, sans-serif'; g.fillText('Who is', 30, 110); g.fillText('working', 30, 160);
-    g.fillStyle = '#9aa6b8'; g.font = '500 24px Inter, sans-serif'; g.fillText(`Activity · press ${keymap.label('interact')}`, 30, 220);
+    g.fillStyle = '#3ddc97'; g.font = '600 44px Geist, sans-serif'; g.fillText('Who is', 30, 110); g.fillText('working', 30, 160);
+    g.fillStyle = '#9aa6b8'; g.font = '500 24px Geist, sans-serif'; g.fillText(`Press ${keymap.label('interact')} to see`, 30, 220);
     const geo = new THREE.PlaneGeometry(0.7, 0.52);
     geos.push(geo);
     const m = new THREE.Mesh(geo, M(new THREE.MeshBasicMaterial({ map: T(texFrom(c)), toneMapped: false })));
@@ -841,7 +840,7 @@ export async function buildInterior(ctx: GameCtx, repo: Repo, view?: CityViewPla
     root.add(m);
     b.box(mat.black, 0.76, 0.58, 0.05, [kiosk.x, 1.35, kiosk.z + 0.09]);
     addLabel('lbl-kiosk', new THREE.Vector3(kiosk.x, 1.95, kiosk.z), 'Who is working', { cls: 'agent', maxDist: 12 });
-    addInteract('kiosk', new THREE.Vector3(kiosk.x, 0, kiosk.z - 0.4), 2, repo.showcase ? 'Agent Lab' : 'See who is working', repo.showcase ? 'A public project' : `Every session in ${repo.name}, and the way back to it`, () =>
+    addInteract('kiosk', new THREE.Vector3(kiosk.x, 0, kiosk.z - 0.4), 2, repo.showcase ? 'Agent Lab' : 'See who is working', repo.showcase ? 'A public project' : `Everyone at work in ${repo.name}`, () =>
       // A showcase building is someone else's project: nobody of yours works in it, and this says why.
       repo.showcase ? openVisitingPanel(repo, 'The Agent Lab', 'kiosk') : ctx.openWork?.(repo.name));
   }
@@ -1024,7 +1023,7 @@ export async function buildInterior(ctx: GameCtx, repo: Repo, view?: CityViewPla
   function refreshResidentDesks() {
     const residents = ctx.residentOffice?.(repo.name) ?? [];
     // Everyone at work here goes up on the wall too, also when the desks are full.
-    const wall = residents.map((r) => ({ who: r.name, text: r.status, color: r.waiting ? '#ffcc33' : '#3ddc97' })), sign = JSON.stringify(wall);
+    const wall = residents.map((r) => ({ who: r.name, text: r.status, color: r.waiting ? '#ffcc33' : r.queued ? '#aab' : '#3ddc97' })), sign = JSON.stringify(wall);
     if (sign !== wallDrawn) {
       wallDrawn = sign;
       drawFeed(feedC, `Who is working on ${repo.name}`, wall, repo.showcase ? 'A public project: none of your sessions is in it.' : 'Nobody is at work here right now.');
@@ -1048,8 +1047,8 @@ export async function buildInterior(ctx: GameCtx, repo: Repo, view?: CityViewPla
       if (entry.waiting === resident.waiting && entry.status === resident.status) continue;
       entry.waiting = resident.waiting;
       entry.status = resident.status;
-      entry.npc.typing = !resident.waiting;
-      entry.npc.signal = resident.waiting ? 'wait' : 'work';
+      entry.npc.typing = !resident.waiting && !resident.queued;
+      entry.npc.signal = resident.waiting ? 'wait' : resident.queued ? 'off' : 'work';
       const { slot } = entry;
       const key = `resident-desk:${resident.id}`;
       const { status } = resident;

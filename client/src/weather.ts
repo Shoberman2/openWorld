@@ -121,7 +121,7 @@ export class WeatherState {
     return out.set(Math.sin(toward) * ms, -Math.cos(toward) * ms);
   }
 
-  summary(imperial = false, hour = 12) {
+  summary(hour = 12) {
     if (this.mode === 'live' && this.status === 'loading') return 'Updating weather…';
     if (this.mode === 'live' && this.status === 'offline') return 'Weather offline';
     const night = hour < 6 || hour > 20;
@@ -132,8 +132,8 @@ export class WeatherState {
       : k === 'cloudy' ? 'Overcast'
       : this.baseCover > 0.6 ? 'Mostly cloudy' : this.baseCover > 0.35 ? (night ? 'Partly cloudy' : 'Partly sunny') : night ? 'Clear' : 'Sunny';
     const from = DIRS[Math.round((((this.windDir % 360) + 360) % 360) / 45) % 8];
-    const temp = imperial ? `${Math.round(this.tempC * 9 / 5 + 32)} °F` : `${Math.round(this.tempC)} °C`;
-    const wind = imperial ? `${Math.round(this.windSpeed / 1.609)} mph` : `${Math.round(this.windSpeed)} km/h`;
+    const temp = `${Math.round(this.tempC * 9 / 5 + 32)} °F`;
+    const wind = `${Math.round(this.windSpeed / 1.609)} mph`;
     return `${this.mode === 'live' && this.status === 'stale' ? 'Last known · ' : ''}${word} · ${temp} · wind ${wind} from the ${from}`;
   }
 }

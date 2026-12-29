@@ -1,7 +1,7 @@
 {
   "name": "openworld-desktop",
   "productName": "OpenWorld",
-  "version": "1.0.18",
+  "version": "1.1.5",
   "private": true,
   "description": "OpenWorld as a desktop app: the city, your agents and the way back to their work in one window.",
   "author": "OpenWorld contributors",
@@ -9,10 +9,10 @@
   "homepage": "https://github.com/Shoberman2/openWorld",
   "main": "main.cjs",
   "scripts": {
-    "stage": "node build.mjs",
-    "start": "node build.mjs && electron .",
-    "dist:win": "node build.mjs && electron-builder --win nsis --x64 --publish never",
-    "dist": "node build.mjs && electron-builder --mac --publish never"
+    "stage": "node ../scripts/fetch-city.mjs && node build.mjs",
+    "start": "node ../scripts/fetch-city.mjs && node build.mjs && electron .",
+    "dist:win": "node ../scripts/fetch-city.mjs && node build.mjs && electron-builder --win nsis --x64 --publish never",
+    "dist": "node ../scripts/fetch-city.mjs && node build.mjs && electron-builder --mac --publish never"
   },
   "devDependencies": {
     "electron": "44.9.3",
@@ -28,6 +28,7 @@
     },
     "files": [
       "main.cjs",
+      "copies.cjs",
       "package.json"
     ],
     "extraResources": [
@@ -51,7 +52,8 @@
       "hardenedRuntime": false,
       "gatekeeperAssess": false,
       "extendInfo": {
-        "NSMicrophoneUsageDescription": "OpenWorld listens when you press Speak, so you can tell the city what to do. What you say is turned into words on this Mac and is not sent anywhere."
+        "NSMicrophoneUsageDescription": "OpenWorld listens when you press the microphone, so you can tell the city or its operator what to do. Your voice is turned into words on this Mac and does not leave it.",
+        "NSAppleEventsUsageDescription": "OpenWorld brings the window of an agent to the front when you ask for it, goes on with a closed session in a new window, and types what you tell the operator to say to an agent."
       },
       "target": [
         {

@@ -307,7 +307,7 @@ export class Lift {
 
   picker() {
     const cur = this.at ?? this.playerStop;
-    const p = openPanel({ title: 'Lift', subtitle: 'Choose a floor', avatar: '⇅', color: '#5b6470' });
+    const p = openPanel({ title: 'Lift', subtitle: 'Choose a floor' });
     const list = this.stops.map((s, i) => ({ s, i })).reverse();
     p.body.innerHTML = `<div class="lift-grid">${list.map(({ s, i }) =>
       `<button class="lift-btn${i === cur ? ' here' : ''}" data-stop="${i}"><b>${esc(s.label)}</b><span>${esc(s.title)}</span></button>`).join('')}</div>`;
@@ -425,13 +425,12 @@ function ensureStyle() {
   const s = document.createElement('style');
   s.textContent = `
     .lift-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; max-height: 52vh; overflow: auto; padding: 2px; }
-    .lift-btn { display: flex; align-items: center; gap: 10px; text-align: left; padding: 10px 12px; border-radius: 12px;
-      border: 1px solid rgba(255,255,255,.12); background: rgba(255,255,255,.05); color: inherit; cursor: pointer; font: inherit; }
-    .lift-btn b { display: grid; place-items: center; min-width: 34px; height: 34px; border-radius: 50%; border: 2px solid #b9bec4;
-      font-weight: 700; font-size: 14px; color: #e9ecef; }
-    .lift-btn span { font-size: 13px; opacity: .85; }
-    .lift-btn:hover b { border-color: #ffb45c; color: #ffb45c; box-shadow: 0 0 12px rgba(255,180,92,.45); }
-    .lift-btn.here { border-color: rgba(255,180,92,.5); }
-    .lift-btn.here b { border-color: #ffb45c; color: #ffb45c; }`;
+    .lift-btn { display: flex; align-items: center; gap: 12px; text-align: left; padding: 10px 12px; border-radius: 10px;
+      border: 1px solid var(--so-line); background: var(--so-card); color: inherit; cursor: pointer; font: inherit; transition: background .12s; }
+    .lift-btn b { display: grid; place-items: center; min-width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--so-line); background: var(--so-dim);
+      font-weight: 600; font-size: 14.5px; color: var(--so-ink); }
+    .lift-btn span { font-size: 14.5px; }
+    .lift-btn:hover { background: var(--so-hover); }
+    .lift-btn.here b { border-color: var(--so-btn); background: var(--so-btn); color: var(--so-btn-on); }`;
   document.head.appendChild(s);
 }

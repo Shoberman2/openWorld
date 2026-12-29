@@ -1,4 +1,4 @@
-import { appName, shownName } from '../../../shared/work.ts';
+import { appName, shownName, STANDING } from '../../../shared/work.ts';
 import { prefs } from '../prefs.ts';
 import { bubbleClass, speech, type Mood } from './taskBubble.ts';
 import * as THREE from 'three';
@@ -9,12 +9,10 @@ import type { Interactions, Labels } from '../interact.ts';
 import { esc } from '../interact.ts';
 import type { Site } from '../place.ts';
 import type { PlayerWorld } from '../player.ts';
-import type { Model } from '../vehicles/models.ts';
 import { botAccent, botFamily, makeBot, type Bot } from './bot.ts';
-import { podCarModel, POD_LENGTH, POD_SEAT, POD_WIDTH } from './podcar.ts';
+import { podCarModel, POD_LENGTH, POD_SEAT, POD_WIDTH, type PodCar } from './podcar.ts';
 import { commute, leadIn, leadOut, neighborhoodWalk, wayLength, type Leg } from './commute.ts';
-import { hashStr } from './layout.ts';
-import { driveLeft } from '../earth/build/chunk.ts';
+import { hashStr } from './hash.ts';
 
 export interface CityWork {
   id: string;
@@ -26,6 +24,8 @@ export interface CityWork {
   doing?: string | null;
   state: 'prompted' | 'running' | 'waiting' | 'idle';
   site: Site;
+  /** What its building is called, where that is not the name of the project. */
+  place?: string;
   /** The app it works in, by name. */
   app?: string;
   /** Active assignment is visible, including while the character is still commuting. */
@@ -34,8 +34,14 @@ export interface CityWork {
   parentId?: string;
   /** What its speech bubble is about, when the state alone does not say (null: it has nothing to say). */
   says?: Mood | null;
+  /** What it is on, where that is written for people: a piece of work or a question of Operations (taskBubble.ts). */
+  about?: string;
   /** The last turn ended in an error: they walk home with their head down. */
   failed?: boolean;
+  /** It was stopped before it was through: nothing to cheer about. */
+  cut?: boolean;
+  /** It has been at it for a while already: at the desk, and not on the way there. */
+  settled?: boolean;
 }
 
 export type Phase = 'Sleeping' | 'Getting a prompt' | 'Driving to work' | 'Walking to work'
@@ -69,7 +75,7 @@ interface Resident {
   rest: number;
   walks: number;
   meeting: Meeting | null;
-  car: Model | null;
+  car: PodCar | null;
   /** The car is out for this trip (parked where they'll get in, driving, or parked where they got out). */
   carOut: boolean;
   carPosition: THREE.Vector3;
@@ -115,6 +121,7 @@ export interface ResidentInfo {
   driving: boolean;
   meetup?: { kind: MeetupKind; name: string; handoff: boolean; project?: string };
   state: CityWork['state'];
+  says?: CityWork['says'];
   home: AgentApartment;
   site: Site;
   position: THREE.Vector3;
@@ -127,7 +134,7 @@ export interface ResidentInfo {
  * setting them down). `ride` is null while it stands at the curb or carries its fare (that drive is its fare's).
  */
 interface Cab {
-  car: Model; driver: Bot; ride: Ride | null; tick: number;
+  car: PodCar; driver: Bot; ride: Ride | null; tick: number;
   /** It is on its way to its fare. */
   coming: boolean;
   /** The way it carries its fare, and how long the road it drives on along afterwards is. */
@@ -167,7 +174,7 @@ export class CityResidents {
 
   get snapshot(): ResidentInfo[] {
     return Array.from(this.residents.values(), (r) => ({
-      id: r.work.id, name: r.work.name, provider: r.work.provider, model: r.work.model, title: r.work.title, state: r.work.state,
+      id: r.work.id, name: r.work.name, provider: r.work.provider, model: r.work.model, title: r.work.title, state: r.work.state, says: r.work.says,
       phase: r.phase, canWalk: r.phase === 'Sleeping' && r.work.state === 'idle' && this.earth.atHome && !this.motion.matches,
       indoors: r.phase === 'Meeting' && r.meeting?.venue.kind === 'office',
       driving: r.phase.startsWith('Driving') || r.phase.startsWith('Taking a taxi') || (r.phase === 'Heading to meet' && r.trip[r.leg]?.mode === 'drive'),
@@ -220,7 +227,9 @@ export class CityResidents {
     };
     this.group.add(bot.root);
     this.residents.set(work.id, resident);
-    if (work.state !== 'idle') this.plan(resident, 'work', true);
+    if (work.state === 'idle') return;
+    // Whoever has been at it for a while is at the desk. Only somebody who begins now sets out from home.
+    if (work.settled) { resident.destination = 'work'; this.finish(resident); } else this.plan(resident, 'work', true);
   }
 
   private updateWork(resident: Resident, work: CityWork) {
@@ -271,7 +280,7 @@ export class CityResidents {
     r.speed = 0;
     r.position.copy(from);
     r.destination = destination;
-    r.trip = commute(this.earth.roadNetwork(), from, target.approach.clone(), driveLeft(this.earth.country),
+    r.trip = commute(this.earth.roadNetwork(), from, target.approach.clone(),
       this.clearBetween(from, target.approach));
     r.trip.push({ mode: 'walk', points: [target.approach, arrival] });
     r.leg = 0;
@@ -279,8 +288,8 @@ export class CityResidents {
     r.timer = prompted ? 1.7 + (hashStr(r.work.id) % 7) / 4 : done ? 1 : .6;
     r.phase = prompted ? 'Getting a prompt' : destination === 'home' ? 'Heading home' : 'Walking to work';
     r.bot.reading = prompted;
-    r.bot.feeling = destination === 'home' ? (r.work.failed ? 'down' : done ? 'glad' : 'calm') : 'calm';
-    if (done && !r.work.failed) r.bot.cheer();
+    r.bot.feeling = destination === 'home' ? (r.work.failed ? 'down' : done && !r.work.cut ? 'glad' : 'calm') : 'calm';
+    if (done && !r.work.failed && !r.work.cut) r.bot.cheer();
     this.parkFor(r);
     this.drawTrail(r);
     if (this.motion.matches) this.finish(r);
@@ -308,7 +317,7 @@ export class CityResidents {
       const color = new THREE.Color(accent), hsl = { h: 0, s: 0, l: 0 };
       color.getHSL(hsl);
       color.setHSL(hsl.h, Math.min(1, hsl.s * 1.15), Math.max(hsl.l, .58));
-      material = new THREE.MeshBasicMaterial({ color, map: this.dashes, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide,
+      material = new THREE.MeshBasicMaterial({ color, map: this.dashes, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true,
         depthFunc: behind ? THREE.GreaterDepth : THREE.LessEqualDepth });
       mats.set(accent, material);
     }
@@ -382,7 +391,7 @@ export class CityResidents {
     r.carPosition.copy(a);
     r.carHeading = Math.atan2(b.x - a.x, b.z - a.z);
     if (!r.car) {
-      r.car = podCarModel(new THREE.Color(r.accent).offsetHSL(0, 0, ((hashStr(r.work.id) >>> 4) % 5 - 2) * .03).getHex(), !driveLeft(this.earth.country));
+      r.car = podCarModel(new THREE.Color(r.accent).offsetHSL(0, 0, ((hashStr(r.work.id) >>> 4) % 5 - 2) * .03).getHex());
       r.car.group.visible = false;
       this.group.add(r.car.group);
     }
@@ -407,6 +416,7 @@ export class CityResidents {
     r.rideTick = ride.tick;
     r.carPosition.copy(ride.pos);
     r.carHeading = ride.heading;
+    r.car?.show(ride);
   }
 
   /** The car is off the road (put away, or the trip is no longer this one). */
@@ -417,7 +427,7 @@ export class CityResidents {
 
   /** The driver's seat, or the one beside it. */
   private seat(passenger = false) {
-    return new THREE.Vector3((driveLeft(this.earth.country) ? -POD_SEAT.x : POD_SEAT.x) * (passenger ? -1 : 1), POD_SEAT.y, POD_SEAT.z);
+    return new THREE.Vector3(POD_SEAT.x * (passenger ? -1 : 1), POD_SEAT.y, POD_SEAT.z);
   }
 
   // ---- taxis: some agents keep no car and ride with a driver ----
@@ -430,7 +440,7 @@ export class CityResidents {
     if (r.car) { r.car.group.removeFromParent(); r.car.dispose(); r.car = null; }
     r.carOut = true;
     const [a, b] = drive.points;
-    const car = podCarModel(TAXI, !driveLeft(this.earth.country), true);
+    const car = podCarModel(TAXI, true);
     const driver = makeBot({ accent: CABBIE, seed: hashStr(r.work.id) + 11, name: 'Cab' });
     driver.seated = true;
     driver.root.position.copy(this.seat());
@@ -479,7 +489,8 @@ export class CityResidents {
     // Nobody is stepping the road (time away from a hidden tab is being caught up): it simply covers the ground.
     if (ride.tick === cab.tick) this.earth.traffic.coast(ride, dt);
     cab.tick = ride.tick;
-    cab.steer = THREE.MathUtils.damp(cab.steer, THREE.MathUtils.clamp(turnTo(cab.heading, ride.heading) / Math.max(dt, .001) * .9, -1, 1), 7, dt);
+    cab.steer = THREE.MathUtils.damp(cab.steer, THREE.MathUtils.clamp(ride.steer * 2, -1, 1), 12, dt);
+    cab.car.show(ride);
     cab.position.copy(ride.pos);
     cab.heading = ride.heading;
     cab.speed = ride.speed;
@@ -580,7 +591,7 @@ export class CityResidents {
       }
       cab.driver.update(dt);
       cab.car.group.position.copy(cab.position);
-      cab.car.group.rotation.set(0, cab.heading, 0);
+      cab.car.group.rotation.set(-cab.car.slope.pitch, cab.heading, cab.car.slope.bank, 'YXZ');
       cab.car.group.scale.setScalar(cab.size);
     }
   }
@@ -588,7 +599,8 @@ export class CityResidents {
   private placeCar(r: Resident, big = 1) {
     if (!r.car) return;
     r.car.group.position.copy(r.carPosition);
-    r.car.group.rotation.set(r.pitch, r.carHeading, r.roll, 'YXZ');
+    // It lies with the street it is on, and leans and noses down over that.
+    r.car.group.rotation.set(r.pitch - r.car.slope.pitch, r.carHeading, r.roll + r.car.slope.bank, 'YXZ');
     r.car.group.scale.setScalar(big);
   }
 
@@ -749,7 +761,7 @@ export class CityResidents {
         const to = venue.position.clone();
         if (kind !== 'office') to.x += index ? 1.1 : -1.1;
         if (horizontal(from, to) < 2) return [{ mode: 'walk' as const, points: [from, to] }];
-        return commute(this.earth.roadNetwork(), from, to, driveLeft(this.earth.country), this.clearBetween(from, to));
+        return commute(this.earth.roadNetwork(), from, to, this.clearBetween(from, to));
       });
       if (trips.some((trip) => !trip.length)) continue;
       const meeting: Meeting = { a, b, venue, time: 12, greeting: 0, speaker: 0 };
@@ -957,12 +969,13 @@ export class CityResidents {
     // Nobody is stepping the road (time away from a hidden tab is being caught up): it simply covers the ground.
     if (ride.tick === r.rideTick) this.earth.traffic.coast(ride, dt);
     r.rideTick = ride.tick;
-    const before = r.speed, turn = turnTo(r.heading, ride.heading);
+    const before = r.speed;
     r.speed = ride.speed;
     r.position.copy(ride.pos);
     r.heading = ride.heading;
     // The car: wheels roll and steer, the body leans out of a corner, lifts its nose pulling away and dips it braking.
-    r.steer = THREE.MathUtils.damp(r.steer, THREE.MathUtils.clamp(turn / Math.max(dt, .001) * .9, -1, 1), 7, dt);
+    r.steer = THREE.MathUtils.damp(r.steer, THREE.MathUtils.clamp(ride.steer * 2, -1, 1), 12, dt);
+    r.car?.show(ride);
     r.roll = THREE.MathUtils.damp(r.roll, r.steer * r.speed * .011, 5, dt);
     r.pitch = THREE.MathUtils.damp(r.pitch, THREE.MathUtils.clamp(-(r.speed - before) / Math.max(dt, .001) * .011, -.05, .07), 5, dt);
     r.carPosition.copy(r.position);
@@ -1024,15 +1037,20 @@ export class CityResidents {
     h.group.visible = true;
   }
 
+  /** Seen from above: whoever is pointed at or followed has a tag, and so has everybody else while the view is near enough (`voices`). From further up what is going on is on the cards of the buildings. */
+  named: ReadonlySet<string> = new Set();
+  voices = false;
+
   /**
    * `reach`: how far from `center` agents are drawn and named (the whole city, when the map is zoomed out).
    * `big`: how much larger than life they are drawn, so they can be followed from high above.
-   * `trails`: how strongly the way ahead of each one is drawn on the ground (0: not at all, on the street).
+   * `trails`: how strongly the way ahead of each one is drawn on the ground (0: not at all, on the street). `through`: and that also where
+   * a building is in front of it. From far up it goes on between the towers like that, and from near by it would lie on their walls.
    */
-  update(dt: number, center: THREE.Vector3, visible: boolean, overhead: boolean, reach = 350, big = 1, trails = 0) {
+  update(dt: number, center: THREE.Vector3, visible: boolean, overhead: boolean, reach = 350, big = 1, trails = 0, through = trails) {
     this.group.visible = visible;
-    for (const material of this.trailMats.values()) material.opacity = trails * .9;
-    for (const material of this.behindMats.values()) material.opacity = trails * .34;
+    for (const material of this.trailMats.values()) material.opacity = trails * .8;
+    for (const material of this.behindMats.values()) { material.opacity = through * .24; material.visible = through > .02; }
     if (trails > .02) this.dashes.offset.x -= dt * FLOW / DASH;
     this.visitors.length = 0;
     this.apartmentCount.clear();
@@ -1067,7 +1085,7 @@ export class CityResidents {
         // What is behind them is gone from the line.
         if (r.trail.visible) {
           r.trail.geometry.setDrawRange(((r.trailLegs[r.leg] ?? 0) + Math.max(0, r.point - 1)) * 6, Infinity);
-          this.widenTrail(r, .75 * Math.min(big, 4));
+          this.widenTrail(r, .5 * Math.min(big, 4));
         }
       }
       // A car left standing is life-size again whatever its owner does next (larger, it would stand in the way of passing cars).
@@ -1111,17 +1129,17 @@ export class CityResidents {
         bot.update(dt);
         if (!inCar) { this.visitors.push(r.position); out.push(r); }
         this.labelPosition.copy(r.position).y += (inCar ? 2.1 : 2) * (inCar ? r.carSize : big);
-        // From above, someone on the way to work or back is named even with a tower in the way: their tag is how you follow them.
-        const going = overhead && (r.destination === 'work' || r.destination === 'home' || r.phase === 'Getting a prompt');
-        const tint = `#${r.accent.toString(16).padStart(6, '0')}`;
+        const tint = `#${r.accent.toString(16).padStart(6, '0')}`, meant = overhead && this.named.has(id);
         const mood = !prefs.taskBubbles ? null : r.work.says !== undefined ? r.work.says : r.work.state === 'waiting' ? 'ask' : r.work.state === 'idle' ? null : 'work';
         const movement = r.phase === 'Meeting' && r.meeting ? r.meeting.venue.handoff ? 'Delegation meetup' : r.meeting.venue.name : r.phase;
-        // Out on the street too they say what they are working on, or where they are going while that is not known. At the desk the building's bubble has the step (main.ts).
-        const said = mood ? speech({ id: r.work.id, app: r.work.app ?? appName(r.work.provider), doing: r.work.doing, at: movement === 'Getting a prompt' ? 'Getting ready' : movement, mood, kind: botFamily(r.accent), color: tint }, r.work.site.repo.name)
-          : `<i class="bot-chip" data-agent="${esc(r.work.id)}" data-kind="${botFamily(r.accent)}" style="--bot:${tint}"></i><b>${esc(r.work.name)}</b><small>${esc(movement)}</small><i class="bot-pin" style="background:${tint}"></i>`;
-        // From above, whoever speaks is heard from anywhere on the map.
-        this.labels.set(key, this.labelPosition, said,
-          { cls: `agent resident-label${mood ? ` ${bubbleClass(mood)}` : ''}`, maxDist: overhead ? mood ? 1e6 : Math.max(380, reach * 2.2) : 36, rank: mood ? 10 : overhead ? (going ? 3 : 2) : 0, always: overhead && (going || !!mood) });
+        if (overhead && !meant && !this.voices) this.labels.remove(key);
+        else {
+          // Out on the street too they say what they are working on, or where they are going while that is not known. At the desk the card of the building has it (main.ts).
+          // (Seen from above, who needs you is on that card as well: here they only wear the word.)
+          const said = mood && !(overhead && mood === 'ask') ? speech({ app: r.work.app ?? appName(r.work.provider), doing: r.work.doing, about: r.work.about, at: movement === 'Getting a prompt' ? 'Getting ready' : movement, mood, kind: botFamily(r.accent) }, r.work.place ?? r.work.site.repo.name) : '';
+          this.labels.set(key, this.labelPosition, said || `<i class="bot-chip" data-kind="${botFamily(r.accent)}"></i><b>${esc(mood && r.work.place || r.work.name)}</b><small>${esc(mood === 'ask' ? STANDING.ask : movement)}</small>`,
+            { cls: said && mood ? bubbleClass(mood) : 'resident-label pin', tint, maxDist: overhead ? 1e6 : 36, rank: meant ? 9 : overhead ? 2 : 0, always: meant });
+        }
         if (!overhead && !inCar) this.interactions.add({
           id: key, position: r.position, radius: 3.8, label: 'See this work', sub: `${r.work.name} · ${r.phase}`, action: () => this.inspect(id),
         });
@@ -1164,11 +1182,12 @@ export class CityResidents {
       }
       const count = this.apartmentCount.get(home.id) ?? 0;
       if (overhead) {
-        if (count) this.labels.set(key, home.roof.clone().add(new THREE.Vector3(0, 5, 0)), `Apartments<small>${count} asleep</small>`, { cls: 'resident-home', maxDist: Math.max(655, reach * 2.2) });
+        // (Named once the view is over their street: from further up the names are those of the projects.)
+        if (count && this.voices) this.labels.set(key, home.roof.clone().add(new THREE.Vector3(0, 5, 0)), `Apartments<small>${count} asleep</small>`, { cls: 'near', maxDist: 320 });
         else this.labels.remove(key);
         this.interactions.remove(key);
       } else {
-        if (count) this.labels.set(key, home.door.clone().add(new THREE.Vector3(0, 3.4, 0)), `Agent Apartments<small>${count} asleep</small>`, { cls: 'resident-home', maxDist: 36 });
+        if (count) this.labels.set(key, home.door.clone().add(new THREE.Vector3(0, 3.4, 0)), `Agent Apartments<small>${count} asleep</small>`, { maxDist: 36 });
         this.interactions.add({ id: key, position: home.approach, radius: 3.2, label: 'Enter agent apartments',
           sub: count ? `${count} asleep` : 'Apartments', action: () => this.enterHome(home) });
       }

@@ -299,7 +299,7 @@ export class Plane extends Vehicle {
 }
 
 // ---------------------------------------------------------------------------------------------
-// The space shuttle: the way to cross a continent. Rocket thrust along the nose against drag that
+// The space shuttle: the fast way across the city. Rocket thrust along the nose against drag that
 // thins with altitude (about Mach 1 on the mains up high, ~1.4 with the boosters), wings that bend the
 // flight path toward where the nose points once you're fast, and a vertical launch from anywhere.
 // Launch numbers follow the real one: it stands on its tail, lights, and climbs off the ground at

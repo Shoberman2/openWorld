@@ -1,57 +1,47 @@
-/* The bar in the top left corner: the time in the city, the weather, and Settings. The same white as
-   Activity, dark when that is chosen. */
+/* The bar in the top left corner of the city: where in it you are, the time there, the weather, and Settings. In the look of Studio
+   Ops (design/studio.css). */
 .ow-now {
-  --n-bg: #ffffff;
-  --n-ink: #1a1a18;
-  --n-ink-2: #55524a;
-  --n-dim: color-mix(in srgb, var(--n-ink) 6.5%, transparent);
-  --n-edge: color-mix(in srgb, var(--n-ink) 11%, transparent);
-  --n-rim: rgba(255, 255, 255, .6);
-  --n-ok: #1f7a4d;
-  --n-shadow: 0 1px 2px rgba(20, 20, 15, .08), 0 14px 36px rgba(20, 20, 15, .22);
-  position: fixed; top: 16px; left: 16px; z-index: 9;
-  color: var(--n-ink); font: 400 16px/1.4 Inter, system-ui, sans-serif; letter-spacing: 0; -webkit-font-smoothing: antialiased;
-}
-.ow-now[data-theme="dark"] {
-  --n-bg: #17171a; --n-ink: #f2f2ef; --n-ink-2: #bcbab4; --n-rim: rgba(255, 255, 255, .1); --n-ok: #4cc38a;
-  --n-shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 14px 36px rgba(0, 0, 0, .5);
+  position: fixed; top: 16px; left: 16px; z-index: 7; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px;
+  color: var(--so-ink); font: 400 15px/1.4 var(--so-sans); letter-spacing: 0; -webkit-font-smoothing: antialiased;
 }
 .ow-now [hidden] { display: none !important; }
-.own-bar {
-  display: flex; align-items: stretch; height: 52px; padding: 0 6px; overflow: hidden; border-radius: 999px;
-  background: color-mix(in srgb, var(--n-bg) 78%, transparent); box-shadow: var(--n-shadow), inset 0 0 0 1px var(--n-rim);
-  -webkit-backdrop-filter: blur(26px) saturate(1.6); backdrop-filter: blur(26px) saturate(1.6);
+.own-rest { position: relative; }
+/* Back up to the map. The only dark one among the white ones, so nobody has to look for it. */
+.own-up {
+  display: flex; align-items: center; gap: 10px; height: 46px; padding: 0 12px 0 20px; border: 0; border-radius: 999px; background: var(--so-ink); color: var(--so-panel);
+  font: 600 16px/1 var(--so-sans); white-space: nowrap; cursor: pointer; box-shadow: var(--so-lift-3); transition: transform .12s;
 }
+.own-up:hover { transform: translateY(-1px); }
+.own-up:focus-visible { outline: 2px solid var(--so-ink); outline-offset: 3px; }
+.own-up kbd { padding: 5px 8px; border-radius: 999px; background: color-mix(in srgb, var(--so-panel) 18%, transparent); color: inherit; font: 500 13px/1 var(--so-sans); }
+@media (pointer: coarse) { .own-up { padding: 0 20px; } .own-up kbd { display: none; } }
+.own-bar { display: flex; align-items: center; gap: 2px; height: 44px; padding: 0 4px; overflow: hidden; border: 1px solid var(--so-line); border-radius: 999px; background: var(--so-panel); box-shadow: var(--so-lift-2); }
 .own-btn {
-  display: flex; align-items: center; margin: 6px 0; padding: 0 14px; border: 0; border-radius: 999px; background: none;
-  color: var(--n-ink-2); font: inherit; white-space: nowrap; cursor: pointer;
+  display: flex; align-items: center; height: 34px; padding: 0 13px; border: 0; border-radius: 999px; background: none;
+  color: var(--so-ink-2); font: inherit; font-size: 15px; font-weight: 500; white-space: nowrap; cursor: pointer; transition: background .12s;
 }
-.own-btn:hover, .own-btn[aria-expanded="true"] { background: var(--n-dim); color: var(--n-ink); }
-.own-btn:focus-visible, .own-row:focus-visible { outline: 2px solid var(--n-ink); outline-offset: -2px; }
-.own-time { color: var(--n-ink); font-weight: 600; font-variant-numeric: tabular-nums; }
-.own-city, .own-up { color: var(--n-ink); font-weight: 600; }
+.own-btn:hover, .own-btn[aria-expanded="true"] { background: var(--so-fill); color: var(--so-ink); }
+.own-btn:focus-visible, .own-row:focus-visible { outline: 2px solid var(--so-ink); outline-offset: -2px; }
+.own-time { font-variant-numeric: tabular-nums; }
+.own-city { color: var(--so-ink); }
 
-.own-menu {
-  position: absolute; top: 60px; left: 0; width: 264px; padding: 8px; border-radius: 18px;
-  background: color-mix(in srgb, var(--n-bg) 94%, transparent); box-shadow: var(--n-shadow), 0 0 0 1px var(--n-edge);
-  -webkit-backdrop-filter: blur(24px); backdrop-filter: blur(24px); animation: own-in .1s ease-out;
-}
-.own-title { margin: 4px 10px 6px; color: var(--n-ink-2); font-size: 13px; font-weight: 600; }
-.own-row + .own-title { margin-top: 14px; }
+.own-menu { position: absolute; top: 50px; left: 0; width: 256px; max-height: calc(100dvh - 120px); overflow-y: auto; box-sizing: border-box; padding: 6px; border: 1px solid var(--so-line); border-radius: var(--so-r-card); background: var(--so-panel); box-shadow: var(--so-lift-3); animation: own-in .1s ease-out; scrollbar-width: thin; }
+.own-title { margin: 6px 10px 4px; color: var(--so-ink-3); font-size: 13px; font-weight: 500; }
+.own-gap { height: 10px; }
 .own-row {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 44px; padding: 6px 10px;
-  border: 0; border-radius: 12px; background: none; color: var(--n-ink); font: inherit; text-align: left; cursor: pointer;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 36px; padding: 5px 10px;
+  border: 0; border-radius: var(--so-r-row); background: none; color: var(--so-ink); font: inherit; text-align: left; cursor: pointer;
 }
-.own-row:hover { background: var(--n-dim); }
-.own-row small { display: block; color: var(--n-ink-2); font-size: 13px; }
+.own-row:hover { background: var(--so-hover); }
+.own-row small { display: block; color: var(--so-ink-3); font-size: 13.5px; }
 /* The one that is on: a check at the end of its row. */
-.own-row i { flex: none; width: 7px; height: 12px; margin-right: 6px; border: solid var(--n-ok); border-width: 0 2px 2px 0; transform: rotate(45deg); opacity: 0; }
+.own-row i { flex: none; width: 5px; height: 10px; margin-right: 5px; border: solid currentColor; border-width: 0 1.8px 1.8px 0; transform: rotate(45deg); opacity: 0; }
 .own-row[aria-checked="true"] { font-weight: 600; }
 .own-row[aria-checked="true"] i { opacity: 1; }
 @keyframes own-in { from { opacity: 0; transform: translateY(-4px); } }
 
-/* Out of the way when something else has the screen, and in the older city (which has its own chips there). */
-body:not(.earth-mode) .ow-now, body.photo-mode .ow-now, body.settings-open .ow-now { display: none; }
+/* Out of the way when something else has the screen. */
+body.photo-mode .ow-now, body.settings-open .ow-now { display: none; }
 /* The location card, when it is turned on, sits under the bar. */
 body.earth-mode #hud.ow-earth-hud .ow-info { top: 80px; }
 body.earth-mode #hud.ow-earth-hud:has(.ow-info:not(.hidden)) #hud-agents { top: 236px; }
@@ -59,30 +49,36 @@ body.earth-mode #hud.ow-earth-hud:has(.ow-info:not(.hidden)) #hud-agents { top: 
 /* On the street the compass has the middle of the top edge: the bar keeps to its corner. */
 @media (max-width: 1560px) { body:not(.overlooking-city) .own-wx { display: none; } }
 @media (max-width: 1000px) { body:not(.overlooking-city) .own-time { display: none; } }
-@media (max-width: 900px) { body:not(.overlooking-city) .ow-now { top: 84px; } }
-@media (max-width: 700px) {
+@media (max-width: 1320px) { body:not(.overlooking-city) .ow-now { max-width: calc(50vw - 262px); } }
+/* (One under the other there, so the bar is below the caption of what you look at.) */
+@media (max-width: 900px) { body:not(.overlooking-city) .ow-now { top: 84px; max-width: none; flex-direction: column; } }
+@media (max-width: 860px) {
   .ow-now { top: 8px; left: 8px; }
-  /* The compass has the top of a phone out on the street. */
-  body:not(.overlooking-city) .ow-now { top: 68px; left: 8px; }
   /* Everything stays on the bar; what does not fit is a swipe away. */
-  .own-bar { height: 44px; max-width: calc(100vw - 16px); overflow-x: auto; scrollbar-width: none; }
+  .own-bar { height: 46px; max-width: calc(100vw - 16px); overflow-x: auto; scrollbar-width: none; }
   .own-bar::-webkit-scrollbar { display: none; }
-  .own-btn { margin: 4px 0; padding: 0 12px; }
+  .own-btn { height: 38px; }
+  .own-row { min-height: 44px; }
   .own-menu { top: 52px; width: min(264px, calc(100vw - 16px)); }
 }
-@media (prefers-reduced-motion: reduce) { .own-menu { animation: none; } }
+/* Side by side on a phone, the menu starts at the edge of the screen and not at the bar. */
+@media (min-width: 360px) and (max-width: 700px) { body:not(.overlooking-city) .own-rest { position: static; } }
+/* The caption is as wide as the window there: both stand under it. */
+@media (min-width: 701px) and (max-width: 780px) { body:not(.overlooking-city) .ow-now { top: 146px; } }
+@media (max-width: 700px) {
+  /* The compass has the top of a phone out on the street. */
+  body:not(.overlooking-city) .ow-now { top: 68px; left: 8px; flex-direction: row; }
+  /* The location card says what the caption says. */
+  body.earth-mode #hud.ow-earth-hud .ow-info { top: 122px; left: 8px; }
+  .ow-hud:has(.ow-info:not(.hidden)) .ow-look { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { .own-menu { animation: none; } .own-up { transition: none; } .own-up:hover { transform: none; } }
 
-/* The clock and forecast are available from the city name. */
-.own-set { padding: 0; width: 40px; flex: none; justify-content: center; color: var(--n-ink); }
-.own-city::after { content: ''; width: 6px; height: 6px; margin: -3px 0 0 10px; border: solid currentColor; border-width: 0 1.6px 1.6px 0; transform: rotate(45deg); }
+/* The clock and forecast are available from the name of the place. */
+.own-set { padding: 0; width: 34px; flex: none; justify-content: center; }
+.own-city::after { content: ''; width: 5px; height: 5px; margin: -3px 2px 0 9px; border: solid currentColor; border-width: 0 1.6px 1.6px 0; transform: rotate(45deg); }
 .own-city[aria-expanded=true]::after { transform: rotate(225deg); margin-top: 3px; }
 .ow-now:has(.own-city):not(.expanded) :is(.own-time, .own-wx) { display: none; }
 .ow-now.expanded .own-bar { max-width: calc(100vw - 32px); overflow-x: auto; scrollbar-width: none; }
 .ow-now.expanded .own-btn { flex: none; }
-@media (max-width: 700px) {
-  .ow-now.expanded .own-bar { max-width: calc(100vw - 16px); }
-  .own-set { width: 36px; }
-  .own-city { padding-inline: 8px; }
-}
-/* How many answers wait to be read, beside the way to them. */
-.own-city small { min-width: 22px; margin-left: 8px; padding: 0 6px; border-radius: 11px; background: var(--n-ink); color: var(--n-bg); font: 600 13px/22px Inter, system-ui, sans-serif; text-align: center; }
+@media (max-width: 700px) { .ow-now.expanded .own-bar { max-width: calc(100vw - 16px); } }

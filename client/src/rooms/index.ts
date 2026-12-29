@@ -1,4 +1,4 @@
-// Interiors for any building on Earth, generated from its real footprint: churches with pews,
+// Interiors for any building in the city, generated from its real footprint: churches with pews,
 // malls with shopfronts, apartments, offices, shops, storage rooms. Stairs between floors, a lift in
 // every building (up to the roof, too), and you can always jump out of a window.
 import * as THREE from 'three';
@@ -11,6 +11,7 @@ import { quality } from '../engine.ts';
 import { botAccent, makeBot, type Bot } from '../city/bot.ts';
 
 export interface RoomOccupant { id: string; name: string; seed: number; action: () => void; /** What they're working on, shown over their head. */ task?: string; /** The color of the model family they run on. */ accent?: number; /** At the desk with nothing to do until you write back. */ waiting?: boolean;
+  /** In line: at the desk, and not begun. */ queued?: boolean;
   /** Nothing asked of them and nothing new to read: they look up at whoever walks in. */ resting?: boolean;
   /** In a spoken conversation with you right now. */ talking?: boolean; listening?: boolean;
   /** What walking up to them offers, in place of "See this work". */ label?: string;
@@ -33,7 +34,6 @@ export interface BuildingInfo {
   poi?: Poi;
   doorWall: number; // index of the ring edge the player came through
   seed: number;
-  country?: string;
   /** Where it stands in the world, so its windows can look out at the real city. */
   view?: CityViewPlacement;
   /** For image-based light (a soft studio room before the city view is captured). */
@@ -52,6 +52,8 @@ export interface GenericInterior {
   world: PlayerWorld;
   spawn: THREE.Vector3;
   spawnFacing: number;
+  /** How far down you look as you come in, where that is not as usual. */
+  spawnPitch?: number;
   floor: number;
   floors: number;
   kind: Kind;
@@ -71,7 +73,7 @@ export interface GenericInterior {
   redraw?(): void;
 }
 
-export function guessKind(info: { height: number; area: number; country?: string; landuse?: string; name?: string }): Kind {
+export function guessKind(info: { height: number; area: number; landuse?: string; name?: string }): Kind {
   const { height: h, area: a } = info;
   const lu = info.landuse ?? '';
   const nm = (info.name ?? '').toLowerCase();
@@ -115,20 +117,36 @@ const PAL = {
 
 interface Rect { u0: number; u1: number; v0: number; v1: number }
 
-export function buildGenericInterior(info: BuildingInfo): GenericInterior {
+const FLOOR_SURF: Record<Kind, SurfaceName> = { house: 'oak', apartments: 'oak', office: 'carpet', tower: 'carpet', shop: 'tile', mall: 'terrazzo', church: 'stone', warehouse: 'epoxy' };
+type Shell = Pick<BuildingInfo, 'ring' | 'height' | 'kind' | 'name' | 'poi'>;
+/** What a building is, which store is in it, and what its floors and ceilings are made of. */
+function inside(info: Shell) {
   const area = Math.abs(signedArea(info.ring));
-  let kind: Kind = info.kind ?? guessKind({ height: info.height, area, country: info.country, name: info.name });
+  let kind: Kind = info.kind ?? guessKind({ height: info.height, area, name: info.name });
   // A low, wide building with a store in it (a bank, a supermarket) is that store, not a warehouse.
   if (kind === 'warehouse' && info.poi && storeType(info.poi)) kind = 'shop';
-  const S = SPECS[kind];
-  const H = kind === 'church' ? Math.max(7, Math.min(info.height * 0.85, 16)) : kind === 'warehouse' ? Math.max(5, Math.min(info.height, 9)) : S.H;
-  let floors = Math.max(1, Math.min(info.floors ?? Math.floor(info.height / H), S.maxFloors));
-  if (kind === 'house') floors = Math.max(1, Math.min(floors, info.height >= 5.5 ? 2 : 1));
   // A named store gets its own layout on the ground floor (and upstairs, in a store of its own).
   const store = kind === 'church' || kind === 'mall' || kind === 'warehouse' || kind === 'house' ? null
     : storeType(info.poi ?? (info.name ? { name: info.name, cls: '', sub: '' } : undefined)) ?? (kind === 'shop' ? 'shop' : null);
   const look = store ? STORE_LOOK[store] : null;
   const storeOn = (f: number) => !!look && (f === 0 || (look.upper && (kind === 'shop' || store === 'hotel')));
+  const floorOf = (f: number): { name: SurfaceName; tint?: number } => storeOn(f) && look && !(store === 'hotel' && f > 0) ? { name: look.floor, tint: look.floorTint }
+    : { name: store === 'hotel' && f > 0 ? 'carpetWarm' : f === 0 && (kind === 'office' || kind === 'tower') ? 'marble' : f === 0 && kind === 'apartments' ? 'terrazzo' : FLOOR_SURF[kind] };
+  const ceiling: SurfaceName = kind === 'office' || kind === 'tower' ? 'acoustic' : 'plaster';
+  return { area, kind, store, look, storeOn, floorOf, ceiling };
+}
+/** What has to be painted for the two floors that are there when you come in, and for the walls (see surfacesReady in surfaces.ts). */
+export function surfacesOf(info: Shell): SurfaceName[] {
+  const { floorOf, ceiling } = inside(info);
+  return [...new Set([floorOf(0).name, ceiling, 'plaster' as const, floorOf(1).name])];
+}
+
+export function buildGenericInterior(info: BuildingInfo): GenericInterior {
+  const { area, kind, store, look, storeOn, floorOf, ceiling } = inside(info);
+  const S = SPECS[kind];
+  const H = kind === 'church' ? Math.max(7, Math.min(info.height * 0.85, 16)) : kind === 'warehouse' ? Math.max(5, Math.min(info.height, 9)) : S.H;
+  let floors = Math.max(1, Math.min(info.floors ?? Math.floor(info.height / H), S.maxFloors));
+  if (kind === 'house') floors = Math.max(1, Math.min(floors, info.height >= 5.5 ? 2 : 1));
   // Lifts where real buildings have them: offices, towers, apartment blocks, malls and hotels, or any
   // building of four floors or more. Shops and houses use the stairs. Only towers, offices and
   // apartment blocks have a roof terrace to ride up to.
@@ -262,17 +280,14 @@ export function buildGenericInterior(info: BuildingInfo): GenericInterior {
   const glassMat = new THREE.MeshPhysicalMaterial({ color: 0xd4e6ee, roughness: 0.03, transparent: true, opacity: 0.12, depthWrite: false, side: THREE.DoubleSide, envMapIntensity: 1.4 });
   const leafMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, side: THREE.DoubleSide });
   // Ceilings face down only: when the camera rises above one you look into the room (a cutaway).
-  const FLOOR_SURF: Record<Kind, SurfaceName> = { house: 'oak', apartments: 'oak', office: 'carpet', tower: 'carpet', shop: 'tile', mall: 'terrazzo', church: 'stone', warehouse: 'epoxy' };
   const floorMats = new Map<string, THREE.Material>();
   const floorMat = (f: number): THREE.Material => {
-    const own = storeOn(f) && look && !(store === 'hotel' && f > 0);
-    const name: SurfaceName = own ? look.floor : store === 'hotel' && f > 0 ? 'carpetWarm' : f === 0 && (kind === 'office' || kind === 'tower') ? 'marble' : f === 0 && kind === 'apartments' ? 'terrazzo' : FLOOR_SURF[kind];
-    const key = own ? `${name}:${look.floorTint}` : name;
+    const { name, tint } = floorOf(f), key = tint == null ? name : `${name}:${tint}`;
     let m = floorMats.get(key);
-    if (!m) { m = surf(name, own ? { tint: look.floorTint } : {}); floorMats.set(key, m); }
+    if (!m) { m = surf(name, tint == null ? {} : { tint }); floorMats.set(key, m); }
     return m;
   };
-  const ceilMat = kind === 'office' || kind === 'tower' ? surf('acoustic') : surf('plaster', { tint: 0xf4f2ee, ceiling: true });
+  const ceilMat = surf(ceiling, ceiling === 'plaster' ? { tint: 0xf4f2ee, ceiling: true } : {});
   const views = new FloorViews(scene, info.view, (f) => new THREE.Vector3(0, f * H + 1.7, 0), roomEnv ? null : 0.3);
   const viewTex = backdropTexture();
   // One-sided, facing in: from outside (the camera can poke out of the door) it's invisible.
@@ -280,7 +295,7 @@ export function buildGenericInterior(info: BuildingInfo): GenericInterior {
 
   const colliders = new Colliders(8);
   const floorsLoaded = new Map<number, RoomFloor>();
-  const people = new Map<string, { npc: Bot; inter: RoomInteraction; waiting: () => boolean }>();
+  const people = new Map<string, { npc: Bot; inter: RoomInteraction; now: () => RoomOccupant | undefined }>();
   let roomClock = 0;
   let occupantsSignature = '';
   let occupantTick = 0;
@@ -320,7 +335,7 @@ export function buildGenericInterior(info: BuildingInfo): GenericInterior {
       // The prompt offers the work and says who is on it.
       const state = occupants.kind === 'sleeping' ? 'Sleeping' : occupants.kind === 'meeting' ? 'Project meetup' : '';
       const about = person.label ? state || person.task || 'At work' : [person.name, state].filter(Boolean).join(' · ');
-      people.set(person.id, { npc, waiting: () => !!occupants.list().find((o) => o.id === person.id)?.waiting, inter: {
+      people.set(person.id, { npc, now: () => occupants.list().find((o) => o.id === person.id), inter: {
         id: `room-agent:${person.id}`, position: slot.position, radius: 3.2, weight: 0.55,
         label: person.label ?? 'See this work', sub: about || 'At work', action: person.action,
       } });
@@ -1098,9 +1113,9 @@ export function buildGenericInterior(info: BuildingInfo): GenericInterior {
           occupantTick = .5;
           syncOccupants();
           if (info.occupants.kind === 'working') for (const person of people.values()) {
-            const waiting = person.waiting();
-            person.npc.typing = !waiting;
-            person.npc.signal = waiting ? 'wait' : 'work';
+            const { waiting, queued } = person.now() ?? {};
+            person.npc.typing = !waiting && !queued;
+            person.npc.signal = waiting ? 'wait' : queued ? 'off' : 'work';
           }
         }
       }
@@ -1113,7 +1128,7 @@ export function buildGenericInterior(info: BuildingInfo): GenericInterior {
       floorsLoaded.clear();
       colliders.clear();
       solidMat.dispose(); glowMat.dispose(); viewMat.dispose(); glossMat.dispose(); metalMat.dispose(); glassMat.dispose(); leafMat.dispose();
-      for (const m of surfs) { const sm = m as THREE.MeshStandardMaterial; sm.map?.dispose(); sm.normalMap?.dispose(); sm.roughnessMap?.dispose(); m.dispose(); }
+      for (const m of surfs) m.dispose();
       views.dispose();
       roomEnv?.dispose();
       lift?.dispose();

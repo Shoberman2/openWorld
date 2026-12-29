@@ -1,95 +1,88 @@
-/* Streaming-world HUD and map screen (in the style of an early-Apple-Maps open world). */
-.ow-hud { position: absolute; inset: 0; pointer-events: none; font-family: Inter, -apple-system, system-ui, sans-serif; color: #fff; }
+/* What lies over the street: the compass, where you are, the small map and the way back to your buildings. White cards with
+   near-black words, as everything of the look of Operations (design/studio.css); dark when that was chosen. */
+.ow-hud { position: absolute; inset: 0; pointer-events: none; font: 400 14px/1.45 var(--so-sans); color: var(--so-ink); -webkit-font-smoothing: antialiased; }
 .ow-hud.hidden, .ow-hud .hidden { display: none !important; }
 
-/* The old chips and round minimap make way for the new HUD. */
-#hud.ow-earth-hud #hud-location, #hud.ow-earth-hud #hud-time, #hud.ow-earth-hud #minimap { display: none; }
 #hud.ow-earth-hud #hud-agents { left: 12px; top: 168px; }
-#hud.ow-earth-hud #toasts { top: 16px; bottom: auto; right: 16px; }
+#hud.ow-earth-hud ~ #toasts { top: 16px; bottom: auto; right: 16px; }
 
-/* ---- compass ---- */
-.ow-cwrap { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); height: 64px; }
+/* ---- compass: a strip that turns with you, and the heading under it */
+.ow-cwrap { position: absolute; left: 50%; top: 16px; transform: translateX(-50%); height: 52px; border: 1px solid var(--so-line); border-radius: 10px; background: var(--so-panel); box-shadow: var(--so-lift-2); }
 .ow-compass { position: absolute; left: 0; right: 0; top: 0; height: 30px; overflow: hidden;
-  border-radius: 10px; background: linear-gradient(90deg, rgba(20,22,28,0), rgba(20,22,28,.55) 18%, rgba(20,22,28,.55) 82%, rgba(20,22,28,0));
   -webkit-mask-image: linear-gradient(90deg, transparent, #000 14%, #000 86%, transparent); mask-image: linear-gradient(90deg, transparent, #000 14%, #000 86%, transparent); }
 .ow-cstrip { position: absolute; left: 0; top: 0; height: 100%; width: 1px; will-change: transform; }
-.ow-cdir { position: absolute; top: 7px; transform: translateX(-50%); font-size: 12px; font-weight: 700; letter-spacing: .02em; text-shadow: 0 1px 2px rgba(0,0,0,.5); }
-.ow-cdir.n { color: #ff6a3d; }
-.ow-tick { position: absolute; top: 12px; width: 1px; height: 6px; background: rgba(255,255,255,.45); }
-.ow-tick.mid { top: 10px; height: 10px; background: rgba(255,255,255,.7); }
-.ow-cnotch { position: absolute; left: 50%; top: 0; transform: translateX(-50%); width: 0; height: 0; border-left: 6px solid transparent; border-right: 6px solid transparent; border-top: 7px solid #fff; }
-.ow-cdeg { position: absolute; left: 50%; top: 33px; transform: translateX(-50%); font-size: 11px; font-weight: 600; color: rgba(255,255,255,.92); text-shadow: 0 1px 3px rgba(0,0,0,.6); }
-.ow-cpin { position: absolute; top: 3px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; }
-.ow-cpin b { width: 16px; height: 16px; border-radius: 50%; background: #ff5a1f; border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.4); }
-.ow-cdist { position: absolute; top: 49px; transform: translateX(-50%); padding: 1px 7px; border-radius: 999px; background: #ff5a1f; color: #fff; font-size: 10.5px; font-weight: 700; white-space: nowrap; box-shadow: 0 1px 4px rgba(0,0,0,.3); }
+.ow-cdir { position: absolute; top: 9px; transform: translateX(-50%); font-size: 13.5px; line-height: 18px; font-weight: 500; color: var(--so-ink-2); }
+.ow-cdir.n { color: var(--so-ink); font-weight: 700; }
+.ow-tick { position: absolute; top: 15px; width: 1px; height: 6px; background: var(--so-track); }
+.ow-tick.mid { top: 13px; height: 10px; background: color-mix(in srgb, var(--so-ink-3) 60%, transparent); }
+.ow-cnotch { position: absolute; left: 50%; top: 0; transform: translateX(-50%); width: 0; height: 0; border-left: 5px solid transparent; border-right: 5px solid transparent; border-top: 6px solid var(--so-ink); }
+.ow-cdeg { position: absolute; left: 50%; top: 29px; transform: translateX(-50%); font-size: 13px; line-height: 18px; color: var(--so-ink-3); font-variant-numeric: tabular-nums; }
+.ow-cpin { position: absolute; top: 7px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; }
+.ow-cpin b { width: 14px; height: 14px; border-radius: 50%; background: var(--so-btn); border: 2px solid var(--so-panel); box-shadow: 0 0 0 1px var(--so-line); }
+.ow-cdist { position: absolute; top: 57px; transform: translateX(-50%); padding: 2px 8px; border-radius: var(--so-r-row); background: var(--so-btn); color: var(--so-btn-on); font-size: 13px; font-weight: 500; white-space: nowrap; font-variant-numeric: tabular-nums; box-shadow: var(--so-lift-2); }
 .ow-cpin.edge b { opacity: .7; }
 
-/* ---- info panel ---- */
-.ow-info { position: absolute; left: 12px; top: 12px; min-width: 250px; max-width: 320px; padding: 9px 12px; border-radius: 10px;
-  background: rgba(28,30,36,.62); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); font-size: 11.5px; line-height: 1.55; font-weight: 500; color: rgba(255,255,255,.88); font-variant-numeric: tabular-nums; }
-.ow-i-coord { font-weight: 600; color: #fff; }
-.ow-i-sep { height: 1px; margin: 4px 0; background: rgba(255,255,255,.14); }
-.ow-i-place { font-weight: 700; color: #fff; font-size: 12.5px; }
-.ow-i-time { color: rgba(255,255,255,.7); }
+/* ---- where you are, when that was turned on */
+.ow-info { position: absolute; left: 16px; top: 16px; min-width: 250px; max-width: 320px; padding: 12px 16px; border: 1px solid var(--so-line); border-radius: var(--so-r-card);
+  background: var(--so-panel); box-shadow: var(--so-lift-2); font-size: 13.5px; line-height: 1.55; color: var(--so-ink-2); font-variant-numeric: tabular-nums; }
+.ow-i-sep { height: 1px; margin: 8px 0; background: var(--so-line-2); }
+.ow-i-place { font-weight: 500; color: var(--so-ink); font-size: 14px; }
+.ow-i-time { color: var(--so-ink-3); }
 
-/* ---- navigation card (above the minimap) ---- */
-.ow-nav { position: absolute; right: 16px; bottom: 250px; width: 176px; padding: 9px 12px; border-radius: 10px; display: flex; gap: 10px; align-items: center;
-  background: rgba(28,30,36,.78); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
-.ow-nav-arrow { font-size: 22px; font-weight: 700; width: 22px; text-align: center; transition: transform .15s linear; }
+/* ---- the way to a place you picked (above the minimap) */
+.ow-nav { position: absolute; left: max(16px, env(safe-area-inset-left)); bottom: 260px; width: 180px; padding: 10px 14px; border: 1px solid var(--so-line); border-radius: var(--so-r-card); display: flex; gap: 12px; align-items: center;
+  background: var(--so-panel); box-shadow: var(--so-lift-2); }
+.ow-nav-arrow { font-size: 22px; font-weight: 600; width: 22px; text-align: center; transition: transform .15s linear; }
 .ow-nav-text { display: flex; flex-direction: column; min-width: 0; }
-.ow-nav-text b { font-size: 15px; font-weight: 700; }
-.ow-nav-text span { font-size: 12px; color: rgba(255,255,255,.85); }
-.ow-nav-text small { display: flex; align-items: center; gap: 5px; margin-top: 3px; font-size: 11px; color: rgba(255,255,255,.75); white-space: nowrap; overflow: hidden; }
-.ow-nav-text small i { flex: none; width: 7px; height: 7px; border-radius: 50%; background: #ff5a1f; }
-.ow-nav-text small em { font-style: normal; overflow: hidden; text-overflow: ellipsis; }
+.ow-nav-text b { font-size: 16px; font-weight: 600; letter-spacing: -.01em; font-variant-numeric: tabular-nums; }
+.ow-nav-text span { font-size: 13.5px; color: var(--so-ink-2); }
+.ow-nav-text small { margin-top: 2px; font-size: 13.5px; color: var(--so-ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ow-nav-text small i { display: none; }
+.ow-nav-text small em { font-style: normal; }
 
 /* ---- minimap ---- */
-.ow-minimap { position: fixed; right: max(8px, env(safe-area-inset-right)); bottom: max(8px, env(safe-area-inset-bottom)); width: 176px; height: 176px; border-radius: 10px; background: #f3efe8;
-  border: 2px solid rgba(255,255,255,.9); box-shadow: 0 6px 22px rgba(0,0,0,.35); pointer-events: none; }
+.ow-minimap { position: fixed; left: max(16px, env(safe-area-inset-left)); bottom: max(16px, env(safe-area-inset-bottom)); width: 180px; height: 180px; border-radius: var(--so-r-card); background: #f3efe8;
+  border: 1px solid var(--so-line); box-shadow: var(--so-lift-2); pointer-events: none; }
+body.overlooking-city .ow-minimap { left: 16px; bottom: calc(24px + env(safe-area-inset-bottom, 0px)); width: 148px; height: 148px; }
 
-@media (max-width: 700px) {
-  .ow-minimap { width: 120px; height: 120px; }
-  .ow-nav { bottom: 190px; width: 120px; }
-  .ow-info .ow-i-wx { display: none; }
-  .ow-cwrap { width: 260px !important; }
-}
-
-/* The map screen (M) is styled in worldmap.css. */
+/* The map screen (M) is styled in cityMap.css. */
 
 /* ---- Teleport button (above the minimap) ---- */
-.ow-tp-btn { position: absolute; right: 16px; bottom: 200px; width: 176px; display: flex; align-items: center; gap: 9px; padding: 8px 10px; border-radius: 10px; border: 0;
-  background: rgba(28,30,36,.82); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); color: #fff; font: 700 14px Inter, -apple-system, system-ui, sans-serif;
-  cursor: pointer; pointer-events: auto; box-shadow: 0 6px 22px rgba(0,0,0,.3); }
-.ow-tp-btn:hover { background: #ff5a1f; }
-.ow-tp-btn svg { flex: none; width: 20px; height: 20px; }
+.ow-tp-btn { position: absolute; left: max(16px, env(safe-area-inset-left)); bottom: 208px; width: 180px; height: 44px; display: flex; align-items: center; gap: 10px; padding: 0 12px 0 16px; border-radius: 999px; border: 1px solid var(--so-line);
+  background: var(--so-panel); color: var(--so-ink); font: 600 15px var(--so-sans); cursor: pointer; pointer-events: auto; box-shadow: var(--so-lift-2); transition: background .12s; }
+.ow-tp-btn:hover { background: var(--so-hover); }
+.ow-tp-btn:focus-visible { outline: 2px solid var(--so-ink); outline-offset: 2px; }
+.ow-tp-btn svg { flex: none; width: 18px; height: 18px; color: var(--so-ink-2); }
 .ow-tp-btn span { flex: 1; text-align: left; }
-.ow-tp-btn kbd { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 5px; background: #ffcc33; color: #2b2622; font: 800 11px Inter, sans-serif; }
+.ow-tp-btn kbd { display: inline-grid; place-items: center; min-width: 22px; height: 22px; padding: 0 5px; border-radius: var(--so-r-row); border: 1px solid var(--so-line); background: var(--so-dim); color: var(--so-ink-2); font: 500 13px var(--so-sans); }
 .ow-tp-btn.indoors { bottom: 16px; }
-.ow-nav { bottom: 252px; }
 @media (max-width: 700px) {
-  .ow-tp-btn { bottom: 144px; width: 120px; padding: 7px 8px; font-size: 13px; gap: 6px; }
+  .ow-minimap { width: 120px; height: 120px; left: 8px; bottom: max(8px, env(safe-area-inset-bottom)); }
+  .ow-tp-btn { left: 8px; bottom: 136px; width: 120px; height: 44px; padding: 0 10px; gap: 8px; }
   .ow-tp-btn kbd { display: none; }
-  .ow-nav { bottom: 190px; }
+  .ow-nav { left: 8px; bottom: 188px; width: 150px; padding: 8px 12px; gap: 8px; }
+  .ow-info .ow-i-wx { display: none; }
+  .ow-cwrap { width: 260px !important; top: 8px; }
 }
 
-/* Phone button sits left of the minimap in the streaming world. */
+/* Phone button sits left of the minimap. */
 body.earth-mode #phone-btn { right: 206px; bottom: 16px; width: 52px; height: 52px; }
 @media (max-width: 700px) { body.earth-mode #phone-btn { right: 148px; } }
 
 /* ---- photo mode ---- */
-.ow-photo { position: fixed; left: 16px; top: 16px; z-index: 40; width: 300px; padding: 12px 12px 10px; border-radius: 14px; background: rgba(30,34,42,.72);
-  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); color: #f3f4f6; font: 500 12.5px Inter, sans-serif; transition: opacity .2s; }
+.ow-photo { position: fixed; left: 16px; top: 16px; z-index: 40; width: 300px; padding: 14px 10px 12px; border: 1px solid var(--so-line); border-radius: var(--so-r-card); background: var(--so-panel);
+  box-shadow: var(--so-lift-3); color: var(--so-ink); font: 400 14px/1.45 var(--so-sans); transition: opacity .2s; }
 .ow-photo.hidden { display: none; }
 .ow-photo.faded { opacity: 0; pointer-events: none; }
-.ow-photo-title { font-weight: 700; font-size: 13px; margin-bottom: 8px; }
-.ow-photo-row { display: flex; justify-content: space-between; padding: 6px 9px; border-radius: 8px; }
-.ow-photo-row.on { background: #e8642c; color: #fff; }
-.ow-photo-row b { font-weight: 600; }
-.ow-photo-keys { margin-top: 8px; font-size: 10.5px; line-height: 1.7; color: rgba(255,255,255,.75); }
-.ow-photo-keys kbd { display: inline-block; min-width: 14px; padding: 0 4px; margin-right: 2px; border-radius: 4px; background: rgba(255,255,255,.85); color: #222; font: 600 9.5px Inter, sans-serif; text-align: center; }
-.ow-photo-gallery { margin-top: 8px; }
-.ow-photo-gallery small { color: rgba(255,255,255,.7); }
-.ow-photo-gallery div { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; margin-top: 5px; }
+.ow-photo-title { font-weight: 600; font-size: 16px; letter-spacing: -.012em; margin: 0 6px 8px; }
+.ow-photo-row { display: flex; justify-content: space-between; padding: 6px 8px; border-radius: var(--so-r-row); color: var(--so-ink-2); }
+.ow-photo-row.on { background: var(--so-nav-on); color: var(--so-ink); }
+.ow-photo-row b { font-weight: 500; }
+.ow-photo-keys { margin: 10px 6px 0; font-size: 13px; line-height: 1.8; color: var(--so-ink-3); }
+.ow-photo-keys kbd { display: inline-block; min-width: 18px; padding: 0 5px; margin-right: 2px; border-radius: 5px; border: 1px solid var(--so-line); background: var(--so-dim); color: var(--so-ink-2); font: 500 12.5px/18px var(--so-sans); text-align: center; }
+.ow-photo-gallery { margin: 10px 6px 0; }
+.ow-photo-gallery small { color: var(--so-ink-3); font-size: 13px; }
+.ow-photo-gallery div { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 6px; }
 .ow-photo-gallery img { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; border-radius: 6px; display: block; }
 .ow-photo-grid { position: fixed; inset: 0; z-index: 39; pointer-events: none;
   background-image: linear-gradient(to right, transparent calc(33.33% - 1px), rgba(255,255,255,.45) 33.33%, transparent calc(33.33% + 1px), transparent calc(66.66% - 1px), rgba(255,255,255,.45) 66.66%, transparent calc(66.66% + 1px)),
@@ -101,10 +94,13 @@ body.earth-mode #phone-btn { right: 206px; bottom: 16px; width: 52px; height: 52
 body.photo-mode #hud, body.photo-mode #labels, body.photo-mode #phone-btn, body.photo-mode #prompt { visibility: hidden; }
 
 /* What you're looking at: a quiet caption under the compass. */
-.ow-look { position: absolute; left: 50%; top: 74px; transform: translate(-50%, -4px); max-width: min(560px, 80vw); padding: 6px 13px; border-radius: 9px;
-  background: rgba(28,30,36,.5); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); color: #fff; text-align: center;
-  display: flex; flex-direction: column; gap: 1px; opacity: 0; transition: opacity .35s ease, transform .35s ease; pointer-events: none; }
+.ow-look { position: absolute; left: 50%; top: 80px; transform: translate(-50%, -4px); max-width: min(560px, 80vw); padding: 7px 14px; border: 1px solid var(--so-line); border-radius: 10px;
+  background: var(--so-panel); box-shadow: var(--so-lift-2); text-align: center;
+  display: flex; flex-direction: column; opacity: 0; transition: opacity .35s ease, transform .35s ease; pointer-events: none; }
 .ow-look.on { opacity: 1; transform: translate(-50%, 0); }
-.ow-look b { font-size: 14px; font-weight: 650; letter-spacing: .01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ow-look span { font-size: 11.5px; color: rgba(255,255,255,.78); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The way to a place you picked has its distance there. */
+.ow-hud:has(.ow-cdist:not(.hidden)) .ow-look { top: 104px; }
+.ow-look b { font-size: 15px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ow-look span { font-size: 13.5px; color: var(--so-ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ow-look span:empty { display: none; }
+@media (max-width: 700px) { .ow-look { top: 124px; } .ow-hud:has(.ow-cdist:not(.hidden)) .ow-look { top: 124px; } }

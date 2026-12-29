@@ -4,7 +4,7 @@
   /* place-items: normal undoes .screen's centering, which Chrome now applies to block children too. */
   display: block; place-items: normal; padding: 0; overflow-x: hidden; overflow-y: auto; scroll-behavior: smooth;
   background: var(--lp-bg); color: var(--lp-ink-2);
-  font: 400 17px/1.6 Inter, system-ui, sans-serif; letter-spacing: 0; -webkit-font-smoothing: antialiased;
+  font: 400 17px/1.6 var(--so-sans); letter-spacing: 0; -webkit-font-smoothing: antialiased;
 }
 #title.landing, .ow-download, #loading {
   --lp-bg: #ffffff; --lp-dim: #f4f4f2; --lp-edge: #eceef1;
@@ -31,7 +31,7 @@
 
 /* ---- buttons: words only, one shape */
 .lp-pill { display: inline-flex; align-items: center; justify-content: center; min-height: 48px; padding: 14px 26px; border: 0; border-radius: 999px;
-  font: 600 16px/1 Inter, system-ui, sans-serif; white-space: nowrap; cursor: pointer; transition: transform .15s ease, background .15s ease, color .15s ease; }
+  font: 600 16px/1 var(--so-sans); white-space: nowrap; cursor: pointer; transition: transform .15s ease, background .15s ease, color .15s ease; }
 .lp-pill:hover:not(:disabled) { transform: translateY(-1px); }
 .lp-pill:disabled { opacity: .55; cursor: not-allowed; }
 .lp-solid { background: var(--lp-ink); color: var(--lp-on); }
@@ -46,20 +46,13 @@
 .lp-links { display: flex; align-items: center; gap: 28px; }
 .lp-links a { font-size: 16px; font-weight: 500; opacity: .92; text-shadow: 0 1px 14px rgba(0, 0, 0, .35); }
 .lp-links a:hover { opacity: 1; }
-.lp-gh { display: inline-flex; align-items: center; gap: 8px; font-size: 15px; white-space: nowrap; text-shadow: 0 1px 14px rgba(0, 0, 0, .35); }
-.lp-gh img { width: 24px; height: 24px; border-radius: 50%; }
-.lp-gh b { font-weight: 600; }
-.lp-gh .dot { width: 8px; height: 8px; border-radius: 50%; background: #4cc38a; }
-.lp-gh .dot.bad { background: #f2555a; }
 .lp-nav .lp-solid { background: #fff; color: #1a1a18; }
 .lp-menu { display: none; color: #fff; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .4); }
 .lp-nav.solid, .lp-nav.open { background: var(--lp-bar); color: var(--lp-ink-2); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); }
 .lp-nav.solid .lp-brand, .lp-nav.open .lp-brand { color: var(--lp-ink); }
-.lp-nav.solid .lp-brand, .lp-nav.solid .lp-links a, .lp-nav.solid .lp-gh, .lp-nav.open .lp-brand, .lp-nav.open .lp-links a, .lp-nav.open .lp-gh { text-shadow: none; }
+.lp-nav.solid .lp-brand, .lp-nav.solid .lp-links a, .lp-nav.open .lp-brand, .lp-nav.open .lp-links a { text-shadow: none; }
 .lp-nav.solid .lp-solid, .lp-nav.open .lp-solid { background: var(--lp-ink); color: var(--lp-on); }
 .lp-nav.solid .lp-menu, .lp-nav.open .lp-menu { color: var(--lp-ink); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--lp-ink) 26%, transparent); }
-.lp-nav.solid .lp-gh .dot, .lp-nav.open .lp-gh .dot { background: var(--lp-ok); }
-.lp-nav.solid .lp-gh .dot.bad, .lp-nav.open .lp-gh .dot.bad { background: var(--lp-bad); }
 
 /* ---- hero: the whole city behind one statement */
 .lp-hero { position: relative; isolation: isolate; overflow: hidden; min-height: max(640px, 100svh); display: grid; place-items: center; text-align: center;
@@ -67,7 +60,7 @@
 .lp-hero-img, .lp-hero-img img { position: absolute; inset: 0; width: 100%; height: 100%; }
 .lp-hero-img { z-index: -2; }
 .lp-hero-img img { object-fit: cover; object-position: 50% 42%; }
-/* One even shade, so white words read over any frame (yours replaces the city once you have played). */
+/* One even shade, so white words read over it. */
 .lp-hero::before { content: ''; position: absolute; inset: 0; z-index: -1; background: rgba(10, 16, 28, .42); }
 .lp-hero-copy { width: 100%; max-width: 900px; }
 #title.landing .lp-hero h1 { color: #fff; text-shadow: 0 2px 40px rgba(0, 0, 0, .3); }
@@ -77,35 +70,15 @@
 .lp-hero .lp-ghost { color: #fff; background: rgba(255, 255, 255, .12); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .38); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
 .lp-hero .lp-ghost:hover:not(:disabled) { background: #fff; color: #1a1a18; }
 #title.landing .lp-hero :focus-visible, #title.landing .lp-band :focus-visible, #title.landing .lp-nav:not(.solid):not(.open) :focus-visible { outline-color: #fff; }
-.lp-fine { margin-top: 18px; font-size: 16px; color: rgba(255, 255, 255, .92); text-shadow: 0 1px 14px rgba(0, 0, 0, .5); }
-.lp-fine:empty { display: none; }
 
-/* ---- your setup: GitHub and the first agent, only while there is something to say */
+/* ---- a line under the first picture, only while there is something to say */
 .lp-status { max-width: 680px; margin: 0 auto; padding: clamp(48px, 6vw, 72px) var(--lp-gut) 0; display: grid; gap: 18px; justify-items: center; text-align: center; }
 .lp-status:not(:has(> :not(.hidden):not(:empty))) { display: none; }
 .lp-repos { font-size: 17px; }
 .lp-repos:empty { display: none; }
 .lp-repos b { color: var(--lp-ink); font-weight: 600; }
 .lp-repos a { color: var(--lp-ink); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
-.lp-repos code, .lp-setup code { font-family: var(--mono); font-size: .9em; padding: 2px 6px; border-radius: 6px; background: var(--lp-dim); color: var(--lp-ink); }
-.lp-ghlogin { display: grid; gap: 12px; justify-items: center; }
-.lp-code { font-family: var(--mono); letter-spacing: .08em; }
-/* The button fills the end of its field. */
-.lp-token { display: flex; width: 100%; max-width: 480px; border-radius: 999px; background: var(--lp-dim); overflow: hidden; }
-#title.landing .lp-token input { flex: 1; min-width: 0; min-height: 52px; padding: 0 22px; border: 0; border-radius: 0; background: transparent; color: var(--lp-ink); font: 400 16px Inter, system-ui, sans-serif; outline-offset: -2px; }
-.lp-token input::placeholder { color: var(--lp-ink-3); }
-.lp-token button { flex: none; padding: 0 24px; border: 0; border-radius: 999px; background: var(--lp-ink); color: var(--lp-on); font: 600 16px Inter, system-ui, sans-serif; }
-.lp-setup { width: 100%; max-width: 520px; padding: 22px 24px; border-radius: 20px; background: var(--lp-dim); text-align: left; }
-.lp-setup > b { font-size: 17px; font-weight: 600; color: var(--lp-ink); }
-.lp-setup ul { list-style: none; margin: 14px 0 0; padding: 0; display: grid; gap: 14px; }
-.lp-setup li { display: flex; align-items: center; gap: 14px; }
-.lp-setup li > span:nth-child(2) { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.lp-setup li b { font-size: 16px; font-weight: 600; color: var(--lp-ink); }
-.lp-setup li small { font-size: 16px; line-height: 1.45; color: var(--lp-ink-3); }
-.lp-tick { flex: none; width: 22px; height: 22px; border-radius: 50%; box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--lp-ink) 30%, transparent); }
-.lp-setup li.done .lp-tick { box-shadow: none; background: var(--lp-ok) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23ffffff' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12l5 5 9-10'/%3E%3C/svg%3E") center / 14px no-repeat; }
-.lp-setup li.done b { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--lp-ink) 40%, transparent); color: var(--lp-ink-3); }
-.lp-setup li.done button { display: none; }
+.lp-repos code { font-family: var(--mono); font-size: .9em; padding: 2px 6px; border-radius: 6px; background: var(--lp-dim); color: var(--lp-ink); }
 
 /* ---- statements: a few words, then the app doing it */
 .lp-section { padding: clamp(96px, 12vw, 160px) var(--lp-gut) 0; scroll-margin-top: 20px; }
@@ -115,21 +88,19 @@
 .lp-frame { max-width: var(--lp-max); margin: clamp(40px, 5vw, 64px) auto 0; border-radius: 28px; overflow: hidden; background: var(--lp-dim); box-shadow: var(--lp-shadow), 0 0 0 1px var(--lp-edge); }
 .lp-frame img { display: block; width: 100%; height: auto; }
 
-/* ---- the four cities */
-.lp-cities { max-width: var(--lp-max); margin: clamp(40px, 5vw, 64px) auto 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 20px; }
-.lp-city { position: relative; display: flex; flex-direction: column; align-items: stretch; padding: 0; overflow: hidden; border: 0; border-radius: 24px;
+/* ---- six places in New York */
+.lp-spots { max-width: var(--lp-max); margin: clamp(40px, 5vw, 64px) auto 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
+.lp-spot { position: relative; display: flex; flex-direction: column; align-items: stretch; padding: 0; overflow: hidden; border: 0; border-radius: 24px;
   background: var(--lp-dim); color: var(--lp-ink); text-align: left; font: inherit; cursor: pointer; transition: transform .2s ease, box-shadow .2s ease; }
-/* The picture is the city's own map, drawn small and shown with hard pixels like the world itself. */
-.lp-city canvas { display: block; width: 100%; aspect-ratio: 1 / 0.62; background: #a6d3f2; image-rendering: pixelated; }
-.lp-city canvas.ready { animation: lp-in .5s ease; }
+/* The picture is the map of that part of the city, drawn small and shown with hard pixels like the world itself. */
+.lp-spot canvas { display: block; width: 100%; aspect-ratio: 1 / 0.62; background: #a6d3f2; image-rendering: pixelated; }
+.lp-spot canvas.ready { animation: lp-in .5s ease; }
 @keyframes lp-in { from { opacity: .3; } }
-.lp-city-meta { display: block; flex: 1; padding: 20px 22px 0; }
-.lp-city-meta b { display: block; font-size: 22px; line-height: 1.15; letter-spacing: -0.025em; font-weight: 600; }
-.lp-city-meta span { display: block; margin-top: 8px; font-size: 16px; line-height: 1.5; color: var(--lp-ink-2); }
-.lp-city-go { padding: 18px 22px 22px; font-size: 16px; font-weight: 600; color: var(--lp-ink); }
-.lp-city:hover, .lp-city:focus-visible { transform: translateY(-2px); box-shadow: var(--lp-shadow); }
-/* The city you were last in. */
-.lp-city.on { outline: 2px solid var(--lp-ink); }
+.lp-spot-meta { display: block; flex: 1; padding: 20px 22px 0; }
+.lp-spot-meta b { display: block; font-size: 22px; line-height: 1.15; letter-spacing: -0.025em; font-weight: 600; }
+.lp-spot-meta span { display: block; margin-top: 8px; font-size: 16px; line-height: 1.5; color: var(--lp-ink-2); }
+.lp-spot-go { padding: 18px 22px 22px; font-size: 16px; font-weight: 600; color: var(--lp-ink); }
+.lp-spot:hover, .lp-spot:focus-visible { transform: translateY(-2px); box-shadow: var(--lp-shadow); }
 
 /* ---- questions: one per row, closed to start */
 .lp-faq { max-width: 760px; margin: clamp(40px, 5vw, 64px) auto 0; display: grid; gap: 10px; }
@@ -140,7 +111,7 @@
 .lp-faq details[open] summary::after { content: '\2212'; }
 .lp-faq details p { max-width: 62ch; padding: 0 24px 22px; }
 
-/* ---- the one dark band: the boardroom, and the way in again */
+/* ---- the one dark band: the city on a snowy night, and the way in again */
 .lp-band { position: relative; isolation: isolate; overflow: hidden; margin-top: clamp(96px, 12vw, 160px); padding: clamp(96px, 12vw, 160px) var(--lp-gut); background: #111113; text-align: center; }
 .lp-band > img { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; object-fit: cover; opacity: .5; }
 #title.landing .lp-band h2 { color: #fff; }
@@ -159,16 +130,13 @@
 /* ---- smaller screens */
 @media (max-width: 1100px) {
   .lp-links { gap: 20px; }
-  .lp-cities { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .lp-spots { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 860px) {
   .lp-nav { gap: 8px; padding-left: 16px; padding-right: 16px; }
   .lp-brand { font-size: 16px; }
-  .lp-gh { display: none; }
   .lp-menu { display: inline-flex; }
   .lp-nav .lp-sm { padding: 9px 13px; font-size: 14px; }
-  /* "Continue where you left off" does not fit beside the name and the menu: the hero has it one line down. */
-  .landing.resume #lp-nav-go { display: none; }
   .lp-links { display: none; }
   .lp-nav.open .lp-links { display: flex; position: fixed; inset: calc(68px + env(safe-area-inset-top, 0px)) 0 0; flex-direction: column; align-items: stretch; gap: 0;
     padding: 12px 20px 32px; overflow-y: auto; background: var(--lp-bg); }
@@ -178,34 +146,32 @@
   .lp-hero { padding-bottom: 72px; }
   .lp-hero-img img { object-position: 50% 30%; }
   .lp-cta { flex-direction: column; align-items: stretch; }
-  .lp-cities { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .lp-spots { grid-template-columns: minmax(0, 1fr); gap: 16px; }
   .lp-frame { border-radius: 18px; }
   .lp-cols { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .lp-setup li { flex-wrap: wrap; }
-  .lp-setup li button { margin-left: 36px; }
 }
 @media (prefers-reduced-motion: reduce) {
   #title.landing { scroll-behavior: auto; }
-  .lp-pill, .lp-city, .lp-nav { transition: none; }
-  .lp-city canvas.ready { animation: none; }
+  .lp-pill, .lp-spot, .lp-nav { transition: none; }
+  .lp-spot canvas.ready { animation: none; }
 }
 
 /* A panel opened from this page sits over it, not behind it. */
 body:not(.settings-open) #title.landing:not(.hidden) ~ #panel-root { z-index: 30; }
-/* Sent straight on to a city (the switcher inside a city): nothing of this page shows on the way. */
+/* Sent straight on to a city (the menu of places inside of it): nothing of this page shows on the way. */
 #title.landing.jumping { visibility: hidden; }
 
 /* Public download chooser, also available over the city. */
 dialog.ow-download {
   box-sizing: border-box; width: min(460px, calc(100vw - 32px)); max-height: calc(100dvh - 32px);
   padding: clamp(22px, 5vw, 36px); margin: auto; overflow: auto; overscroll-behavior: contain;
-  font: 400 16px/1.5 Inter, system-ui, sans-serif; text-align: left;
+  font: 400 16px/1.5 var(--so-sans); text-align: left;
   color: var(--lp-ink-2); background: var(--lp-bg); border-radius: 24px; border: 0; box-shadow: var(--lp-shadow);
 }
 .ow-download::backdrop { background: rgba(12, 16, 22, .58); }
 .ow-download form { display: flex; justify-content: end; margin: -12px -8px 4px 0; }
 .ow-download button { padding: 0 8px; font: inherit; background: none; color: var(--lp-ink); cursor: pointer; min-height: 44px; border: 0; }
-.ow-download h2 { margin: 0; text-transform: none; font: 600 clamp(26px, 7vw, 34px)/1.12 Inter, system-ui, sans-serif; letter-spacing: -.04em; color: var(--lp-ink); }
+.ow-download h2 { margin: 0; text-transform: none; font: 600 clamp(26px, 7vw, 34px)/1.12 var(--so-sans); letter-spacing: -.04em; color: var(--lp-ink); }
 .ow-download p { margin: 8px 0 0; text-wrap: pretty; }
 .ow-download p + p { margin-top: 22px; }
 .ow-download a { display: inline-flex; align-items: center; min-height: 44px; color: var(--lp-ink); text-underline-offset: 3px; }
@@ -218,7 +184,7 @@ dialog.ow-download {
 
 /* ---- between this page and the city: what is being done, a check on what is finished, and a way to try again */
 #loading { position: fixed; inset: 0; z-index: 20; box-sizing: border-box; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; border: 0; outline: 0; place-items: center; overflow-y: auto; padding: 32px var(--lp-gut);
-  background: var(--lp-bg); color: var(--lp-ink-2); font: 400 17px/1.5 Inter, system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+  background: var(--lp-bg); color: var(--lp-ink-2); font: 400 17px/1.5 var(--so-sans); -webkit-font-smoothing: antialiased; }
 #loading[open] { display: grid; }
 #loading::backdrop { background: none; }
 /* The steps grow downward in room kept for them, so nothing moves while they do. */
@@ -234,6 +200,7 @@ dialog.ow-download {
   -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m3.5 9.5 3.7 3.7 7.3-8'/%3E%3C/svg%3E") center / contain no-repeat;
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m3.5 9.5 3.7 3.7 7.3-8'/%3E%3C/svg%3E") center / contain no-repeat; }
 @keyframes ld-turn { to { transform: rotate(360deg); } }
+.ld-credits { position: fixed; left: 0; right: 0; bottom: calc(20px + env(safe-area-inset-bottom, 0px)); margin: 0; text-align: center; font-size: 13px; color: var(--lp-ink-3); }
 #loading .lp-cta { justify-content: flex-start; margin-top: 22px; }
 /* While it runs the steps say it all: the line of text is for screen readers, until it has something of its own to say. */
 #loading-text { margin: 22px 0 0; text-wrap: pretty; }
@@ -248,4 +215,4 @@ dialog.ow-download {
 .lp-notice { position: fixed; left: 50%; bottom: 24px; z-index: 6; transform: translateX(-50%); display: flex; align-items: center; gap: 18px; width: max-content; max-width: calc(100vw - 32px);
   padding: 12px 12px 12px 22px; border-radius: 28px; background: var(--lp-bg); color: var(--lp-ink); box-shadow: 0 1px 2px rgba(20, 20, 15, .1), 0 12px 32px rgba(20, 20, 15, .28), inset 0 0 0 1px var(--lp-edge); }
 .lp-notice .lp-pill { flex: none; }
-#title[aria-busy="true"] .lp-links a, #title[aria-busy="true"] #lp-setup-open { cursor: progress; }
+#title[aria-busy="true"] .lp-links a { cursor: progress; }

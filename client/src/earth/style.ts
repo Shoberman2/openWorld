@@ -3,11 +3,11 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { quality, shared } from '../engine.ts';
-import { styleGlsl } from './build/facades.ts';
+import { STYLES, STYLE_DOTS, styleTable } from './build/facades.ts';
 import { reflectOut } from '../post/reflect.ts';
 import { workLight } from '../city/worklight.ts';
+import { NEUTRAL_SHADE } from './shade.ts';
 // ---- Europe & Middle East
-import { euProps } from './cities/eu-props.ts';
 
 const NOISE = /* glsl */ `
   float eh21(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
@@ -19,21 +19,6 @@ let buildingMat: THREE.MeshStandardMaterial | null = null;
 
 /** Facade detail switches: uRooms = rooms behind the windows (off under ?q=low; VR may turn it off). */
 export const facadeQuality = { uRooms: { value: quality.low ? 0 : 1 } };
-
-/**
- * Shade takes some of the sky's color (lavender at dusk, soft blue by day), as in the game this
- * world is styled after, but not all of it.
- */
-const NEUTRAL_SHADE = /* glsl */ `
-  {
-    vec3 ind = reflectedLight.indirectDiffuse;
-    float il = dot(ind, vec3(0.2126, 0.7152, 0.0722));
-    reflectedLight.indirectDiffuse = mix(vec3(il), ind, 0.4);
-    // Rough surfaces (asphalt, render) shouldn't mirror the sky's hue either.
-    vec3 isp = reflectedLight.indirectSpecular;
-    float sl = dot(isp, vec3(0.2126, 0.7152, 0.0722));
-    reflectedLight.indirectSpecular = mix(isp, vec3(sl), smoothstep(0.3, 0.8, roughnessFactor) * 0.7);
-  }`;
 
 /**
  * Night on the ground: the city's light (shop windows, screens, lamps, the sky's glow) falling on
@@ -192,44 +177,8 @@ const ROOMS = /* glsl */ `
 `;
 
 /**
- * Sign lettering: stroke letters (A E F H I L N O T U …) built from a few bars, so a sign band reads
- * as a word from across the street. Each letter is picked by hash from a small alphabet.
- */
-const LETTERS = /* glsl */ `
-  float owSeg(vec2 q, float id, float sw, float sh, float a) {
-    // id: 0 left, 1 right, 2 middle, 3 top, 4 center bar, 5 bottom, 6 diagonal, 7 other diagonal.
-    float d = id < 0.5 ? q.x - sw : id < 1.5 ? (1.0 - sw) - q.x : id < 2.5 ? abs(q.x - 0.5) - sw * 0.5
-            : id < 3.5 ? (1.0 - sh) - q.y : id < 4.5 ? abs(q.y - 0.5) - sh * 0.5 : id < 5.5 ? q.y - sh
-            : id < 6.5 ? abs((1.0 - q.y) - q.x) * 0.7 - sw * 0.5 : abs(q.y - q.x) * 0.7 - sw * 0.5;
-    return 1.0 - smoothstep(-a, a, d);
-  }
-  float owLetters(vec2 p, float h, float seed, float px) {
-    float lh = h * 0.62, lw = lh * 0.66, cw = lw * 1.32;
-    float y = (p.y - (h - lh) * 0.5) / lh;
-    if (y < 0.0 || y > 1.0 || p.x < 0.0) return 0.0;
-    float ci = floor(p.x / cw);
-    vec2 q = vec2((p.x - ci * cw) / lw, y);
-    if (q.x > 1.0) return 0.0;
-    float word = step(0.16, eh21(vec2(ci * 1.7, seed * 13.0)));
-    float a = px / lw * 0.9 + 0.01;
-    float sw = 0.2, sh = 0.15;
-    // Masks over the segments (bit k = segment k): A E F H I L N O T U C D X Y.
-    float pick = floor(eh21(vec2(ci * 3.1 + seed * 5.0, seed * 17.0)) * 14.0);
-    float m = pick < 0.5 ? 27.0 : pick < 1.5 ? 57.0 : pick < 2.5 ? 25.0 : pick < 3.5 ? 19.0 : pick < 4.5 ? 44.0
-            : pick < 5.5 ? 33.0 : pick < 6.5 ? 67.0 : pick < 7.5 ? 43.0 : pick < 8.5 ? 12.0 : pick < 9.5 ? 35.0
-            : pick < 10.5 ? 41.0 : pick < 11.5 ? 43.0 : pick < 12.5 ? 192.0 : 57.0;
-    float on = 0.0;
-    for (int k = 0; k < 8; k++) {
-      if (mod(floor(m / exp2(float(k))), 2.0) > 0.5) on = max(on, owSeg(q, float(k), sw, sh, a));
-    }
-    // Far away: the average coverage, not shimmering strokes.
-    return mix(on, 0.4, smoothstep(0.05, 0.12, px / lw)) * word;
-  }
-`;
-
-/**
  * Street level by kind (from the map's points of interest): shops, a restaurant, a bodega, a bank,
- * a boutique, a lobby. Glass with mullions, a colored sign band with lettering, a dark frieze. Writes
+ * a boutique, a lobby. Glass with mullions, a colored band for the sign (shops.ts hangs it), a dark frieze. Writes
  * the color into c where zone > 0, returns the lit-glass mask and the point on the pane (for rooms).
  */
 const SHOPFRONT = /* glsl */ `
@@ -261,7 +210,7 @@ const SHOPFRONT = /* glsl */ `
       return glass;
     }
     if (k > 4.5 && k < 5.5) {
-      // Bank: stone, tall round-headed windows, the name cut into a band.
+      // Bank: stone, tall round-headed windows.
       vec3 o = stoneC;
       float rust = 1.0 - smoothstep(0.02, 0.02 + px, abs(fract(v / 0.6) - 0.5) - 0.46);
       o *= 0.9 + 0.1 * rust;
@@ -269,8 +218,6 @@ const SHOPFRONT = /* glsl */ `
       float top = groundH - 1.3, rr = 0.75;
       float win = step(abs(bay), rr) * step(0.6, v) * (v < top - rr ? 1.0 : 1.0 - step(rr, length(vec2(bay, v - (top - rr)))));
       o = mix(o, vec3(0.03, 0.035, 0.04), win);
-      float name = owLetters(vec2(u - W * 0.3, v - (groundH - 1.05)), 0.5, seed + 3.0, px) * step(abs(u - W * 0.5), W * 0.2);
-      o = mix(o, o * 0.45, name);
       spu = vec2((bay + rr) / (2.0 * rr), (v - 0.6) / (top - 0.6));
       sDepth = 5.0; sKind = 5.0;
       c = o;
@@ -297,12 +244,6 @@ const SHOPFRONT = /* glsl */ `
     o = mix(o, frameC, glassZone * (1.0 - shop));                   // mullions and transom
     o = mix(o, vec3(0.03, 0.035, 0.045), shop);                     // glass (the room behind is added as light)
     o = mix(o, signC, signBand);
-    // The shop's name: letters across the middle of the band.
-    float lx = gu - (7.5 * 0.5 - 2.6 + 0.6 * sk);
-    if (signBand > 0.5) {
-      float letters = owLetters(vec2(lx, v - bandBot), bandTop - bandBot, seed * 3.0 + grp, px) * step(lx, 5.2 - 1.2 * sk);
-      o = mix(o, letterC, letters);
-    }
     o = mix(o, vec3(0.06, 0.075, 0.09), frieze);
     // Bodegas: posters in the windows, a roll-down gate housing over the glass.
     if (k > 3.5 && k < 4.5) {
@@ -331,6 +272,20 @@ const BUMP = /* glsl */ `
 `;
 
 /**
+ * How much of a pixel (p cells wide) is covered by bars w cells wide, one centered on every whole number of x.
+ * Exact, so from afar thin lines fade into their average: sampled one point at a time they would draw waves
+ * over a whole tower.
+ */
+const BARS = /* glsl */ `
+  float owBars(float x, float w, float p) {
+    p = max(p, 0.0004);
+    vec2 e = vec2(x - p * 0.5, x + p * 0.5) + w * 0.5;
+    vec2 i = floor(e) * w + min(fract(e), w);
+    return clamp((i.y - i.x) / p, 0.0, 1.0);
+  }
+`;
+
+/**
  * Procedural facades from per-vertex facade coordinates (aFac = along-wall meters, height above the
  * building's ground, wall length (0 flat roof, -1 pitched roof, -2 gable end), building height) and a
  * per-building seed (aSeed, see facades.ts encodeSeed: style, glass, street-level kind). Each style
@@ -339,10 +294,13 @@ const BUMP = /* glsl */ `
  */
 export function buildingMaterial() {
   if (buildingMat) return buildingMat;
+  const table = new THREE.DataTexture(styleTable(), STYLE_DOTS, STYLES.length, THREE.RGBAFormat, THREE.FloatType);
+  table.needsUpdate = true;
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.86, metalness: 0 });
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uNight = shared.uNight;
     sh.uniforms.uRooms = facadeQuality.uRooms;
+    sh.uniforms.uStyles = { value: table };
     sh.uniforms.uWorkMap = workLight.uMap;
     sh.uniforms.uWorkLevel = workLight.uLevel;
     sh.uniforms.uWorkBox = workLight.uBox;
@@ -350,22 +308,32 @@ export function buildingMaterial() {
     sh.uniforms.uWorkGlow = workLight.uGlow;
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', `#include <common>
-        attribute vec4 aFac; attribute float aSeed; varying vec4 vFac; flat varying float vSeed; varying float vWy; varying vec3 vWp; varying vec3 vWn;`)
+        attribute vec4 aFac; attribute float aSeed; attribute vec4 aDim; varying vec4 vFac; flat varying float vSeed; flat varying vec4 vDim; varying float vWy; varying vec3 vWp; varying vec3 vWn;`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
-        vFac = aFac; vSeed = aSeed; vWp = (modelMatrix * vec4(position, 1.0)).xyz; vWy = vWp.y; vWn = mat3(modelMatrix) * normal;`);
+        vFac = aFac; vSeed = aSeed; vDim = aDim; vWp = (modelMatrix * vec4(position, 1.0)).xyz; vWy = vWp.y; vWn = mat3(modelMatrix) * normal;`);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
-        uniform float uNight; uniform float uRooms; uniform sampler2D uWorkMap; uniform sampler2D uWorkLevel; uniform vec4 uWorkBox; uniform float uWorkQuiet; uniform vec2 uWorkGlow; varying vec4 vFac; flat varying float vSeed; varying float vWy; varying vec3 vWp; varying vec3 vWn;
+        uniform float uNight; uniform float uRooms; uniform sampler2D uWorkMap; uniform sampler2D uWorkLevel; uniform vec4 uWorkBox; uniform float uWorkQuiet; uniform vec2 uWorkGlow; uniform highp sampler2D uStyles; varying vec4 vFac; flat varying float vSeed; flat varying vec4 vDim; varying float vWy; varying vec3 vWp; varying vec3 vWn;
         ${NOISE}
         ${BUMP}
-        ${LETTERS}
+        ${BARS}
         ${SHOPFRONT}
         ${ROOMS}
-        float fMin, fMax, gMin, gMax, plinth, bMin, bMax, wwMin, wwMax, whMin, whMax, archP, lintel, pier, baseFloors, brick, ribbon, shutters, balcony, mansard, sash, ground0;
+        float fMin, fMax, gMin, gMax, plinth, bMin, bMax, wwMin, wwMax, whMin, whMax, archP, lintel, pier, baseFloors, brick, ribbon, shutters, balcony, mansard, sash, ground0, siding, panes, strip;
         vec3 frameC, trimC, baseC;
         void styleParams(float st) {
-          ${styleGlsl()}
+          int r = int(st + 0.5);
+          vec4 a = texelFetch(uStyles, ivec2(0, r), 0); fMin = a.x; fMax = a.y; gMin = a.z; gMax = a.w;
+          a = texelFetch(uStyles, ivec2(1, r), 0); plinth = a.x; bMin = a.y; bMax = a.z; archP = a.w;
+          a = texelFetch(uStyles, ivec2(2, r), 0); wwMin = a.x; wwMax = a.y; whMin = a.z; whMax = a.w;
+          a = texelFetch(uStyles, ivec2(3, r), 0); lintel = a.x; pier = a.y; baseFloors = a.z; brick = a.w;
+          a = texelFetch(uStyles, ivec2(4, r), 0); ribbon = a.x; shutters = a.y; balcony = a.z; mansard = a.w;
+          a = texelFetch(uStyles, ivec2(5, r), 0); sash = a.x; ground0 = a.y; siding = a.z; panes = a.w;
+          a = texelFetch(uStyles, ivec2(6, r), 0); frameC = a.rgb; strip = a.w;
+          trimC = texelFetch(uStyles, ivec2(7, r), 0).rgb; baseC = texelFetch(uStyles, ivec2(8, r), 0).rgb;
         }
+        /** Kinds with a door of their own on the street (the others are entered elsewhere): those with a stoop or a house front. */
+        float stoopy(float st) { return st > ${(STYLES.findIndex((x) => x.name === 'project') - 0.5).toFixed(1)} && st < ${(STYLES.findIndex((x) => x.name === 'project') + 0.5).toFixed(1)} ? 1.0 : 0.0; }
         /** The view ray in a wall's frame (x along the wall, y up, z into the building), unnormalized units: meters. */
         vec3 wallRay() {
           vec3 V = normalize(vWp - cameraPosition);
@@ -383,6 +351,9 @@ export function buildingMaterial() {
         float seed = fract(rs2);
         float u = vFac.x, v = vFac.y, W = vFac.z, Hh = vFac.w;
         float isWall = step(0.5, W);
+        // From the city's records (build/nyc.ts): this building's own floors and bays, and what kind of wall this is.
+        float real = step(0.5, vDim.x), bitsD = floor(vDim.w + 0.5);
+        float sysD = mod(bitsD, 4.0), lightD = step(4.0, mod(bitsD, 8.0)), frontD = step(8.0, mod(bitsD, 16.0)), blankD = step(16.0, mod(bitsD, 32.0));
         float isPitch = step(-1.5, W) * step(W, -0.5);
         vec3 base = pow(diffuseColor.rgb, vec3(2.2)); // authored in sRGB
         // How big one pixel is on the wall: fades fine detail out before it can shimmer.
@@ -407,30 +378,29 @@ export function buildingMaterial() {
           if (glassB > 0.5) {
             // Curtain wall, one of three systems: a mullion grid with spandrel bands, ribbon windows
             // between deep spandrels, or vertical fins over continuous glass.
-            float sys = floor(fract(seed * 41.3) * 3.0);
-            float floorH = 3.9;
+            float sys = real > 0.5 ? sysD : floor(fract(seed * 41.3) * 3.0);
+            float floorH = real > 0.5 ? vDim.x * 0.025 : 3.9;
             float paneW = sys < 0.5 ? 1.5 : sys < 1.5 ? 3.0 : 1.2;
-            float fv = v / floorH;
+            float fv = (real > 0.5 ? v - vDim.y * 0.05 : v) / floorH;
             float fu = u / paneW;
             float mw = sys > 1.5 ? 0.09 : 0.03;
-            float mull = step(fract(fu), mw * 0.5) + step(1.0 - mw * 0.5, fract(fu));
+            float mull = owBars(fu, mw, fwidth(u) / paneW);
             float spH = sys < 0.5 ? 0.16 : sys < 1.5 ? 0.4 : 0.08;
-            float spandrel = step(fract(fv), spH);
+            float spandrel = owBars(fv - spH * 0.5, spH, fwidth(v) / floorH);
             vec2 pane = vec2(floor(fu), floor(fv));
             float farG = smoothstep(0.08, 0.3, px);
             float pr = mix(eh21(pane + seed * 91.0), 0.5, farG);
-            vec3 glassC = mix(vec3(0.5, 0.62, 0.82), base, 0.3) * (0.85 + 0.3 * pr);
-            vec3 frameCol = sys > 1.5 ? base * 0.5 + 0.08 : vec3(0.12, 0.125, 0.13);
-            vec3 spandC = sys < 1.5 ? base * 0.18 + vec3(0.015) : base * 0.3;
-            spandrel = mix(spandrel, spH, farG);
+            vec3 glassC = mix(vec3(0.5, 0.62, 0.82), base, mix(0.3, 1.0, real)) * (0.85 + 0.3 * pr);
+            vec3 frameCol = lightD > 0.5 ? base * 1.12 + 0.02 : sys > 1.5 ? base * 0.5 + 0.08 * (1.0 - real) : mix(vec3(0.12, 0.125, 0.13), base * 0.35 + 0.015, real);
+            vec3 spandC = lightD > 0.5 ? base * 0.92 : sys < 1.5 ? base * mix(0.18, 0.42, real) + vec3(0.012) : base * mix(0.3, 0.5, real);
             // Adjacent blinds and the shadow of each slab break up a uniform mirror.
             float blind = step(.74, eh21(floor(pane / vec2(3.,1.)) + seed * 27.0));
             float sill = smoothstep(.70, 1., fract(fv)) * (1.0 - farG);
             glassC = mix(glassC, vec3(.34,.32,.28), blind * .19 * day * (1.0 - farG));
             vec3 c = mix(glassC * (1.0 - .20 * sill), spandC, spandrel);
-            c = mix(c, frameCol, clamp(mull, 0.0, 1.0) * (1.0 - smoothstep(0.08, 0.2, px)));
+            c = mix(c, frameCol, mull);
             diffuseColor.rgb = c;
-            win = (1.0 - clamp(mull + spandrel, 0.0, 1.0));
+            win = (1.0 - mull) * (1.0 - spandrel);
             rough = mix(0.5, mix(0.04 + pr * 0.06, 0.32, farG), win);
             // Vision glass: reflective, but up close you see into the offices.
             float near = (1.0 - smoothstep(0.025, 0.06, px / paneW)) * uRooms;
@@ -438,7 +408,7 @@ export function buildingMaterial() {
             hgt = -mull * (sys > 1.5 ? 0.12 : 0.02);
             // Every pane sits a hair out of true (real curtain walls do), so the sky and the towers
             // across the street reflect broken up pane by pane, not as one flawless mirror.
-            float tilt = (1.0 - farG) * (1.0 - clamp(mull, 0.0, 1.0)) * (1.0 - step(fract(fv), spH));
+            float tilt = (1.0 - farG) * (1.0 - mull) * (1.0 - step(fract(fv), spH));
             hgt += tilt * ((pr - 0.5) * 0.07 * (fract(fu) - 0.5) * paneW + (eh21(pane + 7.3) - 0.5) * 0.05 * (fract(fv) - 0.5) * floorH);
             float hs = eh21(pane + vec2(seed * 57.0, 3.0));
             // Offices of your projects light up window by window as agents come in; the rest of the city keeps its own evening.
@@ -446,8 +416,8 @@ export function buildingMaterial() {
             lit = win * on;
             litTint = fract(hs * 31.7);
             // A lobby / shop base at street level.
-            float gH = step(7.0, Hh) * mix(4.8, 5.6, fract(seed * 3.31));
-            float base0 = step(v, gH) * step(7.0, Hh) * step(3.0, W);
+            float gH = real > 0.5 ? vDim.y * 0.05 : step(7.0, Hh) * mix(4.8, 5.6, fract(seed * 3.31));
+            float base0 = step(v, gH) * step(7.0, Hh) * step(3.0, W) * (1.0 - blankD);
             vec3 cb = diffuseColor.rgb;
             vec2 spu = vec2(0.5); float sDepth = 4.0, sKind = 2.0;
             shopLit = shopfront(u, v, W, base0, gH, seed, gk > 0.5 ? gk : 2.0, vec3(0.5, 0.5, 0.5), px, cb, spu, sDepth, sKind);
@@ -471,14 +441,14 @@ export function buildingMaterial() {
           } else {
             styleParams(st);
             float tall = step(7.0, Hh);
-            float floorH = mix(fMin, fMax, fract(seed * 7.13));
+            float floorH = real > 0.5 ? vDim.x * 0.025 : mix(fMin, fMax, fract(seed * 7.13));
             float shopH = gk < 0.5 ? 0.0 : (gMax > 0.0 ? mix(gMin, gMax, fract(seed * 3.31)) : mix(4.0, 4.6, fract(seed * 3.31)));
-            float groundH = tall * shopH;
-            float first = groundH > 0.0 ? groundH : plinth;
-            float bayW = mix(bMin, bMax, fract(seed * 5.71));
-            // Houses (a raised parlor floor) come in ~6 m lots, each with its door in the first bay.
-            float houses = step(0.01, plinth) * step(groundH, 0.0);
-            float lots = houses > 0.5 ? max(1.0, floor(W / 6.2 + 0.5)) : 1.0;
+            float groundH = real > 0.5 ? vDim.y * 0.05 * step(0.5, gk) : tall * shopH;
+            float first = real > 0.5 && vDim.y > 0.5 ? vDim.y * 0.05 : groundH > 0.0 ? groundH : plinth;
+            float bayW = real > 0.5 ? vDim.z * 0.025 : mix(bMin, bMax, fract(seed * 5.71));
+            // Houses (a raised parlor floor) come in ~6 m lots, each with its door in the first bay. (The city's own are one by one.)
+            float houses = step(0.01, plinth) * step(first, plinth) * (real > 0.5 ? frontD * step(ground0, 0.5) * step(Hh, 26.0) * step(stoopy(st), 0.5) : 1.0);
+            float lots = houses > 0.5 && real < 0.5 ? max(1.0, floor(W / 6.2 + 0.5)) : 1.0;
             float LW = W / lots;
             float lotI = houses > 0.5 ? min(lots - 1.0, floor(u / LW)) : 0.0;
             float lu = u - lotI * LW;
@@ -490,10 +460,14 @@ export function buildingMaterial() {
             vec2 fr = fract(vec2(fu, fv));
             float inBays = step(0.0, fu) * step(fu, bays) * step(1.6, W);
             float ribbonOn = step(1.0 - ribbon, fract(seed * 23.7)) * step(0.01, ribbon);
-            float ww = mix(wwMin, wwMax, fract(seed * 11.1)) * 0.5, wh = mix(whMin, whMax, fract(seed * 13.7)) * 0.5;
+            float ww = mix(wwMin, wwMax, fract(seed * 11.1)) * 0.5; float wh = mix(whMin, whMax, fract(seed * 13.7)) * 0.5;
             if (ribbonOn > 0.5) ww = 0.5 - 0.05 / bayW;
             float topLimit = Hh - (mansard > 0.5 ? 0.8 : 1.0);
-            float band = step(first + 0.3, v) * step(v, topLimit) * inBays;
+            // Walls without shops have windows on the street level too; a wall that another house stood against has few or none.
+            float low = real > 0.5 && gk < 0.5 && vDim.y > 0.5 ? 0.9 : first + 0.3;
+            float bare = max(step(wwMax, 0.01), blankD * (1.0 - step(0.72, fract(seed * 53.7)) * step(0.7, eh21(vec2(cell.x, seed * 77.0)))));
+            float band = step(low, v) * step(v, topLimit) * inBays * (1.0 - bare);
+            ww = max(ww, 0.01);
             float ax = px / bayW * 1.2, ay = px / floorH * 1.2;
             float dx = abs(fr.x - 0.5), dy = abs(fr.y - 0.5);
             // Round-headed windows (cast iron, some brownstones).
@@ -540,8 +514,14 @@ export function buildingMaterial() {
             wallC = mix(wallC, mix(trimC, base * 1.08, 0.5), pierM * 0.6);
             hgt += pierM * 0.06 + cap * 0.04;
             // Deco spandrels: the panel between one floor's window and the next is recessed and dark.
-            float spand = step(abs(pier - 0.8), 0.05) * (1.0 - step(ww, dx)) * step(wh, dy) * band;
-            wallC = mix(wallC, base * 0.55, spand * 0.7);
+            float spand = step(0.01, strip) * (1.0 - step(ww, dx)) * step(wh, dy) * band;
+            wallC = mix(wallC, strip > 0.95 ? vec3(0.02, 0.022, 0.026) + base * 0.05 : base * 0.55, spand * max(0.7, strip));
+            // Siding: boards 12 cm high, each a little under the one above.
+            if (siding > 0.5) {
+              float bd = fract(v / 0.12), fineS = 1.0 - smoothstep(0.012, 0.04, px);
+              wallC *= 1.0 - 0.28 * fineS * (1.0 - smoothstep(0.0, 0.18, bd));
+              hgt += (1.0 - bd) * 0.008 * fineS;
+            }
             vec3 frameCol = frameC;
             vec3 c = wallC;
             c = mix(c, base * 1.12 + 0.02, cornice);
@@ -583,6 +563,8 @@ export function buildingMaterial() {
               bars = max(step(abs(pu.x - 0.5), tbx), step(min(fy3, 1.0 - fy3) / 3.0, tby) * step(0.1, pu.y) * step(pu.y, 0.9));
               bars *= 1.0 - smoothstep(0.01, 0.03, px);
             }
+            // Two or three sashes in one window: the posts between them.
+            if (panes > 1.5) { float pf = fract(pu.x * panes); bars = max(bars, step(min(pf, 1.0 - pf) / panes, 0.045 / (2.0 * ww * bayW)) * step(0.02, pu.x) * step(pu.x, 0.98) * (1.0 - smoothstep(0.03, 0.12, px))); }
             if (ribbonOn > 0.5) bars = max(bars, step(0.5 - 0.03 / 1.2, abs(fract(u / 1.2) - 0.5)));
             float paneG = pane * (1.0 - closed);
             c = mix(c, glassC, paneG);
@@ -637,7 +619,7 @@ export function buildingMaterial() {
             vec3 avgC = wallC * (1.0 - paneA - frameA) + frameCol * frameA + glassC * paneA;
             c = mix(c, mix(wallC, avgC, band), smoothstep(0.1, 0.3, px / min(bayW, floorH)));
             vec2 spu = vec2(0.5); float sDepth = 4.0, sKind = 2.0;
-            float shop = shopfront(u, v, W, tall * step(3.0, W) * step(0.5, gk), groundH, seed, gk, trimC, px, c, spu, sDepth, sKind);
+            float shop = shopfront(u, v, W, (real > 0.5 ? 1.0 : tall) * step(v, groundH) * step(3.0, W) * step(0.5, gk), groundH, seed, gk, trimC, px, c, spu, sDepth, sKind);
             diffuseColor.rgb = c;
             win = clamp(paneG * (1.0 - blind) + shop * 0.3, 0.0, 1.0);
             // Far panes go matte: a sharp sun glint on every distant window reads as noise.
@@ -702,13 +684,27 @@ export function buildingMaterial() {
           diffuseColor.rgb = base * (1.00 - .26 * damp + .22 * grit - fine * .17 * seam);
           rough = .94 - .32 * damp;
         } else {
-          // Gable ends (-2), stone trim and canopies (-3), signs (-4), awning canvas (-5, striped -6):
+          // Gable ends (-2), stone trim and canopies (-3), signs (-4), awning canvas (-5, striped -6), the glass front of a lobby (-7, with a
+          // mural behind it, mostly yellow -8 or mostly red -9: Lincoln Center):
           // the plain material, a little weathered.
           float n1 = evn(vec2(u * 1.3 + vWy * 0.4, vWy * 1.7) + seed * 20.0);
           diffuseColor.rgb = base * (0.88 + 0.2 * n1);
-          rough = W < -3.5 ? 0.4 : 0.85;
-          signLit = step(W, -3.5);
-          if (W < -4.5) {
+          bool lobby = W < -6.5;
+          rough = W < -3.5 && !lobby ? 0.4 : 0.85;
+          signLit = lobby ? 0.0 : step(W, -3.5);
+          if (lobby) {
+            // By day dark glass like any other; at night the hall behind it: balconies one over another, the lamps of the hall brightest in the middle.
+            float hall = 0.25 + 0.75 * exp(-pow((v - 12.0) / 5.0, 2.0)), floors = 1.0 - 0.6 * smoothstep(0.3, 0.45, abs(fract(v / 4.6) - 0.5));
+            vec3 glow = vec3(1.0, 0.66, 0.36) * hall * floors * (0.85 + 0.3 * evn(vec2(u * 9.0, v * 0.5) + seed));
+            if (W < -7.5) {
+              float in_ = smoothstep(0.1, 0.16, u) * (1.0 - smoothstep(0.84, 0.9, u)) * smoothstep(9.0, 9.6, v) * (1.0 - smoothstep(18.4, 19.0, v));
+              float a = evn(vec2(u * 3.0, v * 0.33) + 7.0), b = evn(vec2(u * 4.0 + 3.0, v * 0.45) + 19.0);
+              vec3 paint = W > -8.5 ? mix(vec3(0.95, 0.72, 0.2), vec3(0.8, 0.8, 0.62), smoothstep(0.35, 0.8, a)) : mix(vec3(0.85, 0.08, 0.07), vec3(0.95, 0.36, 0.2), smoothstep(0.4, 0.85, a));
+              paint = mix(paint, W > -8.5 ? vec3(0.25, 0.5, 0.4) : vec3(0.3, 0.2, 0.5), smoothstep(0.6, 0.85, b) * 0.6);
+              glow = mix(glow, paint * 0.7, in_);
+            }
+            roomE += glow * uNight * 0.55;
+          } else if (W < -4.5) {
             // Canvas: a fine weave, cream stripes on striped awnings, matte; the shop's light shows through it after dark.
             float weave = 0.96 + 0.04 * step(0.5, fract(u * 40.0)) * (1.0 - smoothstep(0.004, 0.01, px));
             // The underside is authored darker; its cream stripes are too.
@@ -755,11 +751,29 @@ export function buildingMaterial() {
       .replace('#include <opaque_fragment>', `#include <opaque_fragment>
         ${reflectOut('max(facadeWin * mix(0.5, 0.95, smoothstep(0.0, 0.6, facadeMetal)), facadeShop * 0.5) * (1.0 - smoothstep(0.12, 0.4, facadePx))')}`);
   };
-  mat.customProgramCacheKey = () => 'earth-building-v15';
+  mat.customProgramCacheKey = () => 'earth-building-v21';
   mat.userData.quality = facadeQuality;
   buildingMat = mat;
   return mat;
 }
+
+/**
+ * A color of the aerial photo as the thing itself has it. The photo has its own sunlight in it: it is lifted, and what lay in
+ * the shade of a tower (dark, and blue from the sky alone) gets back the light it would have in the sun.
+ */
+export const AS_SEEN = `
+  vec3 asSeen(vec3 c) {
+    float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    float shade = smoothstep(1.3, 2.2, (c.b + 0.002) / (c.r + 0.002)) * (1.0 - smoothstep(0.06, 0.2, l));
+    c = mix(c, vec3(l) * vec3(1.03, 1.0, 0.95), smoothstep(0.0, 0.035, c.b - c.r) * (1.0 - smoothstep(0.25, 0.6, l)));
+    c *= 1.0 + 2.4 * shade;
+    return pow(c, vec3(0.86)) * 0.88 + 0.008;
+  }`;
+/** Until the photo is there. */
+const noPhoto = new THREE.DataTexture(new Uint8Array(4), 1, 1); noPhoto.needsUpdate = true;
+const PHOTO = '#include <common>\nuniform sampler2D uPhoto;' + AS_SEEN;
+/** Puts the aerial photo on the ground of a tile. */
+export function layPhoto(ground: THREE.Material, photo: THREE.Texture) { (ground.userData.photo as { value: THREE.Texture }).value = photo; }
 
 const groundPatch = (sh: THREE.WebGLProgramParametersWithUniforms) => {
   sh.vertexShader = sh.vertexShader
@@ -793,6 +807,18 @@ const groundPatch = (sh: THREE.WebGLProgramParametersWithUniforms) => {
         pv *= 1.0 - 0.25 * smoothstep(0.72, 0.9, evn(p * 0.21 + 5.0));
         vec2 slab = abs(fract(p / 1.8) - 0.5);
         pv *= 1.0 - 0.06 * step(0.48, max(slab.x, slab.y)) * fine;
+        #ifdef USE_MAP
+        {
+          // The city as it was photographed: courts, yards, playgrounds and lots in their own colors, and what is worn and patched in the lawns.
+          vec4 ph = texture2D(uPhoto, vMapUv);
+          vec3 seen = asSeen(ph.rgb);
+          float light = dot(seen, vec3(0.2126, 0.7152, 0.0722));
+          // (A pixel of it is almost a meter: right in front of you the pavement has its own grain, joints and stains, in the color it has from above.)
+          float worn = dot(pv, vec3(1.0)) / max(0.02, dot(c, vec3(1.0)));
+          pv = mix(pv, seen * mix(0.96, worn * (0.92 + 0.14 * n4), fine), (0.72 - 0.14 * fine) * ph.a);
+          g *= mix(1.0, clamp(0.55 + light * 1.35, 0.62, 1.3), 0.6 * ph.a);
+        }
+        #endif
         // Rain darkens the paving and leaves it glossy; grass just darkens a little.
         gWetPave = uWet * (1.0 - green);
         pv *= mix(1.0, 0.62, uWet);
@@ -812,8 +838,9 @@ const groundPatch = (sh: THREE.WebGLProgramParametersWithUniforms) => {
 /** Ground of a detailed chunk: its painted landuse map plus grass and paving detail. */
 export function groundMaterial(tex: THREE.Texture | null) {
   const m = new THREE.MeshStandardMaterial({ map: tex, color: tex ? 0xffffff : 0xa9c77a, roughness: 0.97, metalness: 0 });
-  m.onBeforeCompile = groundPatch;
-  m.customProgramCacheKey = () => (tex ? 'earth-ground-map-v3' : 'earth-ground-plain-v3');
+  const photo = (m.userData.photo = { value: noPhoto as THREE.Texture });
+  m.onBeforeCompile = (sh) => { groundPatch(sh); sh.uniforms.uPhoto = photo; sh.fragmentShader = sh.fragmentShader.replace('#include <common>', PHOTO); };
+  m.customProgramCacheKey = () => (tex ? 'earth-ground-map-v5' : 'earth-ground-plain-v5');
   return m;
 }
 
@@ -868,6 +895,9 @@ export function farMaterial(tex: THREE.Texture | null) {
 
 let waterMat: THREE.MeshStandardMaterial | null = null;
 const waterT = { value: 0 };
+/** Where the waves are (ocean.ts): middle x and z, half their side, height. The sea and the rivers leave that open, or the two cut
+ * through each other. (A lake half a meter up has a surface of its own.) */
+export const waveField = { value: new THREE.Vector4(0, 0, 0, 0) };
 /**
  * Lakes, rivers and the flat sea: two layers of ripples drifting against each other, a lighter
  * teal toward grazing angles (fresnel), and a hot sun glint. The ocean waves reuse it.
@@ -880,9 +910,17 @@ export function waterMaterial() {
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uWaterT = waterT;
     sh.uniforms.uNightW = shared.uNight;
+    sh.uniforms.uWaves = waveField;
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vFlat;')
+      .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvFlat = (modelMatrix * vec4(transformed, 1.0)).xyz;');
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
-        uniform float uWaterT; uniform float uNightW;`)
+        uniform float uWaterT; uniform float uNightW; uniform vec4 uWaves; varying vec3 vFlat;`)
+      .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
+        #ifndef WAVES
+          if (uWaves.z > 0.0 && abs(vFlat.y - uWaves.w) < 0.3 && max(abs(vFlat.x - uWaves.x), abs(vFlat.z - uWaves.y)) < uWaves.z) discard;
+        #endif`)
       .replace('#include <normal_fragment_maps>', `
         #ifdef USE_NORMALMAP_TANGENTSPACE
           vec3 n1 = texture2D(normalMap, vNormalMapUv + uWaterT * vec2(0.013, 0.009)).xyz * 2.0 - 1.0;
@@ -899,7 +937,7 @@ export function waterMaterial() {
       .replace('#include <opaque_fragment>', `#include <opaque_fragment>
         ${reflectOut('0.45')}`);
   };
-  m.customProgramCacheKey = () => 'earth-water-v5';
+  m.customProgramCacheKey = () => 'earth-water-v7';
   waterMat = m;
   return m;
 }
@@ -984,12 +1022,38 @@ function street<T extends THREE.MeshStandardMaterial>(m: T, kind: 'road' | 'walk
             // Sidewalk: concrete flags in ~1.5 m squares with expansion joints, a granite curb along
             // the street, a little tone variation between flags.
             float across = vSt.x, along = vSt.y;
-            if (across < -1.5) {
+            if (across < -1.5 && across > -3.0) {
               c *= 0.9; // the outer edge
-            } else if (across < -0.5) {
+            } else if (across < -0.5 && across > -3.0) {
               // Curb face: granite.
               c = vec3(0.36, 0.37, 0.39) * (0.9 + 0.12 * mid);
               sRough = 0.7;
+            } else if (across < -6.0) {
+              // A subway grate: steel bars over the dark.
+              vec2 gb = sp * mat2(0.87, 0.49, -0.49, 0.87);
+              float bars = max(step(0.55, fract(gb.x * 18.0)), step(0.86, fract(gb.y * 3.2)));
+              c = mix(vec3(0.025, 0.027, 0.03), vec3(0.2, 0.2, 0.2), mix(0.5, bars, sfine)) * (0.8 + 0.3 * mid);
+              sRough = 0.55;
+            } else if (across < -3.0) {
+              // The grass of a median.
+              c = vec3(0.13, 0.2, 0.075) * (0.75 + 0.3 * big + 0.25 * mid) * (0.85 + 0.3 * grit * sfine);
+              sRough = 0.97;
+            } else if (across > 15000.0) {
+              // A boardwalk: planks 14 cm wide, laid slantwise to and fro in bands (as at Coney Island), gray from sun and salt.
+              float band = across / 3.05, side = abs(fract(band * 0.5) - 0.5) * 6.1, board = (along + side) / 0.198, px = fwidth(board);
+              float tone = eh21(vec2(floor(board), floor(band))), seam = (1.0 - smoothstep(0.02, 0.05 + px, min(fract(board), 1.0 - fract(board)))) * (1.0 - smoothstep(0.25, 0.8, px));
+              c = mix(vec3(0.3, 0.245, 0.185), vec3(0.41, 0.36, 0.29), mix(0.5, tone, 1.0 - smoothstep(0.3, 1.0, px))) * (0.86 + 0.16 * big + 0.1 * mid);
+              c *= (1.0 - 0.55 * seam) * (1.0 - 0.25 * (1.0 - smoothstep(0.01, 0.03 + spx, min(fract(band), 1.0 - fract(band)) * 3.05)) * sfine);
+              sRough = 0.9;
+            } else if (across > 900.0) {
+              // New York's sidewalks: concrete flags five feet square, each cast on its own.
+              vec2 g = vec2(across, along) / 1.524, fg = fract(g), id = floor(g);
+              float joint = 1.0 - smoothstep(0.004, 0.012 + spx, min(min(fg.x, 1.0 - fg.x), min(fg.y, 1.0 - fg.y)) * 1.524);
+              c *= 0.9 + 0.13 * mix(0.5, eh21(id + 4.2), 1.0 - smoothstep(0.2, 1.2, spx)) + 0.05 * big;
+              // Gum, wear and stains.
+              c *= 1.0 - 0.09 * smoothstep(0.6, 0.85, evn(sp * 0.55 + 3.0)) - 0.24 * joint * sfine;
+              c *= 1.0 - 0.2 * step(0.985, eh21(floor(sp * 14.0))) * sfine;
+              sRough = 0.92;
             } else if (across < 400.0) {
               float curbW = 0.42;
               if (across < curbW) {
@@ -1050,7 +1114,7 @@ function street<T extends THREE.MeshStandardMaterial>(m: T, kind: 'road' | 'walk
       .replace('#include <opaque_fragment>', `#include <opaque_fragment>
         ${reflectOut('sRefl')}`);
   };
-  m.customProgramCacheKey = () => `earth-street-${kind}-v9`;
+  m.customProgramCacheKey = () => `earth-street-${kind}-v13`;
   return m;
 }
 
@@ -1081,7 +1145,7 @@ function colored(g: THREE.BufferGeometry, top: number, bottom = top) {
 }
 
 /** Seeded random for the tree generators (deterministic, so every chunk shares the same meshes). */
-function rng(seed: number) {
+export function rng(seed: number) {
   let s = seed;
   return () => ((s = (s * 16807) % 2147483647) / 2147483647);
 }
@@ -1089,7 +1153,7 @@ function rng(seed: number) {
 // Trees are leaf cards: a few hundred small textured quads scattered through each crown volume,
 // alpha-tested against a painted atlas of leaf sprays, with normals bent out from the crown center
 // so the crown shades as one soft mass. Atlas: broadleaf sprays | conifer needles | bark | plain.
-const ATLAS = { leaf: [0, 0.5], needle: [0.5, 0.875], bark: [0.875, 0.9375], plain: [0.9375, 1] } as const;
+export const ATLAS = { leaf: [0, 0.5], needle: [0.5, 0.875], bark: [0.875, 0.9375], plain: [0.9375, 1] } as const;
 
 function leafAtlas() {
   const W = 512, H = 256;
@@ -1151,7 +1215,7 @@ function leafAtlas() {
 }
 
 /** A part with its UVs squeezed into one atlas column and a flat vertex tint. */
-function atlasPart(g: THREE.BufferGeometry, col: readonly [number, number], tint: number) {
+export function atlasPart(g: THREE.BufferGeometry, col: readonly [number, number], tint: number) {
   g = g.index ? g.toNonIndexed() : g;
   const uv = g.attributes.uv as THREE.BufferAttribute | undefined;
   const n = (g.attributes.position as THREE.BufferAttribute).count;
@@ -1171,7 +1235,7 @@ function atlasPart(g: THREE.BufferGeometry, col: readonly [number, number], tint
  * Leaf cards through an ellipsoid crown (center c, radii rx/ry), denser toward the outside. Normals
  * point out from the center (plus a little up); vertex colors darken the inner and lower leaves.
  */
-function crownCards(r: () => number, c: THREE.Vector3, rx: number, ry: number, count: number, size: number, col: readonly [number, number], droop = 0) {
+export function crownCards(r: () => number, c: THREE.Vector3, rx: number, ry: number, count: number, size: number, col: readonly [number, number], droop = 0) {
   const pos: number[] = [], nrm: number[] = [], uv: number[] = [], cols: number[] = [], idx: number[] = [];
   const d = new THREE.Vector3(), t1 = new THREE.Vector3(), t2 = new THREE.Vector3(), p = new THREE.Vector3(), nn = new THREE.Vector3();
   for (let i = 0; i < count; i++) {
@@ -1209,7 +1273,7 @@ function crownCards(r: () => number, c: THREE.Vector3, rx: number, ry: number, c
   return g;
 }
 
-function mergeParts(parts: THREE.BufferGeometry[]) {
+export function mergeParts(parts: THREE.BufferGeometry[]) {
   return mergeGeometries(parts.map((q) => {
     for (const k of Object.keys(q.attributes)) if (!['position', 'normal', 'uv', 'color'].includes(k)) q.deleteAttribute(k);
     if (!q.index) q.setIndex([...Array((q.attributes.position as THREE.BufferAttribute).count).keys()]);
@@ -1243,46 +1307,6 @@ export function coniferTree(far = false) {
   const parts: THREE.BufferGeometry[] = [atlasPart(new THREE.CylinderGeometry(0.1, 0.22, 7.2, 6, 1, true).translate(0, 3.6, 0), ATLAS.bark, 0xffffff)];
   const tiers: [number, number, number][] = [[1.6, 2.2, 1.0], [2.8, 1.85, 0.9], [4.0, 1.5, 0.85], [5.1, 1.1, 0.75], [6.1, 0.7, 0.6], [6.9, 0.35, 0.45]];
   for (const [y, rr, hh] of tiers) parts.push(crownCards(r, new THREE.Vector3(0, y, 0), rr, hh, far ? Math.round(3 + rr * 2) : Math.round(14 + rr * 22), far ? 1.9 : 1.05, ATLAS.needle, 0.25));
-  return mergeParts(parts);
-}
-
-/** Palm: a curved ringed trunk and a crown of arching fronds. */
-export function palmTree() {
-  const parts: THREE.BufferGeometry[] = [];
-  const segs = 6;
-  for (let i = 0; i < segs; i++) {
-    const y0 = (i / segs) * 7.5, bend = (i / segs) ** 2 * 0.8;
-    const seg = new THREE.CylinderGeometry(0.17 - i * 0.012, 0.2 - i * 0.012, 7.5 / segs + 0.05, 6, 1, true).translate(bend, y0 + 7.5 / segs / 2, 0);
-    parts.push(atlasPart(seg, ATLAS.bark, 0xc8b8a0));
-  }
-  const top = new THREE.Vector3(0.8, 7.5, 0);
-  for (let k = 0; k < 9; k++) {
-    const a = (k / 9) * Math.PI * 2;
-    // A frond: a thin strip arching out and down.
-    const pts: number[] = [];
-    const n = 6;
-    for (let j = 0; j <= n; j++) {
-      const t = j / n, len = 3.4 * t;
-      const y = Math.sin(t * Math.PI * 0.75) * 0.9 - t * t * 1.6;
-      const w = Math.sin(t * Math.PI) * 0.55 + 0.05;
-      const cx = top.x + Math.cos(a) * len, cz = top.z + Math.sin(a) * len;
-      const px = -Math.sin(a) * w, pz = Math.cos(a) * w;
-      pts.push(cx + px, top.y + y, cz + pz, cx - px, top.y + y - 0.12, cz - pz);
-    }
-    const g = new THREE.BufferGeometry();
-    const pos: number[] = [];
-    for (let j = 0; j < n; j++) {
-      const i0 = j * 6, i1 = (j + 1) * 6;
-      const A = pts.slice(i0, i0 + 3), B = pts.slice(i0 + 3, i0 + 6), C = pts.slice(i1, i1 + 3), D = pts.slice(i1 + 3, i1 + 6);
-      pos.push(...A, ...B, ...C, ...B, ...D, ...C, ...A, ...C, ...B, ...B, ...C, ...D);
-    }
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    g.computeVertexNormals();
-    parts.push(atlasPart(colored(g, 0x55702f, 0x2e4220), ATLAS.plain, 0xffffff));
-    // atlasPart overwrote the frond colors; put the green gradient back.
-    const last = parts[parts.length - 1];
-    last.setAttribute('color', colored(g.clone(), 0x55702f, 0x2e4220).getAttribute('color'));
-  }
   return mergeParts(parts);
 }
 
@@ -1376,9 +1400,9 @@ export function propGeometries() {
     part(new THREE.CylinderGeometry(0.29, 0.29, 0.06, 12).translate(0, 0.92, 0), 0x1f2620),
   ]);
   const hydrant = merge([
-    part(new THREE.CylinderGeometry(0.11, 0.13, 0.55, 10).translate(0, 0.3, 0), 0x9c2a1f),
-    part(new THREE.CylinderGeometry(0.16, 0.16, 0.06, 10).translate(0, 0.05, 0), 0x8a2419),
-    part(new THREE.SphereGeometry(0.12, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2).translate(0, 0.57, 0), 0x9c2a1f),
+    part(new THREE.CylinderGeometry(0.11, 0.13, 0.55, 10).translate(0, 0.3, 0), 0x1d1e1f),
+    part(new THREE.CylinderGeometry(0.16, 0.16, 0.06, 10).translate(0, 0.05, 0), 0x1d1e1f),
+    part(new THREE.SphereGeometry(0.12, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2).translate(0, 0.57, 0), 0xaeb2b4),
     part(new THREE.CylinderGeometry(0.05, 0.05, 0.34, 8).rotateZ(Math.PI / 2).translate(0, 0.38, 0), 0x8f8c84),
   ]);
   const manhole = part(new THREE.CylinderGeometry(0.36, 0.37, 0.02, 12, 1, true).translate(0, 0.01, 0), 0x2c2b29);
@@ -1455,8 +1479,23 @@ export function propGeometries() {
     part(new THREE.BoxGeometry(0.5, 1.9, 0.4).translate(3.6, 0.95, -0.9), 0x1d3f7a),
   ]);
   const kinds: THREE.BufferGeometry[] = [bench, bin, hydrant, merge([manhole, lid]), mailbox, pit, subway, newsstand, shelter, dock];
-  // ---- Europe & Middle East (kinds 20–22, see earth/cities/eu-props.ts)
-  euProps(kinds, part, merge);
+  // A LinkNYC kiosk: a slab with a screen on either side. A bicycle rack: the city's hoop with its bar.
+  kinds[23] = merge([
+    part(new THREE.BoxGeometry(0.28, 2.9, 0.9).translate(0, 1.45, 0), 0x3a3f44),
+    ...[-0.145, 0.145].map((x) => part(new THREE.BoxGeometry(0.01, 1.55, 0.72).translate(x, 1.95, 0), 0x9cc4dc)),
+    part(new THREE.BoxGeometry(0.02, 0.35, 0.3).translate(0.145, 1.0, 0), 0x16181a),
+  ]);
+  kinds[24] = merge([
+    part(new THREE.TorusGeometry(0.42, 0.03, 6, 18).translate(0, 0.45, 0), 0x6f767c),
+    part(new THREE.BoxGeometry(0.84, 0.05, 0.05).translate(0, 0.45, 0), 0x6f767c),
+  ]);
+  // A lamp in a park: a slim cast post with a glass lantern and its cap.
+  kinds[25] = merge([
+    part(new THREE.CylinderGeometry(0.13, 0.17, 0.5, 8).translate(0, 0.25, 0), 0x1f2321),
+    part(new THREE.CylinderGeometry(0.045, 0.07, 2.7, 8).translate(0, 1.75, 0), 0x1f2321),
+    part(new THREE.CylinderGeometry(0.19, 0.11, 0.5, 8).translate(0, 3.35, 0), 0xf3ead2),
+    part(new THREE.ConeGeometry(0.22, 0.2, 8).translate(0, 3.7, 0), 0x1f2321),
+  ]);
   return kinds;
 }
 
@@ -1512,10 +1551,24 @@ export function ironMaterial() {
   return m;
 }
 
+/** The signs over the shops of one tile: a plate in its color with the name in another (`ink` says where there are letters). Lit at night. */
+export function shopSignMaterial(ink: THREE.Texture) {
+  const m = new THREE.MeshStandardMaterial({ roughness: 0.5, metalness: 0, vertexColors: true, map: ink });
+  m.name = 'shop signs'; m.userData.perChunk = true;
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms.uNight = shared.uNight;
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 aInk; varying vec3 vInk;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvInk = aInk;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uNight; varying vec3 vInk;')
+      .replace('#include <map_fragment>', 'float inked = texture2D(map, vMapUv).r;')
+      .replace('#include <color_fragment>', 'diffuseColor.rgb = pow(mix(vColor.rgb, vInk, smoothstep(0.1, 0.9, inked)), vec3(2.2)) * 0.92;')
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * uNight * 0.75;');
+  };
+  m.customProgramCacheKey = () => 'earth-shop-signs-v1';
+  return m;
+}
+
 /** Colliders for street furniture by kind: [half-size, height]; 0 = walk over it. */
 export const PROP_COLLIDE: [number, number][] = [[0.6, 0.5], [0.28, 0.9], [0.28, 0.9], [0, 0], [0.3, 1.2], [0, 0], [1.3, 1.1], [1.3, 2.4], [0, 0], [0, 0]];
-// ---- Europe & Middle East: pillar box, K6 kiosk, Morris column.
-PROP_COLLIDE[20] = [0.32, 1.5]; PROP_COLLIDE[21] = [0.5, 2.5]; PROP_COLLIDE[22] = [0.65, 3.4];
 
 export const propMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62, metalness: 0.25 });
 
@@ -1556,51 +1609,4 @@ export function shoreMaterial() {
   m.customProgramCacheKey = () => 'earth-shore-v1';
   shoreMat = m;
   return m;
-}
-
-// ---- West Coast
-/**
- * Mexican fan palm (Los Angeles, Las Vegas): a pencil-thin trunk 17 m up, a skirt of dry fronds, and
- * a small round head of fan leaves.
- */
-export function fanPalmTree() {
-  const parts: THREE.BufferGeometry[] = [];
-  const H = 17, segs = 8;
-  for (let i = 0; i < segs; i++) {
-    const t = i / segs, y0 = t * H, lean = t * t * 0.45;
-    const seg = new THREE.CylinderGeometry(0.17 - t * 0.05, 0.22 - t * 0.05, H / segs + 0.05, 6, 1, true).translate(lean, y0 + H / segs / 2, 0);
-    parts.push(atlasPart(seg, ATLAS.bark, 0xbfae96));
-  }
-  const top = new THREE.Vector3(0.45, H, 0);
-  // The skirt of old fronds hanging against the trunk.
-  parts.push(atlasPart(new THREE.CylinderGeometry(0.62, 0.3, 1.5, 8, 1, true).translate(top.x, H - 0.55, 0), ATLAS.plain, 0x8a7350));
-  const frond = (a: number, tilt: number, len: number) => {
-    const pts: number[] = [], n = 4;
-    for (let j = 0; j <= n; j++) {
-      const t = j / n, l = len * t;
-      const y = Math.sin(tilt) * l - t * t * 0.5;
-      const w = t < 0.35 ? 0.06 : Math.sin(((t - 0.35) / 0.65) * Math.PI) * 0.75 + 0.06;
-      const cx = top.x + Math.cos(a) * Math.cos(tilt) * l, cz = top.z + Math.sin(a) * Math.cos(tilt) * l;
-      const px = -Math.sin(a) * w, pz = Math.cos(a) * w;
-      pts.push(cx + px, top.y + y, cz + pz, cx - px, top.y + y, cz - pz);
-    }
-    const pos: number[] = [];
-    for (let j = 0; j < n; j++) {
-      const i0 = j * 6, i1 = (j + 1) * 6;
-      const A = pts.slice(i0, i0 + 3), B = pts.slice(i0 + 3, i0 + 6), C = pts.slice(i1, i1 + 3), D = pts.slice(i1 + 3, i1 + 6);
-      pos.push(...A, ...B, ...C, ...B, ...D, ...C);
-    }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    g.computeVertexNormals();
-    const part = atlasPart(g, ATLAS.plain, 0xffffff);
-    part.setAttribute('color', colored(g.clone(), 0x5f7a36, 0x3d5226).getAttribute('color'));
-    return part;
-  };
-  for (let k = 0; k < 14; k++) {
-    const a = (k / 14) * Math.PI * 2 + (k % 2) * 0.2;
-    const tilt = k % 3 === 0 ? 0.9 : k % 3 === 1 ? 0.35 : -0.15;
-    parts.push(frond(a, tilt, 2.1 + (k % 2) * 0.3));
-  }
-  return mergeParts(parts);
 }

@@ -1,0 +1,11 @@
+/* Replay history: how long it still plays, and what it says on the picture. */
+/* While it plays, only the picture and its own text are on screen. */
+body.cinema-mode > *:not(#game):not(.ow-cine) { visibility: hidden !important; }
+.ow-replay-chip { position: fixed; left: 50%; top: 16px; transform: translateX(-50%); z-index: 47; padding: 9px 16px; border-radius: 10px; background: var(--so-panel); border: 1px solid var(--so-line); box-shadow: var(--so-lift-2); color: var(--so-ink); font: 500 14px var(--so-sans); white-space: nowrap; }
+
+.ow-replay { position: fixed; left: 28px; top: 64px; z-index: 44; max-width: min(560px, calc(100vw - 56px)); color: #fff; pointer-events: none; text-shadow: 0 1px 12px rgba(0,0,0,.55); font-family: var(--so-sans); }
+.ow-replay-date { font: 600 40px/1.1 var(--mono); letter-spacing: -.02em; }
+.ow-replay-count { margin-top: 6px; font-size: 17px; font-weight: 500; color: rgba(255,255,255,.9); }
+.ow-replay-cap { margin-top: 14px; min-height: 28px; font-size: 22px; font-weight: 600; transition: opacity .2s; }
+.ow-replay-note { margin-top: 10px; font-size: 14px; color: rgba(255,255,255,.82); }
+@media (prefers-reduced-motion: reduce) { .ow-replay-cap { transition: none; } }

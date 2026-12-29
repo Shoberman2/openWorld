@@ -1,219 +1,122 @@
-/* The residents panel on the map: who lives in the city, the camera that follows them and the timeline. White like the
-   Activity window; dark when the panels are. */
+/* The residents panel on the map: who lives in the city, the camera that follows them and the timeline. A sheet over the city,
+   like the others (design/studio.css). */
 .city-view-roster {
-  --r-bg: #ffffff; --r-dim: #f4f4f2; --r-ink: #1a1a18; --r-ink2: #5a574f; --r-ink3: #6d6b63;
-  --r-shadow: 0 1px 2px rgba(20, 20, 15, .08), 0 14px 36px rgba(20, 20, 15, .22);
-  position: absolute;
-  top: 76px;
-  right: 17px;
-  width: min(340px, calc(100vw - 34px));
-  max-height: min(520px, calc(100vh - 155px));
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  padding: 18px 16px 16px;
-  overflow: auto;
-  pointer-events: auto;
-  border-radius: 26px;
-  background: var(--r-bg);
-  color: var(--r-ink);
-  font: 400 16px/1.35 Inter, system-ui, sans-serif;
-  letter-spacing: 0;
-  -webkit-font-smoothing: antialiased;
-  scrollbar-width: thin;
-  box-shadow: var(--r-shadow);
+  position: absolute; top: 72px; left: 16px; box-sizing: border-box; width: min(320px, calc(100vw - 32px)); max-height: min(520px, calc(100vh - 292px));
+  display: flex; flex-direction: column; gap: 12px; padding: 16px; overflow: auto; pointer-events: auto; scrollbar-width: thin;
+  border: 1px solid var(--so-line); border-radius: var(--so-r-sheet); background: var(--so-panel); color: var(--so-ink); box-shadow: var(--so-lift-3);
+  font: 400 14.5px/1.45 var(--so-sans); letter-spacing: 0; -webkit-font-smoothing: antialiased;
 }
-.city-view-roster[data-theme="dark"] {
-  --r-bg: #17171a; --r-dim: #222226; --r-ink: #f2f2ef; --r-ink2: #b4b2ac; --r-ink3: #8c8a84;
-  --r-shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 14px 36px rgba(0, 0, 0, .5);
+.city-view-roster button { font: inherit; color: inherit; cursor: pointer; }
+.city-view-roster button:focus-visible { outline: 2px solid var(--so-ink); outline-offset: 2px; }
+.city-view-roster header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.city-view-roster h2 { margin: 0; font-size: 17px; font-weight: 600; line-height: 1.3; letter-spacing: -.015em; text-transform: none; color: inherit; }
+.city-view-roster p { margin: 0; color: var(--so-ink-3); }
+.city-view-body { display: flex; flex-direction: column; gap: 12px; }
+.city-view-tools { display: flex; flex-wrap: wrap; gap: 8px; }
+.city-view-tools button, .city-view-feature button, .city-view-roster .city-view-fold {
+  height: 40px; padding: 0 16px; border: 0; border-radius: 999px; background: var(--so-fill); font-size: 15px; font-weight: 600; line-height: 1.2; white-space: nowrap; transition: background .15s;
 }
-.city-view-roster button { border: 0; font: inherit; color: inherit; cursor: pointer; }
-.city-view-roster button:focus-visible { outline: 2px solid var(--r-ink); outline-offset: 2px; }
-.city-view-roster h2 { margin: 0 0 2px; font-size: 22px; font-weight: 600; line-height: 1.2; letter-spacing: -.025em; text-transform: none; color: inherit; }
-.city-view-roster p { margin: 0; font-size: 15px; color: var(--r-ink2); }
-.city-view-tools { display: flex; flex-wrap: wrap; gap: 6px; }
-.city-view-tools button, .city-view-feature button {
-  min-height: 44px;
-  padding: 0 15px;
-  border-radius: 999px;
-  background: var(--r-dim);
-  font-size: 15px;
-  font-weight: 600;
-  line-height: 1.2;
-  white-space: nowrap;
-}
-.city-view-tools button:hover, .city-view-feature button:hover { background: color-mix(in srgb, var(--r-ink) 11%, var(--r-bg)); }
-/* The camera: one bar of five, not five pills. */
-.city-view-tools[aria-label="Camera controls"] { flex-wrap: nowrap; gap: 0; padding: 4px; border-radius: 999px; background: var(--r-dim); }
-.city-view-tools[aria-label="Camera controls"] button { flex: 1 1 0; min-width: 0; min-height: 40px; padding: 0 4px; background: none; }
-.city-view-tools[aria-label="Camera controls"] button:hover { background: var(--r-bg); }
+.city-view-tools button:hover, .city-view-feature button:hover, .city-view-roster .city-view-fold:hover { background: var(--so-nav-on); }
+.city-view-roster .city-view-fold { flex: none; }
+/* The camera: one bar of three. */
+.city-view-tools[aria-label="Camera controls"] { flex-wrap: nowrap; gap: 0; border-radius: 999px; background: var(--so-fill); overflow: hidden; }
+.city-view-tools[aria-label="Camera controls"] button { flex: 1 1 0; min-width: 0; padding: 0 4px; }
 /* Auto camera and Timeline are switches, said in words: quiet until they are on. */
-.city-director { gap: 2px; margin: -4px 0 -2px; }
-.city-director button { padding: 0 13px; background: none; color: var(--r-ink2); font-weight: 500; }
-.city-director button[aria-pressed="true"], .city-director button[aria-expanded="true"] { background: var(--r-dim); color: var(--r-ink); font-weight: 600; }
+.city-director button { background: none; color: var(--so-ink-2); }
+.city-director button[aria-pressed="true"], .city-director button[aria-expanded="true"] { background: var(--so-fill); color: var(--so-ink); }
 /* The one you picked: what they are on, and what you can do with them. */
 .city-view-feature { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.city-view-feature p { flex: 0 0 100%; padding: 0 4px; overflow-wrap: anywhere; color: var(--r-ink); font-size: 16px; font-weight: 500; }
+.city-view-feature p { flex: 0 0 100%; overflow-wrap: anywhere; color: var(--so-ink); font-weight: 500; }
 .city-view-feature [data-action="walk"] { flex: 0 0 100%; }
-.city-view-feature [data-action="details"] { padding: 0 12px; background: none; color: var(--r-ink2); font-weight: 500; }
-.city-view-feature [data-action="details"]:hover { background: var(--r-dim); color: var(--r-ink); }
-.city-view-feature select { flex: 1 1 120px; min-height: 44px; min-width: 0; padding: 0 10px; font: inherit; font-size: 15px; color: var(--r-ink); background: var(--r-dim); border: 0; border-radius: 12px; }
-/* Everyone, one row each: a name, and under it what they are doing and where. */
-.city-view-list { display: grid; gap: 1px; margin: 0 -4px; }
-.city-view-list > button {
-  display: grid;
-  gap: 1px;
-  padding: 7px 12px;
-  border-radius: 14px;
-  min-height: 52px;
-  text-align: left;
-  background: none;
+.city-view-feature [data-action="details"] { background: none; color: var(--so-ink-2); }
+.city-view-feature [data-action="details"]:hover { background: var(--so-hover); color: var(--so-ink); }
+.city-view-feature select {
+  flex: 1 1 120px; height: 40px; min-width: 0; padding: 0 32px 0 16px; border: 0; border-radius: 999px; color: var(--so-ink); font: 600 15px var(--so-sans); text-overflow: ellipsis; appearance: none; -webkit-appearance: none; cursor: pointer;
+  background: var(--so-fill) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23858379' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") right 11px center / 16px no-repeat;
 }
-.city-view-list > button:hover { background: var(--r-dim); }
-.city-view-list > button[aria-pressed="true"] { background: var(--r-dim); }
-.city-view-list strong { font-size: 16px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.city-view-list small { display: block; font-size: 15px; color: var(--r-ink2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Everyone, one row each: a name, and under it what they are doing and where. */
+.city-view-list, .city-view-events { display: grid; gap: 1px; margin: 0 -8px; }
+.city-view-list > button, .city-view-events button { display: grid; gap: 1px; min-height: 48px; padding: 6px 8px; border: 0; border-radius: var(--so-r-ctl); text-align: left; background: none; }
+.city-view-list > button:hover, .city-view-events button:hover { background: var(--so-hover); }
+.city-view-list > button[aria-pressed="true"] { background: var(--so-fill); }
+.city-view-list strong { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.city-view-list small { display: block; font-size: 13.5px; color: var(--so-ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.city-view-history { display: grid; gap: 8px; }
+.city-view-history label { display: grid; gap: 4px; color: var(--so-ink-2); }
+.city-view-history input { width: 100%; accent-color: var(--so-ink); }
+.city-view-events { max-height: 145px; overflow: auto; }
+.city-view-events button { min-height: 40px; align-items: center; }
 .city-view-roster [hidden], .city-view-roster[hidden] { display: none; }
-body.overlooking-city #click-to-look, body.overlooking-city #prompt { visibility: hidden; }
+@media (max-width: 860px) {
+  .city-view-roster { left: 16px; top: 116px; }
+  .city-view-tools button, .city-view-feature :is(button, select), .city-view-roster .city-view-fold { height: 44px; }
+}
+@media (max-width: 660px) {
+  .city-view-roster { top: auto; bottom: 115px; max-height: 36dvh; padding: 14px; }
+  body.city-roster-open :is(.ow-minimap, .city-map-hint) { visibility: hidden; }
+}
+body.overlooking-city :is(#click-to-look, #prompt, #crosshair) { visibility: hidden; }
 /* The compass is for walking the streets: from above it says nothing, so the map goes without it. */
 body.overlooking-city #hud .ow-tp-btn, body.overlooking-city .ow-look, body.overlooking-city .ow-cwrap { display: none; }
-.resident-label small, .resident-home small { color: #ddddd0; }
-@media (max-width: 660px) {
-  .city-view-roster { top: auto; bottom: 115px; max-height: 36dvh; padding: 12px; }
-}
-.city-view-history { display: grid; gap: 8px; }
-.city-view-history label { display: grid; gap: 4px; padding: 0 4px; font-size: 15px; color: var(--r-ink2); }
-.city-view-history input { width: 100%; accent-color: var(--r-ink); }
-.city-view-events { display: grid; gap: 1px; max-height: 145px; overflow: auto; }
-.city-view-events button { min-height: 44px; border-radius: 12px; background: none; text-align: left; padding: 6px 10px; font-size: 15px; }
-.city-view-events button:hover { background: var(--r-dim); }
-
 /* ---- The city as a map ---- */
 body.overlooking-city #game { cursor: grab; }
 body.overlooking-city #game:active { cursor: grabbing; }
-.city-view-roster header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 0 4px; }
-.city-view-body { display: flex; flex-direction: column; gap: 12px; }
-/* Close: a quiet chip. */
-.city-view-roster .city-view-fold { flex: none; min-height: 34px; padding: 0 12px; border-radius: 999px; background: var(--r-dim); color: var(--r-ink2); font-size: 14px; font-weight: 500; }
-.city-view-roster .city-view-fold:hover { color: var(--r-ink); }
+@media (max-width: 700px) { body.overlooking-city .ow-nav { bottom: 290px; } }
+/* A phone on its side: over the small map there is no room for the note about the way, so it is across from the name of the city. */
+@media (max-height: 500px) { body.overlooking-city .ow-nav { left: auto; bottom: auto; right: 16px; top: 16px; } }
+@media (max-height: 500px) and (min-width: 701px) { body.overlooking-city.work-open .ow-nav { right: calc(var(--work-w) + 24px); } }
+
+/* Very far up the view is a flat map (overview.ts), under the tags and the panels. Only the city has a tag on it. */
+.city-overview { position: fixed; inset: 0; z-index: 1; width: 100vw; height: 100vh; pointer-events: none; }
+body.city-far #labels > :not(.city-pin) { visibility: hidden; }
+.city-pin {
+  /* The dot is on the spot. The name is over it, and leans away from an edge of the window (--lean). */
+  position: absolute; transform: translate(calc(-50% + var(--lean, 0px)), calc(-100% - 12px)); padding: 7px 12px; border-radius: 8px; white-space: nowrap;
+  background: var(--so-panel); color: var(--so-ink); font: 600 15px/1.2 var(--so-sans); letter-spacing: -.01em; box-shadow: 0 0 0 1px var(--so-line), var(--so-lift-2);
+}
+.city-pin::after {
+  content: ''; position: absolute; left: calc(50% - var(--lean, 0px)); bottom: -22px; width: 14px; height: 14px; margin-left: -10px; border-radius: 50%;
+  background: #1a1a18; border: 3px solid #fff; box-shadow: 0 1px 5px rgba(20, 20, 15, .45);
+}
+.city-pin.under { transform: translate(calc(-50% + var(--lean, 0px)), 12px); }
+.city-pin.under::after { top: -22px; bottom: auto; }
+.city-pin[hidden] { display: none; }
 
 /* The card over a place you clicked: what it is, and the way in. */
 .city-map-card {
-  --k-bg: #ffffff; --k-dim: #f4f4f2; --k-ink: #1a1a18; --k-ink2: #5a574f; --k-ink3: #6d6b63; --k-ok: #1f7a4d; --k-warn: #b45309; --k-bad: #b4372f;
-  --k-shadow: 0 1px 2px rgba(20, 20, 15, .08), 0 14px 36px rgba(20, 20, 15, .26);
-  position: fixed; z-index: 4; width: max-content; max-width: min(340px, calc(100vw - 24px)); transform: translateX(-50%);
-  display: grid; gap: 3px; padding: 18px 20px 18px; border-radius: 26px; pointer-events: auto;
-  background: var(--k-bg); color: var(--k-ink); box-shadow: var(--k-shadow);
-  font: 400 16px/1.4 Inter, system-ui, sans-serif; letter-spacing: 0; -webkit-font-smoothing: antialiased;
-}
-.city-map-card[data-theme="dark"] {
-  --k-bg: #17171a; --k-dim: #222226; --k-ink: #f2f2ef; --k-ink2: #b4b2ac; --k-ink3: #8c8a84; --k-ok: #4cc38a; --k-warn: #f5a524; --k-bad: #f2555a;
-  --k-shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 14px 36px rgba(0, 0, 0, .55);
+  position: fixed; z-index: 4; box-sizing: border-box; width: max-content; max-width: min(340px, calc(100vw - 24px)); transform: translateX(-50%);
+  display: grid; gap: 3px; padding: 18px; border: 1px solid var(--so-line); border-radius: var(--so-r-sheet); pointer-events: auto;
+  background: var(--so-panel); color: var(--so-ink); box-shadow: var(--so-lift-3);
+  font: 400 15px/1.45 var(--so-sans); letter-spacing: 0; -webkit-font-smoothing: antialiased;
 }
 .city-map-card[hidden] { display: none; }
-.city-map-card strong { display: flex; align-items: center; font-size: 20px; font-weight: 600; line-height: 1.25; letter-spacing: -.02em; overflow-wrap: anywhere; }
-body.overlooking-city .city-map-card strong .pmark { width: 28px; height: 28px; margin-right: 11px; border-radius: 9px; font-size: 11.5px; vertical-align: 0; }
-.city-map-card strong .pmark.logo img { width: 21px; height: 21px; }
-.city-map-card span { color: var(--k-ink2); overflow-wrap: anywhere; }
+.city-map-card strong { display: flex; align-items: center; font-size: 17px; font-weight: 600; line-height: 1.3; letter-spacing: -.015em; overflow-wrap: anywhere; }
+.city-map-card strong .pmark { width: 24px; height: 24px; margin-right: 9px; font-size: 10.5px; }
+.city-map-card strong .pmark.logo img { width: 18px; height: 18px; }
+.city-map-card span { color: var(--so-ink-2); overflow-wrap: anywhere; }
 .city-map-card-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
-.city-map-card button {
-  border: 0; border-radius: 999px; min-height: 44px; padding: 0 20px; font: inherit; font-weight: 600; cursor: pointer;
-  background: none; color: var(--k-ink2); transition: transform .12s ease, background .12s ease;
-}
-.city-map-card button:focus-visible { outline: 2px solid var(--k-ink); outline-offset: 2px; }
-.city-map-card button:first-child { background: var(--k-ink); color: var(--k-bg); }
-.city-map-card button:not(:first-child) { padding: 0 12px; }
-.city-map-card button:first-child:hover { transform: translateY(-1px); }
-.city-map-card button:not(:first-child):hover { background: var(--k-dim); color: var(--k-ink); }
+.city-map-card button:focus-visible { outline: 2px solid var(--so-ink); outline-offset: 2px; }
 .city-map-hint {
-  position: fixed; left: 50%; bottom: 26px; z-index: 3; transform: translateX(-50%); margin: 0; padding: 10px 18px; border-radius: 999px;
-  background: rgba(255, 255, 255, .94); color: #1a1a18; font: 500 15px/1.3 Inter, system-ui, sans-serif; white-space: nowrap;
-  box-shadow: 0 1px 2px rgba(20, 20, 15, .08), 0 10px 28px rgba(20, 20, 15, .2); pointer-events: none;
+  position: fixed; left: 50%; bottom: 26px; z-index: 3; transform: translateX(-50%); margin: 0; padding: 10px 16px; border: 1px solid var(--so-line); border-radius: var(--so-r-ctl);
+  background: var(--so-panel); color: var(--so-ink-2); font: 400 15px/1.4 var(--so-sans); white-space: nowrap; box-shadow: var(--so-lift-2); pointer-events: none;
 }
-.city-map-hint[hidden] { display: none; }
+.city-map-hint[hidden], body.work-open .city-map-hint { display: none; }
+/* In a narrow window it stands between the small map and the bot. */
+@media (min-width: 661px) and (max-width: 900px) { .city-map-hint { left: calc(50% + 60px); width: max-content; max-width: calc(100vw - 292px); box-sizing: border-box; white-space: normal; text-align: center; } }
 @media (max-width: 660px) {
-  /* The small map stays in the right corner below the hint. */
+  /* The small map stays in the left corner below the hint. */
   .city-map-hint { white-space: normal; text-align: center; width: max-content; max-width: calc(100vw - 32px); bottom: 200px; }
   body.overlooking-city .ow-minimap { width: 104px; height: 104px; }
 }
 
 /* The web demo's one next step, over the quiet city (main.ts). The help line takes its place when it is shown. */
 .city-first-task {
-  position: fixed; left: 50%; bottom: 28px; z-index: 3; transform: translateX(-50%); min-height: 52px; padding: 0 28px; border: 0; border-radius: 999px;
-  background: #1a1a18; color: #fff; font: 600 17px/1 Inter, system-ui, sans-serif; white-space: nowrap; pointer-events: auto; cursor: pointer;
-  box-shadow: 0 1px 2px rgba(20, 20, 15, .1), 0 12px 32px rgba(20, 20, 15, .34); transition: transform .15s ease;
+  position: fixed; left: 50%; bottom: 28px; z-index: 3; transform: translateX(-50%); pointer-events: auto; box-shadow: var(--so-lift-3);
 }
-.city-first-task:hover { transform: translate(-50%, -1px); }
-.city-first-task:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
+.city-first-task:focus-visible { outline: 3px solid var(--so-panel); outline-offset: 3px; }
 .city-first-task[hidden] { display: none; }
-body:has(.city-first-task:not([hidden])) .city-map-hint { bottom: 96px; }
+@media (min-width: 661px) { body:has(.city-first-task:not([hidden])) .city-map-hint { bottom: 96px; } }
 @media (max-width: 660px) {
-  /* Beside the small map in the right corner. */
-  .city-first-task { left: 16px; bottom: calc(24px + env(safe-area-inset-bottom, 0px)); transform: none; padding: 0 22px; }
-  .city-first-task:hover { transform: none; }
+  /* Between the small map and the bot. */
+  .city-first-task { left: calc(50% + 20px); bottom: calc(18px + env(safe-area-inset-bottom, 0px)); }
 }
-
-/* Names on the map: white tags that read at a glance, a dot where the thing is. */
-body.overlooking-city .wlabel {
-  padding: 5px 11px; border: 0; border-radius: 999px; background: rgba(255, 255, 255, .95); color: #1a1a18;
-  font-size: 13px; font-weight: 600; box-shadow: 0 1px 2px rgba(20, 20, 15, .1), 0 6px 18px rgba(20, 20, 15, .18);
-}
-body.overlooking-city .wlabel small { color: #5a574f; font-weight: 500; }
-/* A building where nothing is happening: only its name, so the building and its windows stay in view. */
-body.overlooking-city .wlabel.quiet {
-  padding: 0 2px; border-radius: 0; background: none; box-shadow: none; color: #fff; font-weight: 600;
-  text-shadow: 0 0 2px rgba(12, 14, 20, .95), 0 0 6px rgba(12, 14, 20, .8), 0 1px 12px rgba(12, 14, 20, .55);
-}
-body.overlooking-city .wlabel.quiet small { color: rgba(255, 255, 255, .86); }
-body.overlooking-city .wlabel.agent small { color: #1f7a4d; font-weight: 600; }
-body.overlooking-city .wlabel.agent::before, body.overlooking-city .wlabel.workplace::before {
-  content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 7px; border-radius: 50%; background: #8c8a84; vertical-align: 1px;
-}
-body.overlooking-city .wlabel.agent::before { background: #1f7a4d; animation: city-map-pulse 1.6s ease-in-out infinite; }
-/* A building's tag in the tone of its news: someone on the way, someone waiting for you, something gone wrong. */
-body.overlooking-city .wlabel.tone-way small { color: #5a574f; }
-body.overlooking-city .wlabel.tone-way::before { background: #8c8a84; }
-body.overlooking-city .wlabel.tone-wait small { color: #b45309; }
-body.overlooking-city .wlabel.tone-wait::before { background: #b45309; }
-body.overlooking-city .wlabel.tone-error small { color: #b4372f; }
-body.overlooking-city .wlabel.tone-error::before { background: #b4372f; animation: none; }
-/* A project's mark on its tag: its logo, or its initials on its own color (the color of the band around its roof). */
-.pmark { display: none; }
-body.overlooking-city .pmark, .city-map-card .pmark {
-  display: inline-grid; place-items: center; flex: none; width: 20px; height: 20px; margin-right: 7px; border-radius: 6px; vertical-align: -5px;
-  background: var(--pc, #475569); color: #fff; font: 700 9.5px/1 Inter, system-ui, sans-serif; font-style: normal; letter-spacing: .02em; text-shadow: none;
-}
-.pmark.logo { background: #fff; box-shadow: inset 0 0 0 1px rgba(20, 20, 15, .12); }
-.pmark.logo img { width: 15px; height: 15px; object-fit: contain; border-radius: 3px; }
-body.overlooking-city .wlabel.project { padding-left: 6px; }
-body.overlooking-city .wlabel.project.quiet { padding-left: 2px; }
-body.overlooking-city .wlabel.project.quiet .pmark { box-shadow: 0 0 0 1.5px rgba(255, 255, 255, .9), 0 1px 6px rgba(12, 14, 20, .5); }
-/* Work going on in there: a ring around the mark that breathes, in the tone of the news. */
-body.overlooking-city .wlabel.project::before { display: none; }
-body.overlooking-city .wlabel.project.agent .pmark { outline: 2px solid #1f7a4d; outline-offset: 1.5px; animation: city-mark-pulse 1.6s ease-in-out infinite; }
-body.overlooking-city .wlabel.project.tone-way .pmark { outline-color: #8c8a84; }
-body.overlooking-city .wlabel.project.tone-wait .pmark { outline-color: #b45309; }
-body.overlooking-city .wlabel.project.tone-error .pmark { outline-color: #b4372f; animation: none; }
-@keyframes city-mark-pulse { 0%, 100% { outline-offset: 1.5px; } 50% { outline-offset: 3px; } }
-@media (prefers-reduced-motion: reduce) { body.overlooking-city .wlabel.project.agent .pmark { animation: none; } }
-body.overlooking-city .wlabel.resident-label::before { display: none; }
-/* An agent's tag carries its project and step, cut short so a long one never covers the street. */
-.wlabel.resident-label b { display: inline-block; max-width: 22ch; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; font-weight: inherit; }
-body.overlooking-city .wlabel.you::after, body.overlooking-city .bot-pin {
-  content: ''; position: absolute; left: 50%; bottom: -13px; width: 9px; height: 9px; margin-left: -6px; border-radius: 50%;
-  background: #1f7a4d; border: 2px solid #fff; box-shadow: 0 1px 4px rgba(20, 20, 15, .4);
-}
-/* An agent's tag wears the app icon of the company whose model it runs on (drawn from `BRANDS`, see brand.ts). */
-.bot-chip, .bot-pin { display: none; }
-body.overlooking-city .bot-chip {
-  display: inline-block; position: relative; width: 20px; height: 20px; margin: -2px 8px -2px -4px; vertical-align: -4px; border-radius: 6px;
-  background: #6f7c8b; box-shadow: 0 0 0 1px rgba(20, 20, 15, .14);
-}
-body.overlooking-city .bot-pin { display: block; }
-body.overlooking-city .wlabel.you { background: #1a1a18; color: #fff; }
-body.overlooking-city .wlabel.you::after { background: #1a1a18; }
-body.overlooking-city .wlabel.resident-home { background: rgba(255, 255, 255, .8); font-weight: 500; }
-@keyframes city-map-pulse { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(.62); opacity: .55; } }
-@media (prefers-reduced-motion: reduce) { body.overlooking-city .wlabel.agent::before { animation: none; } }
-
-body.overlooking-city .wlabel.project.done .pmark { filter: grayscale(.85); }

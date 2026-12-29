@@ -7,7 +7,7 @@ import { esc } from '../interact.ts';
 import { canvas, texFrom, wrapText } from '../interiorArt.ts';
 import { openPanel } from '../ui/panel.ts';
 
-const FONT = 'Inter, system-ui, sans-serif';
+const FONT = 'Geist, system-ui, sans-serif';
 
 /** Cardboard for people's PRs; Claude's clay with teal tape for anything an agent made. */
 export type CrateKind = 'pr' | 'agent-pr';
@@ -152,12 +152,12 @@ function ago(iso: string) {
 /** The parcel shelf, up close: every open pull request, the one you picked first. */
 export function openPrShelf(repo: string, prs: PulsePr[], first?: number) {
   const list = [...prs].sort((a, b) => (a.number === first ? -1 : b.number === first ? 1 : 0));
-  const panel = openPanel({ title: 'Pull requests', subtitle: `${esc(repo)} · ${prs.length} open`, avatar: '⇄', color: '#4fd1ff' });
+  const panel = openPanel({ title: 'Pull Requests', subtitle: `${esc(repo)} · ${prs.length} open` });
   panel.body.innerHTML = list.length
     ? list.map((p) => `
-      <a class="pr-row" href="${esc(p.url)}" target="_blank" rel="noopener" style="display:block;padding:10px 12px;margin:6px 0;border-radius:10px;background:rgba(255,255,255,0.05);color:inherit;text-decoration:none${p.number === first ? ';outline:1px solid #4fd1ff' : ''}">
-        <b>#${p.number}</b> ${esc(p.title)}${p.isDraft ? ' <span class="muted">draft</span>' : ''}
-        <div class="muted" style="font-size:12px;margin-top:3px">${esc(p.author)}${p.isAgent ? ' · <span class="tag agent">AI agent</span>' : ''} · opened ${ago(p.createdAt)}</div>
+      <a class="list-item pr-row" href="${esc(p.url)}" target="_blank" rel="noopener">
+        <b>#${p.number} ${esc(p.title)}</b>
+        <small>${esc(p.author)}${p.isAgent ? ' · AI agent' : ''}${p.isDraft ? ' · Draft' : ''} · opened ${ago(p.createdAt)}</small>
       </a>`).join('')
     : '<p class="muted">No open pull requests. The shelf is empty.</p>';
   panel.footer.innerHTML = `<div style="flex:1"></div><button class="btn primary">Done</button>`;

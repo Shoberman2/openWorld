@@ -5,6 +5,7 @@
 import { bearing, haversine } from '../earth/frame.ts';
 import { prefs, onPrefs } from '../prefs.ts';
 import { keymap } from '../keymap.ts';
+import { tell } from '../esc.ts';
 import './hud.css';
 
 export interface HudFrame {
@@ -19,9 +20,8 @@ export interface HudFrame {
   sub?: string;
   mode: 'walk' | 'fly' | 'indoors';
   waypoint: { lat: number; lon: number; name: string } | null;
-  imperial: boolean;
-  /** Real weather line from the game; falls back to a made-up one. */
-  weather?: string;
+  /** The weather in a line. */
+  weather: string;
   /** Optional extra status, e.g. "on road", "on roof". */
   surface?: string;
   /** The building in the middle of the view ("Chrysler Building · 405 Lexington Ave"). */
@@ -38,7 +38,7 @@ export interface Hud {
   update(f: HudFrame): void;
   setMode(id: string): void;
   setVisible(on: boolean): void;
-  /** The Teleport button (bottom right) was pressed: open the map in teleport mode. */
+  /** The Teleport button (bottom left) was pressed: open the map in teleport mode. */
   onTeleport: (() => void) | null;
   /** Latest location lines (kept current even while the card is hidden), for Settings. */
   location: HudLocation;
@@ -53,41 +53,17 @@ const DIRS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
 const PX_PER_DEG = 3.2;
 const STRIP_W = 460;
 
-export const ATTRIBUTION = 'Terrain © Mapterhorn, Copernicus · Imagery: Sentinel-2 cloudless 2016 (EOX) · © OpenMapTiles, © OpenStreetMap contributors';
+export const ATTRIBUTION = 'Buildings, streets, trees and aerial photo: City of New York (NYC Open Data) · Terrain © Mapterhorn, Copernicus · Imagery: Sentinel-2 cloudless 2016 (EOX) · © OpenMapTiles, © OpenStreetMap contributors';
 
 function esc(s: string) {
   return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 }
 
-export function formatDistance(m: number, imperial: boolean) {
-  if (imperial) {
-    const ft = m * 3.28084;
-    if (ft < 1000) return `${Math.round(ft / 10) * 10} ft`;
-    const mi = m / 1609.344;
-    return mi < 10 ? `${mi.toFixed(1)} mi` : `${Math.round(mi).toLocaleString()} mi`;
-  }
-  if (m < 1000) return `${Math.round(m / 5) * 5} m`;
-  const km = m / 1000;
-  return km < 10 ? `${km.toFixed(1)} km` : `${Math.round(km).toLocaleString()} km`;
-}
-
-/** Plausible weather for a place and hour, stable over the hour (no network). */
-function fakeWeather(lat: number, lon: number, localTime: string, imperial: boolean) {
-  const h = (() => { const m = /(\d+):(\d+)\s*(AM|PM)?/i.exec(localTime); if (!m) return 12; let hh = Number(m[1]) % 12; if (m[3]?.toUpperCase() === 'PM') hh += 12; if (!m[3]) hh = Number(m[1]); return hh + Number(m[2]) / 60; })();
-  const day = Math.floor(Date.now() / 86400000);
-  const seed = Math.sin(day * 12.9898 + Math.round(lat) * 78.233 + Math.round(lon) * 37.719) * 43758.5453;
-  const r = seed - Math.floor(seed);
-  const month = new Date().getUTCMonth();
-  const summer = lat >= 0 ? Math.cos(((month - 6.5) / 12) * Math.PI * 2) : -Math.cos(((month - 6.5) / 12) * Math.PI * 2);
-  const base = 27 - Math.abs(lat) * 0.42 + summer * Math.min(14, Math.abs(lat) * 0.35);
-  const diurnal = -Math.cos(((h - 3) / 24) * Math.PI * 2) * 5;
-  const c = base + diurnal + (r - 0.5) * 6;
-  const sky = ['Sunny', 'Mostly sunny', 'Partly sunny', 'Partly cloudy', 'Mostly cloudy', 'Light breeze, clear'][Math.floor(r * 6)];
-  const night = h < 6 || h > 20;
-  const label = night ? sky.replace('Sunny', 'Clear').replace('sunny', 'clear') : sky;
-  const wind = Math.round(3 + r * 14);
-  const from = DIRS[Math.floor(r * 97) % 8];
-  return imperial ? `${label} · ${Math.round(c * 9 / 5 + 32)} °F · wind ${wind} mph from the ${from}` : `${label} · ${Math.round(c)} °C · wind ${Math.round(wind * 1.609)} km/h from the ${from}`;
+export function formatDistance(m: number) {
+  const ft = m * 3.28084;
+  if (ft < 1000) return `${Math.round(ft / 10) * 10} ft`;
+  const mi = m / 1609.344;
+  return mi < 10 ? `${mi.toFixed(1)} mi` : `${Math.round(mi).toLocaleString()} mi`;
 }
 
 export function installHud(): Hud {
@@ -146,7 +122,7 @@ export function installHud(): Hud {
   const location: HudLocation = { coord: '', alt: '', hdg: '', weather: '', place: '', time: '' };
   const look = q('.ow-look'), lookTitle = q('.ow-look b'), lookSub = q('.ow-look span');
   let lookKey = '';
-  // Teleport (bottom right): opens the map framed on your buildings; click one to go inside.
+  // Teleport (bottom left): opens the map framed on your buildings; click one to go inside.
   const tpBtn = q<HTMLButtonElement>('.ow-tp-btn'), tpKey = q('.ow-tp-key');
   const showKey = () => { tpKey.textContent = keymap.label('map'); };
   showKey();
@@ -156,7 +132,6 @@ export function installHud(): Hud {
   const setMode = (_id: string) => {};
 
   let slow = 0;
-  let wxText = '', wxAt = 0;
   const api: Hud = {
     onTeleport: null,
     el,
@@ -166,7 +141,7 @@ export function installHud(): Hud {
     update(f) {
       const h = ((f.heading % 360) + 360) % 360;
       strip.style.transform = `translateX(${STRIP_W / 2 - (h + 360) * PX_PER_DEG}px)`;
-      deg.textContent = `${Math.round(h) % 360}°`;
+      tell(deg, `${Math.round(h) % 360}°`);
 
       if (f.waypoint) {
         const here = { lat: f.lat, lon: f.lon };
@@ -181,13 +156,13 @@ export function installHud(): Hud {
         pin.classList.toggle('edge', Math.abs(rel) > half);
         cdist.classList.remove('hidden');
         cdist.style.left = `${x}px`;
-        cdist.textContent = formatDistance(dist, f.imperial);
+        tell(cdist, formatDistance(dist));
         nav.classList.remove('hidden');
         navArrow.style.transform = `rotate(${rel}deg)`;
-        navDist.textContent = formatDistance(dist, f.imperial);
+        tell(navDist, formatDistance(dist));
         const a = Math.abs(rel);
-        navDir.textContent = dist < 25 ? 'You have arrived' : a < 20 ? 'Straight ahead' : a > 150 ? 'Behind you' : rel < 0 ? (a < 60 ? 'Bear left' : 'To your left') : (a < 60 ? 'Bear right' : 'To your right');
-        navName.textContent = f.waypoint.name;
+        tell(navDir, dist < 25 ? 'You have arrived' : a < 20 ? 'Straight ahead' : a > 150 ? 'Behind you' : rel < 0 ? (a < 60 ? 'Bear left' : 'To your left') : (a < 60 ? 'Bear right' : 'To your right'));
+        tell(navName, f.waypoint.name);
       } else {
         pin.classList.add('hidden');
         cdist.classList.add('hidden');
@@ -208,22 +183,20 @@ export function installHud(): Hud {
       slow = 6;
       const ns = f.lat >= 0 ? 'N' : 'S', ew = f.lon >= 0 ? 'E' : 'W';
       location.coord = `${Math.abs(f.lat).toFixed(5)}° ${ns}, ${Math.abs(f.lon).toFixed(5)}° ${ew}`;
-      const len = (m: number) => (f.imperial ? `${Math.round(m * 3.28084).toLocaleString()} ft` : `${Math.round(m).toLocaleString()} m`);
+      const len = (m: number) => `${Math.round(m * 3.28084).toLocaleString()} ft`;
       location.alt = `Alt ${len(f.altitude)} · AGL ${len(Math.max(0, f.agl))}${f.surface ? ` · ${f.surface}` : ''}`;
-      const spd = f.imperial ? `${Math.round(f.speed * 2.23694)} mph` : `${Math.round(f.speed * 3.6)} km/h`;
+      const spd = `${Math.round(f.speed * 2.23694)} mph`;
       location.hdg = `Hdg ${String(Math.round(h) % 360).padStart(3, '0')}° · Pitch ${Math.round(f.pitch)}° · ${spd}`;
-      if (f.weather) wxText = f.weather;
-      else if (Date.now() - wxAt > 20000) { wxText = fakeWeather(f.lat, f.lon, f.localTime, f.imperial); wxAt = Date.now(); }
-      location.weather = wxText;
+      location.weather = f.weather;
       location.place = f.sub ? `${f.place} · ${f.sub}` : f.place;
       location.time = f.localTime;
       if (!prefs.showLocation) return;
-      coord.textContent = location.coord;
-      alt.textContent = location.alt;
-      hdg.textContent = location.hdg;
-      wx.textContent = location.weather;
-      place.textContent = location.place;
-      time.textContent = location.time;
+      tell(coord, location.coord);
+      tell(alt, location.alt);
+      tell(hdg, location.hdg);
+      tell(wx, location.weather);
+      tell(place, location.place);
+      tell(time, location.time);
     },
     forget() {
       for (const line of [place, navName, lookTitle, lookSub]) line.textContent = '';

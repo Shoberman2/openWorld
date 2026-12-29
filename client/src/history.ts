@@ -17,18 +17,6 @@ export interface ReplayDeps {
   film: { firework(repo: string, big?: boolean): void; spark(p: THREE.Vector3, v: THREE.Vector3, c: THREE.Color, max?: number): void };
 }
 
-/** What the film is saying right now (drawn as DOM text here, and burned into a recording by clip.ts). */
-export interface ReplayOverlay {
-  date: string;
-  commits: number;
-  /** The milestone on screen, and how visible it is (0..1). */
-  caption: string;
-  captionAlpha: number;
-  approximate: boolean;
-  /** 0..1 through the building's life. */
-  progress: number;
-}
-
 interface Milestone { at: number; kind: 'first' | 'release' | 'join' | 'busy' | 'made'; text: string; who?: string; tag?: string; s: number }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -153,16 +141,18 @@ const FRAG = /* glsl */ `
   }`;
 
 export class HistoryReplay {
-  readonly duration: number;
-  readonly overlay: ReplayOverlay = { date: '', commits: 0, caption: '', captionAlpha: 0, approximate: false, progress: 0 };
   private mesh: THREE.Mesh;
   private mat: THREE.ShaderMaterial;
-  private el: HTMLDivElement | null = null;
+  /** What it says on the screen: the date, the commits so far and the milestone. */
+  private el = document.createElement('div');
+  private lines: HTMLElement[];
   private tl: ReturnType<typeof timeline>;
   private base: number; private top: number;
   private buildY: number;
   private next = 0;
   private queue: Milestone[] = [];
+  /** The milestone on screen, and for how long it has been. */
+  private caption = '';
   private captionT = 99;
   private fired = 0;
   private sparkDebt = 0;
@@ -175,11 +165,9 @@ export class HistoryReplay {
   private hot = new THREE.Color(2.4, 2.2, 1.9);
   private ink: THREE.Color;
 
-  /** `dom`: show the ticker and captions on screen. `showSigns`: false keeps the project's sign and logo off (a private repo). */
-  constructor(private d: ReplayDeps, private site: Site, parts: FilmPart[], private history: RepoHistory, opts: { duration?: number; dom?: boolean; showSigns?: boolean } = {}) {
-    this.duration = opts.duration ?? replaySeconds(history);
+  /** `duration`: how many seconds the film runs. */
+  constructor(private d: ReplayDeps, private site: Site, parts: FilmPart[], private history: RepoHistory, private duration: number) {
     this.tl = timeline(history);
-    this.overlay.approximate = history.approximate;
     const all = parts.length ? parts : [{ ring: site.footprint ?? [], base: site.door.y, top: site.top.y }];
     this.base = Math.min(site.door.y, ...all.map((p) => p.base));
     this.top = Math.max(site.top.y, ...all.map((p) => p.top));
@@ -234,17 +222,14 @@ export class HistoryReplay {
     // The project's sign, logo and lobby wait until the ground floor is up.
     this.signs = d.scene.getObjectByName(`repo:${site.repo.name}`) ?? null;
     if (this.signs) { this.signsWere = this.signs.visible; this.signs.visible = false; }
-    this.showSigns = opts.showSigns !== false;
 
-    if (opts.dom !== false) {
-      this.el = document.createElement('div');
-      this.el.className = 'ow-replay ow-cine';
-      this.el.innerHTML = `<div class="ow-replay-date"></div><div class="ow-replay-count"></div><div class="ow-replay-cap"></div>${history.approximate ? '<div class="ow-replay-note">Approximate: GitHub could not give this repo\'s history, so the growth is spread evenly.</div>' : ''}`;
-      document.body.append(this.el);
-    }
+    this.el.className = 'ow-replay ow-cine';
+    const line = (cls: string, text = '') => { const n = document.createElement('div'); n.className = cls; n.textContent = text; this.el.append(n); return n; };
+    this.lines = ['ow-replay-date', 'ow-replay-count', 'ow-replay-cap'].map((cls) => line(cls));
+    if (history.approximate) line('ow-replay-note', "Approximate: GitHub could not give this repo's history, so the growth is spread evenly.");
+    document.body.append(this.el);
     this.update(0, 0);
   }
-  private showSigns: boolean;
 
   /** `time`: seconds into the film. The build runs from a short hold at the start to the finale. */
   update(time: number, dt: number) {
@@ -258,7 +243,7 @@ export class HistoryReplay {
     this.mat.uniforms.uBuild.value = this.buildY;
     this.mat.uniforms.uLine.value = THREE.MathUtils.clamp(h * 0.02, 0.9, 3);
     this.mesh.visible = this.buildY < this.top + 2;
-    if (this.signs) this.signs.visible = this.showSigns && this.signsWere && this.buildY > this.base + Math.min(5, h * 0.3);
+    if (this.signs) this.signs.visible = this.signsWere && this.buildY > this.base + Math.min(5, h * 0.3);
 
     // Sparks along the construction line while it is moving.
     const rising = this.buildY - before;
@@ -279,13 +264,12 @@ export class HistoryReplay {
     // Milestones: as the film passes each one it joins the line; they take turns on screen.
     while (this.next < this.tl.milestones.length && (this.tl.milestones[this.next].s <= x || x >= 1) && time >= 0.5) this.queue.push(this.tl.milestones[this.next++]);
     this.captionT += dt;
-    const o = this.overlay;
     if (this.queue.length && this.captionT > (this.queue.length > 2 ? 0.75 : 1.25)) {
       const m = this.queue.shift()!;
       // Several of a kind at once read as one line.
       let more = 0, last = m;
       while (this.queue.length && this.queue[0].kind === m.kind && (m.kind === 'release' || m.kind === 'join')) { last = this.queue.shift()!; more++; }
-      o.caption = !more ? m.text : m.kind === 'release' ? `Released ${last.tag} · ${more + 1} releases` : `${m.who} and ${more} more joined`;
+      this.caption = !more ? m.text : m.kind === 'release' ? `Released ${last.tag} · ${more + 1} releases` : `${m.who} and ${more} more joined`;
       this.captionT = 0;
     }
     // The finale: fireworks off the roof, and the building's whole story in one line.
@@ -294,21 +278,12 @@ export class HistoryReplay {
     if (time > D - finale + 1.2 && !this.queue.length && this.fired && !this.summed && this.captionT > 1) {
       this.summed = true;
       const h2 = this.history, people = h2.contributors.filter((c) => !/\[bot\]$/.test(c.login)).length;
-      o.caption = [plural(h2.totalCommits, 'commit'), h2.releases.length ? plural(h2.releases.length, 'release') : '', people > 1 ? plural(people, 'contributor') : ''].filter(Boolean).join(' · ');
+      this.caption = [plural(h2.totalCommits, 'commit'), h2.releases.length ? plural(h2.releases.length, 'release') : '', people > 1 ? plural(people, 'contributor') : ''].filter(Boolean).join(' · ');
       this.captionT = 0;
     }
-    o.captionAlpha = o.caption ? THREE.MathUtils.clamp(this.captionT / 0.25, 0, 1) * (this.summed ? 1 : THREE.MathUtils.clamp((3.2 - this.captionT) / 0.5, 0, 1)) : 0;
-    o.date = monthYear(now.ms);
-    o.commits = Math.round(now.commits);
-    o.progress = x;
-    if (this.el) {
-      const [date, count, cap] = this.el.children as unknown as HTMLElement[];
-      if (date.textContent !== o.date) date.textContent = o.date;
-      const c = plural(o.commits, 'commit');
-      if (count.textContent !== c) count.textContent = c;
-      if (cap.textContent !== o.caption) cap.textContent = o.caption;
-      cap.style.opacity = String(o.captionAlpha);
-    }
+    const alpha = this.caption ? THREE.MathUtils.clamp(this.captionT / 0.25, 0, 1) * (this.summed ? 1 : THREE.MathUtils.clamp((3.2 - this.captionT) / 0.5, 0, 1)) : 0;
+    [monthYear(now.ms), plural(Math.round(now.commits), 'commit'), this.caption].forEach((text, i) => { if (this.lines[i].textContent !== text) this.lines[i].textContent = text; });
+    this.lines[2].style.opacity = String(alpha);
   }
   private summed = false;
 
@@ -317,8 +292,7 @@ export class HistoryReplay {
     this.d.scene.remove(this.mesh);
     this.mesh.geometry.dispose();
     this.mat.dispose();
-    this.el?.remove();
-    this.el = null;
+    this.el.remove();
     if (this.signs) this.signs.visible = this.signsWere;
   }
 }

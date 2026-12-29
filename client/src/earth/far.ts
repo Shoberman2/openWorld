@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import type { GeoFrame } from './frame.ts';
 import type { Pool } from './pool.ts';
 import type { FarOut } from './build/far.ts';
-import { meshGeometry } from './chunks.ts';
+import { groundPicture, meshGeometry } from './chunks.ts';
 import { farMaterial } from './style.ts';
 
 /** 1 / (2 · Earth radius): a point d meters away sits d²·k lower than the tangent plane. */
@@ -36,7 +36,7 @@ export class FarTerrain {
       ring(12, (agl, sp) => (sp > 1500 ? -1 : agl > 2500 ? Math.max(this.radius, 4) : agl > 600 ? Math.max(this.radius, 3) : this.radius), 1.5),
       // Only worth it once you can see that far: from ~1.2 km up.
       ring(9, (agl, sp) => (agl <= 1200 ? -1 : sp > 6000 ? 1 : this.radius > 1 ? (agl > 5000 ? 3 : 2) : 1), 60),
-      // At cruise altitude (and in autopilot, where you cover 30+ km a second) a coarse continental
+      // At cruise altitude (and in autopilot, where you cover 30+ km a second) a coarse
       // ring keeps something under you while the sharper rings catch up.
       ring(7, (agl) => (agl > 4000 ? 2 : -1), 250),
     ];
@@ -84,7 +84,7 @@ export class FarTerrain {
       const n = 2 ** ring.z;
       const frame = this.frame;
       this.pool.far({ z: ring.z, tx: ((tx % n) + n) % n, ty, k: frame.k, e0: this.e0 },
-        // The coarse rings are cheap per area: the continental one first (it's what you see at speed),
+        // The coarse rings are cheap per area: the widest one first (it's what you see at speed),
         // then the near ring's closest tiles, then the rest.
         () => (ring.z < 9 ? 0 : ring.z < 12 ? 6000 : 4000) + Math.hypot(rect.x0 + rect.size / 2 - p.x, rect.z0 + rect.size / 2 - p.z) * (ring.z < 12 ? 0.05 : 1),
         () => ring.want.has(key))
@@ -98,14 +98,11 @@ export class FarTerrain {
   private install(ring: Ring, key: string, tx: number, ty: number, o: FarOut, builtK = this.frame.k) {
     let tex: THREE.Texture | null = null;
     if (o.tex) {
-      tex = new THREE.Texture(o.tex as unknown as HTMLImageElement);
-      tex.flipY = false;
-      tex.colorSpace = THREE.SRGBColorSpace;
+      tex = groundPicture(o.tex);
       tex.anisotropy = 4;
-      tex.needsUpdate = true;
     }
     const m = new THREE.Mesh(meshGeometry(o.ground), curved(farMaterial(tex)));
-    // Placed by the unwrapped tile index, so a ring that crosses the antimeridian lines up.
+    // Placed by the index of its tile.
     const r = this.frame.tileRect(o.z, tx, ty);
     // Slightly below the detailed ground so seams never show it on top; coarser rings lower still.
     m.position.set(r.x0, -ring.drop, r.z0);

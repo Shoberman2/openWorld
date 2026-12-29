@@ -29,6 +29,16 @@ export interface Way {
   through?: boolean;
 }
 
+/** Node keys count half units of the map's grid, and a map tile is this many of them on a side (see `nodeKey` in build/chunk.ts). */
+const TILE_SIDE = 8192;
+/** A road cut at the edge of two tiles lands on each side to within this many half units (under a meter): the tiles round it on their own. */
+const SEAM_SLACK = 3;
+/**
+ * ... and at the same height, give or take the slope of that meter. Two ends this far apart (meters) are two roads, one
+ * over the other: no deck is that low over a street.
+ */
+const SEAM_RISE = 3;
+
 export class RoadNet {
   nodes = new Map<string, NNode>();
   private byOwner = new Map<string, NEdge[]>();
@@ -39,16 +49,25 @@ export class RoadNet {
 
   add(owner: string, list: EdgeData[], x0: number, z0: number, signals: SignalData[]) {
     this.remove(owner);
-    const mine: NEdge[] = [];
+    const mine: NEdge[] = [], ends = new Map<string, number[]>();
+    for (const d of list) for (const [key, y] of [[d.a, d.ys[0]], [d.b, d.ys[d.ys.length - 1]]] as const) {
+      const ys = ends.get(key);
+      if (ys) ys.push(y); else ends.set(key, [y]);
+    }
+    const met = this.meet(ends);
     const node = (key: string, x: number, z: number, y: number) => {
-      let n = this.nodes.get(key);
-      if (!n) this.nodes.set(key, (n = { id: this.nid++, key, x, z, y, edges: [], signal: false, phase: 0, ref: 0, maxW: 0 }));
+      let n = met.get(key);
+      if (!n) {
+        n = { id: this.nid++, key, x, z, y, edges: [], signal: false, phase: 0, ref: 0, maxW: 0 };
+        this.nodes.set(key, n); met.set(key, n);
+      }
       return n;
     };
     for (const d of list) {
       const pts = d.pts.map((v, i) => v + (i % 2 ? z0 : x0));
       const m = pts.length;
       const a = node(d.a, pts[0], pts[1], d.ys[0]), b = node(d.b, pts[m - 2], pts[m - 1], d.ys[d.ys.length - 1]);
+      pts[0] = a.x; pts[1] = a.z; pts[m - 2] = b.x; pts[m - 1] = b.z;
       const cum = [0];
       for (let i = 2; i < m; i += 2) cum.push(cum[cum.length - 1] + Math.hypot(pts[i] - pts[i - 2], pts[i + 1] - pts[i - 1]));
       const e: NEdge = { id: this.eid++, a, b, pts, ys: d.ys, cum, len: cum[cum.length - 1], width: d.width, lanesF: d.lanesF, lanesB: d.lanesB, cls: d.cls, name: d.name, bridge: d.bridge, drive: d.drive, walk: d.walk, owner, alive: true };
@@ -57,11 +76,41 @@ export class RoadNet {
       mine.push(e);
     }
     for (const sg of signals) {
-      const n = this.nodes.get(sg.key);
+      const n = met.get(sg.key) ?? this.nodes.get(sg.key);
       if (n) { n.signal = true; n.phase = sg.phase; n.ref = sg.ref; }
     }
     this.byOwner.set(owner, mine);
     this.version++;
+  }
+
+  /**
+   * Which of a tile's road ends are points the network already has. The same key is the same point. Along the
+   * edge two tiles share, the tile next door can have it a rounding away: of those the nearest pair up first,
+   * where a road comes in at the height the other goes on at (a street does not go on along the bridge over it).
+   * Each point is taken once, so two ends of one tile never become one, whatever order roads and tiles come in.
+   * `ends`: how high the tile's roads are at each of its road ends.
+   */
+  private meet(ends: Map<string, number[]>) {
+    const met = new Map<string, NNode>(), taken = new Set<NNode>();
+    const take = (key: string, n: NNode) => { met.set(key, n); taken.add(n); };
+    for (const key of ends.keys()) { const n = this.nodes.get(key); if (n) take(key, n); }
+    const pairs: { key: string; n: NNode; off: number; sum: number }[] = [];
+    // (By the roads that are there now: a point outlives the tile that made it.)
+    const level = (n: NNode, ys: number[]) => n.edges.some((e) => ys.some((y) =>
+      (e.a === n && Math.abs(e.ys[0] - y) < SEAM_RISE) || (e.b === n && Math.abs(e.ys[e.ys.length - 1] - y) < SEAM_RISE)));
+    for (const [key, ys] of ends) {
+      if (met.has(key)) continue;
+      const [x, y] = key.split(',').map(Number);
+      for (let s = -SEAM_SLACK; s <= SEAM_SLACK; s++) {
+        const down = x % TILE_SIDE === 0 && this.nodes.get(`${x},${y + s}`), across = y % TILE_SIDE === 0 && this.nodes.get(`${x + s},${y}`);
+        if (down && level(down, ys)) pairs.push({ key, n: down, off: Math.abs(s), sum: 2 * y + s });
+        if (across && level(across, ys)) pairs.push({ key, n: across, off: Math.abs(s), sum: 2 * x + s });
+      }
+    }
+    // Of two as near, the one farther along: the same choice from either side of the edge.
+    pairs.sort((p, q) => p.off - q.off || q.sum - p.sum);
+    for (const { key, n } of pairs) if (!met.has(key) && !taken.has(n)) take(key, n);
+    return met;
   }
 
   remove(owner: string) {
@@ -82,11 +131,12 @@ export class RoadNet {
     if (this.cache.v === this.version) return;
     const drive: NEdge[] = [], walk: NEdge[] = [];
     for (const list of this.byOwner.values()) for (const e of list) {
-      if (e.drive && e.lanesF + e.lanesB > 0 && e.cls !== 'service') drive.push(e);
-      if (e.walk) walk.push(e);
+      if (e.drive && e.cls !== 'service') drive.push(e);
+      if (e.walk || !e.drive) walk.push(e);
     }
     this.cache = { v: this.version, drive, walk };
   }
+  /** Every street and every path there is, open or closed: what buildings have their doors on. Who may go where is on each edge, and in `near`. */
   get drive() { this.refresh(); return this.cache.drive; }
   get walk() { this.refresh(); return this.cache.walk; }
 
@@ -143,24 +193,19 @@ export function along(e: NEdge, s: number, out: { x: number; z: number; y: numbe
  * How far to the right of a road's middle line (seen the way it travels) one of its lanes runs: the one rule
  * every car on the road follows. Lane 0 is beside the middle on a two-way road, and the leftmost on a one-way.
  */
-export function laneOffset(e: NEdge, dir: 1 | -1, lane: number, driveLeft: boolean) {
+export function laneOffset(e: NEdge, dir: 1 | -1, lane: number) {
   const lanes = dir > 0 ? e.lanesF : e.lanesB;
   const laneW = Math.min(3.3, e.width / Math.max(1, e.lanesF + e.lanesB));
   if (e.lanesB === 0 || e.lanesF === 0) return (lane - (lanes - 1) / 2) * laneW;
-  return (driveLeft ? -1 : 1) * laneW * (lane + 0.5);
+  return laneW * (lane + 0.5);
 }
 
-/** The lane beside the curb a car pulls over to: the nearside one for the country. */
-export function curbLane(e: NEdge, dir: 1 | -1, driveLeft: boolean) {
-  const lanes = Math.max(1, dir > 0 ? e.lanesF : e.lanesB);
-  return driveLeft && (e.lanesB === 0 || e.lanesF === 0) ? 0 : lanes - 1;
-}
+/** The lane beside the curb a car pulls over to: the rightmost. */
+export const curbLane = (e: NEdge, dir: 1 | -1) => Math.max(1, dir > 0 ? e.lanesF : e.lanesB) - 1;
 
 /** Where a car `width` wide stands when it is pulled over to that curb (measured like `laneOffset`), `gap` from the road's edge. */
-export function curbOffset(e: NEdge, dir: 1 | -1, driveLeft: boolean, width: number, gap: number) {
-  const side = driveLeft ? -1 : 1;
-  const lane = laneOffset(e, dir, curbLane(e, dir, driveLeft), driveLeft);
-  return side * Math.max(side * lane, e.width / 2 - width / 2 - gap);
+export function curbOffset(e: NEdge, dir: 1 | -1, width: number, gap: number) {
+  return Math.max(laneOffset(e, dir, curbLane(e, dir)), e.width / 2 - width / 2 - gap);
 }
 
 /** How many roads a car can take meet here. */

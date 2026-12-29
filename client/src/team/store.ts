@@ -96,7 +96,7 @@ export class TeamStore {
   member(id: string) { return this.state?.members.find((m) => m.id === id) ?? null; }
   /** The newest pose we have for a teammate (null when they're not sharing where they are). */
   pose(id: string): TeamPose | null { const l = this.snaps.get(id); return l?.length ? l[l.length - 1].p : null; }
-  /** Where a teammate is on Earth right now, if they share it. */
+  /** Where a teammate is right now, if they share it. */
   geo(id: string): { lat: number; lon: number } | null {
     const p = this.pose(id), m = this.member(id);
     const lat = p?.lat ?? m?.lat, lon = p?.lon ?? m?.lon;

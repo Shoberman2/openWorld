@@ -25,7 +25,7 @@ export function openWorkerPanel(repo: Repo, target: Worker | 'reception', onClos
       : `${esc(repo.fullName)} · ${repo.commits} commits · ${repo.prs} PRs`
     : [
         `<span class="tag ${w!.state === 'committed' ? '' : w!.state}">${w!.kind === 'pr' ? `PR #${w!.number}` : `commit ${esc(w!.sha?.slice(0, 7) ?? '')}`} · ${w!.state}</span>`,
-        w!.isAgent ? `<span class="tag agent">🤖 ${esc(w!.agentName ?? 'AI agent')}</span>` : '',
+        w!.isAgent ? `<span class="tag agent">${esc(w!.agentName ?? 'AI agent')}</span>` : '',
         // Without a token GitHub's list of a public project's PRs has no line counts: leave them out rather than show zeros.
         ...(repo.showcase && !w!.additions && !w!.deletions && !w!.changedFiles ? [] : [
         `<span class="tag">+${w!.additions} −${w!.deletions}</span>`,
@@ -34,10 +34,10 @@ export function openWorkerPanel(repo: Repo, target: Worker | 'reception', onClos
         `<span class="tag">${ago(w!.date)}</span>`,
       ].join('');
   const panel = openPanel({
-    title: isRec ? `${repo.name} — Front desk` : w!.title,
+    title: isRec ? `${repo.name} · Front desk` : w!.title,
     subtitle,
-    avatar: isRec ? '🛎' : w!.isAgent ? '🤖' : who.slice(0, 1).toUpperCase(),
-    color: isRec ? repo.brandColor : w!.isAgent ? '#3ddc97' : '#ffcc33',
+    avatar: (isRec ? repo.name : who).slice(0, 1).toUpperCase(),
+    color: isRec ? repo.brandColor : w!.isAgent ? '#1f7a4d' : '#6b6961',
   });
 
   if (w) {
@@ -45,7 +45,7 @@ export function openWorkerPanel(repo: Repo, target: Worker | 'reception', onClos
     meta.className = 'worker-meta';
     meta.innerHTML = `
       <div class="who-line">${esc(w.author)}${w.isAgent && w.agentName && w.agentName !== w.author ? ` <small>with ${esc(w.agentName)}</small>` : ''}
-        · <a href="${esc(w.url)}" target="_blank" rel="noopener">View on GitHub ↗</a></div>
+        · <a href="${esc(w.url)}" target="_blank" rel="noopener">See it on GitHub</a></div>
       ${w.files.length ? `<details><summary>Changed files (${w.files.length})</summary><ul class="files">${w.files.map((f) => `<li>${esc(f)}</li>`).join('')}</ul></details>` : ''}`;
     panel.body.appendChild(meta);
   }

@@ -8,7 +8,7 @@ import { windowTexture } from '../city/signals.ts';
 import { setEntranceLocks } from '../city/entrance.ts';
 import { officeLit } from '../city/worklight.ts';
 import { projects } from './projects.ts';
-import { theChair } from './chairName.ts';
+import { atHome } from './chairName.ts';
 
 const folderName = (dir: string | null) => dir?.split(/[\\/]/).filter(Boolean).pop() ?? '';
 
@@ -30,12 +30,12 @@ export function buildingName(project: ChatProject, known: Iterable<string>) {
   return project.name;
 }
 
-/** A building for a project that has no GitHub repo behind it (the General building included). */
+/** A building for a project that has no GitHub repo behind it. The General one is the headquarters: the tallest there is near the middle. */
 export function officeRepo(project: ChatProject): Repo {
   return {
-    name: project.name, fullName: project.name, owner: '', description: project.dir ? 'Project folder' : 'The Chairman\u2019s building', url: '', homepageUrl: '',
+    name: project.name, fullName: project.name, owner: '', description: project.dir ? 'Project folder' : 'Headquarters', url: '', homepageUrl: '',
     isPrivate: true, language: null, languageColor: null, stars: 0, diskKb: 0, commits: 0, prs: 0,
-    pushedAt: '', createdAt: '', tier: 'small', score: 0, hasLogo: false, brandColor: project.dir ? '#3f6f8a' : '#7a6a4f', chatProject: project.id,
+    pushedAt: '', createdAt: '', tier: project.dir ? 'small' : 'landmark', score: 0, hasLogo: false, brandColor: project.dir ? '#3f6f8a' : '#1a1a18', chatProject: project.id,
   };
 }
 
@@ -89,8 +89,10 @@ export interface OfficesOptions {
   scene: THREE.Scene;
   /** Every project building in the city, by name. */
   sites: () => Map<string, Site>;
-  /** How many agents are at work in a building. */
+  /** How many agents are in a building with work that is not over. */
   work: (site: Site) => number;
+  /** How many of those are only in line. */
+  queued?: (site: Site) => number;
   night: () => number;
 }
 
@@ -127,20 +129,20 @@ export class Offices {
   /** When this building's project was marked finished (null: it is open, or not a project that can be). */
   finished(site: Site): string | null { return this.projectOf(site)?.finishedAt ?? null; }
 
-  /** The building the Chairman keeps his desk in. He is always in. */
+  /** The building where all of it comes together. The operator is always in. */
   headquarters(): Site | null { return this.site('general'); }
   isHeadquarters(site: Site) { return this.headquarters() === site; }
   /** A workplace with nobody at work is locked: you have the key. */
   locked(site: Site) { return this.isWorkplace(site) && !this.isHeadquarters(site) && !this.o.work(site); }
-  /** Someone besides the agents who has the lights on. */
-  lit(site: Site) { return this.isHeadquarters(site) ? 1 : 0; }
+  /** Someone besides the agents who has the lights on: in the headquarters they are on in every window (worklight.ts, `share`). */
+  lit(site: Site) { return this.isHeadquarters(site) ? 4 : 0; }
 
   /** What the door says. */
   doorWords(site: Site): string | null {
     if (!this.isWorkplace(site)) return null;
-    const n = this.o.work(site);
-    if (n) return `Open · ${n} agent${n === 1 ? '' : 's'} working`;
-    if (this.isHeadquarters(site)) return `Open · ${theChair()} is in`;
+    const queued = this.o.queued?.(site) ?? 0, n = this.o.work(site) - queued;
+    if (n || queued) return n ? `Open · ${n} agent${n === 1 ? '' : 's'} working` : `Open · ${queued} queued`;
+    if (this.isHeadquarters(site)) return `Open · ${atHome()}`;
     return this.finished(site) ? 'Finished' : 'Locked · nobody is at work';
   }
 
@@ -156,7 +158,7 @@ export class Offices {
     for (const site of places) {
       const name = site.repo.name, shut = this.locked(site);
       if (shut) locked.push(site.door);
-      signature += `${name}:${shut ? 'L' : 'O'}:${this.o.work(site)}:${this.finished(site) ?? ''};`;
+      signature += `${name}:${shut ? 'L' : 'O'}:${this.o.work(site)}:${this.o.queued?.(site) ?? 0}:${this.finished(site) ?? ''};`;
       // Buildings whose own windows show the work (city/worklight.ts) need no lights drawn over them.
       const drawn = !shut && !officeLit(name);
       if (drawn && !this.lights.has(name)) {

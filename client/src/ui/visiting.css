@@ -1,6 +1,7 @@
 /* In a showcase building (a famous public project): why there is nothing of yours in it (showcase.ts) */
-.visiting-strip { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 12px; padding: 10px 12px; border-radius: 12px; background: rgba(255, 255, 255, .05); border: 1px solid rgba(255, 255, 255, .16); }
-.visiting-strip .vs-label { width: 100%; font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
-.visiting-strip .vs-text { flex: 1 1 220px; min-width: 0; font-size: 13px; }
-.visiting-note { display: grid; gap: 10px; justify-items: start; }
-.visiting-note p { margin: 0; line-height: 1.5; }
+.visiting-strip { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; margin: 0 0 16px; padding: 14px 16px; border-radius: 10px; background: var(--so-fill); }
+.visiting-strip .vs-label { width: 100%; font-weight: 500; }
+.visiting-strip .vs-text { flex: 1 1 220px; min-width: 0; margin-top: -8px; font-size: 14.5px; color: var(--so-ink-2); }
+.visiting-note { display: grid; gap: 14px; justify-items: start; color: var(--so-ink-2); }
+.visiting-note p { margin: 0; line-height: 1.55; }
+.visiting-note b { color: var(--so-ink); font-weight: 500; }
