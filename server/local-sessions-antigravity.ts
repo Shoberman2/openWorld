@@ -231,7 +231,17 @@ export function antigravityStep(name: string, args: Record<string, unknown> = {}
   if (name === 'run_command') return commandStep(plain('CommandLine') ?? '');
   return toolStep(TOOLS[name] ?? name, { path: plain('Path', 'AbsolutePath', 'TargetFile') });
 }
-/** The latest step of the turn that is going on, and the model that took it. Read again only when something was added. */
+// Linux can reuse an inode immediately after unlink. A replacement can have the
+// same length and restored mtime. Allow a filesystem clock tick before caching.
+function transcriptStamp(file: string): string {
+  try {
+    const { dev, ino, size, mtimeMs, ctimeMs } = statSync(file);
+    if (Date.now() - ctimeMs < 1000) return '';
+    return [dev, ino, size, mtimeMs, ctimeMs].join(' ');
+  } catch { return ''; }
+}
+
+/** The latest step of the current turn and the model that took it. */
 const latestIn = cached((file): { doing?: string; model: string | null } => {
   let doing: string | null | undefined, model: string | null = null;
   for (const line of stepsBack(file, 1_000_000)) {
@@ -243,7 +253,7 @@ const latestIn = cached((file): { doing?: string; model: string | null } => {
     if (line.model) { model = line.model; break; }
   }
   return { doing: doing ?? undefined, model };
-});
+}, transcriptStamp);
 
 // ---------- all of it ----------
 

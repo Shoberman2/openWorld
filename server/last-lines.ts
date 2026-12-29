@@ -66,10 +66,10 @@ export function remembered<T>() {
 }
 
 /** What a file says, read again only when it has changed. `before`: what it said the last time. What could not be read is not kept. */
-export function cached<T>(read: (file: string, before: T | undefined) => T) {
+export function cached<T>(read: (file: string, before: T | undefined) => T, identify = stampOf) {
   const seen = remembered<{ stamp: string; value: T }>();
   return (file: string): T => {
-    const stamp = stampOf(file), old = seen.get(file);
+    const stamp = identify(file), old = seen.get(file);
     if (stamp && old?.stamp === stamp) return old.value;
     const value = read(file, old?.value);
     seen.set(file, { stamp, value });
